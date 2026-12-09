@@ -80,9 +80,12 @@ test('export-pruning-dataset.mjs emits valid deterministic Python-ready binary d
 
     const meta = JSON.parse(fs.readFileSync(path.join(outDirA, 'meta.json'), 'utf8'));
     assert.equal(meta.schemaVersion, FEATURE_SCHEMA_VERSION);
+    assert.equal(meta.schemaVersion, 2);
     assert.equal(meta.entityCount, ENTITY_COUNT);
     assert.equal(meta.entityDim, ENTITY_FEATURE_DIM);
+    assert.equal(meta.entityDim, 155);
     assert.equal(meta.actionDim, ACTION_FEATURE_DIM);
+    assert.equal(meta.actionDim, 183);
     assert.equal(meta.signalDim, SIGNAL_DIM);
     assert.deepEqual(meta.signalNames, [...SIGNAL_NAMES]);
     assert.equal(meta.split, 'holdout');

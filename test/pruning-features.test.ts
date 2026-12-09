@@ -52,6 +52,12 @@ function makeMon(spec: {
   };
 }
 
+function entityOffset(name: (typeof ENTITY_FEATURE_NAMES)[number]): number {
+  const idx = ENTITY_FEATURE_NAMES.indexOf(name);
+  assert.ok(idx >= 0, `Unknown entity feature: ${name}`);
+  return idx;
+}
+
 function slotOffset(slot: 0 | 1, name: (typeof SLOT_ACTION_FEATURE_NAMES)[number]): number {
   const idx = SLOT_ACTION_FEATURE_NAMES.indexOf(name);
   assert.ok(idx >= 0, `Unknown slot feature: ${name}`);
@@ -195,10 +201,13 @@ function buildMidgameStateFromReplay(replayPath: string, targetTurn = 2) {
 }
 
 test('schema constants, layout invariants, and Float32LinearInferenceStub contract', () => {
-  assert.equal(FEATURE_SCHEMA_VERSION, 1);
+  assert.equal(FEATURE_SCHEMA_VERSION, 2);
   assert.equal(ENTITY_COUNT, 9);
+  assert.equal(ENTITY_FEATURE_DIM, 155);
   assert.equal(ENTITY_FEATURE_DIM, ENTITY_FEATURE_NAMES.length);
+  assert.equal(SLOT_ACTION_FEATURE_DIM, 85);
   assert.equal(SLOT_ACTION_FEATURE_DIM, SLOT_ACTION_FEATURE_NAMES.length);
+  assert.equal(ACTION_FEATURE_DIM, 183);
   assert.equal(
     ACTION_FEATURE_DIM,
     2 * SLOT_ACTION_FEATURE_DIM + JOINT_SYNERGY_FEATURE_DIM
@@ -262,6 +271,9 @@ test('schema constants, layout invariants, and Float32LinearInferenceStub contra
   assert.equal(features.entities[fOff + 1], 0); // isOwn
   assert.equal(features.entities[fOff + 2], 0); // isFoe
   assert.equal(features.entities[fOff + 3], 1); // isFieldToken
+  assert.equal(features.entities[fOff + entityOffset('offDmgVsOppActive0')], 0);
+  assert.equal(features.entities[fOff + entityOffset('incCombinedActiveThreat')], 0);
+  assert.equal(features.entities[fOff + entityOffset('outspeedsOppTeamFrac')], 0);
 
   // Determinism check
   const features2 = extractBattleFeatures(ctx, state, 0, legal);
@@ -619,4 +631,85 @@ test('zero NaN/Infinity across all 30 Champions doubles replays and edge battle 
   assert.equal(endFeat.actionCount, 0);
   assert.equal(endFeat.actions.length, 0);
   assertAllFinite(endFeat.entities, 'endedPhase.entities');
+});
+
+test('v2 team matchup features capture non-STAB OHKO threat, sash cap, bench counter, and anti-switch-in move features', () => {
+  // Own side:
+  //   0: Garchomp (4x weak to Ice, holds Focus Sash at full HP)
+  //   1: Arcanine (pure Fire -> resists Ice, weak to Water)
+  //   2: Gastrodon (Storm Drain, Water/Ground -> immune to Electric, resists Fire/Rock)
+  // Foe side:
+  //   0: Pelipper (Water/Flying, non-STAB Ice Beam OHKOs Garchomp, resisted by Arcanine)
+  //   1: Pikachu (Electric -> threatens Arcanine, walled by Gastrodon)
+  //   2: Gengar (Levitate -> immune to Earthquake!)
+  //   3: Gyarados (Intimidate, Water/Flying -> threatens Arcanine, immune to Ground!)
+  const battle = createChampionsModBattle(
+    [
+      makeMon({species: 'Garchomp', ability: 'Rough Skin', moves: ['Earthquake', 'Dragon Claw', 'Protect'], item: 'Focus Sash'}),
+      makeMon({species: 'Arcanine', ability: 'Flash Fire', moves: ['Flamethrower', 'Extreme Speed', 'Protect']}),
+      makeMon({species: 'Gastrodon', ability: 'Storm Drain', moves: ['Earth Power', 'Scald', 'Protect']}),
+    ],
+    [
+      makeMon({species: 'Pelipper', ability: 'Keen Eye', moves: ['Ice Beam', 'Protect'], item: 'Life Orb', nature: 'Modest', evs: {spa: 252}}),
+      makeMon({species: 'Pikachu', ability: 'Static', moves: ['Thunderbolt', 'Quick Attack', 'Protect'], item: 'Light Ball', evs: {spa: 252}}),
+      makeMon({species: 'Gengar', ability: 'Levitate', moves: ['Shadow Ball', 'Sludge Bomb', 'Protect']}),
+      makeMon({species: 'Gyarados', ability: 'Intimidate', moves: ['Waterfall', 'Protect']}),
+    ],
+    {doubles: true}
+  );
+  const ctx = compileContextFromBattle(battle);
+  const state = stateFromBattle(ctx, battle);
+  const legal = legalSideActions(ctx, state, 0);
+  const feat = extractBattleFeatures(ctx, state, 0, legal);
+
+  // 1. Garchomp (own token 0) sees non-STAB Ice Beam OHKO threat from foe active slot 0 (Pelipper)
+  const garchompInc0 = feat.entities[0 * ENTITY_FEATURE_DIM + entityOffset('incDmgFromOppActive0')];
+  const garchompCombined = feat.entities[0 * ENTITY_FEATURE_DIM + entityOffset('incCombinedActiveThreat')];
+  assert.ok(garchompInc0 >= 0.99, `Expected non-STAB Ice Beam threat >= 0.99 on Garchomp, got ${garchompInc0}`);
+  assert.ok(garchompCombined >= 0.49, `Expected incCombinedActiveThreat >= 0.49 on Garchomp, got ${garchompCombined}`);
+
+  // Symmetrically, Pelipper (foe token 4) sees offDmgVsOppActive0 >= 0.99,
+  // but offOhkoThreatOppActive is capped at 0.85 because Garchomp has intact Focus Sash!
+  const pelipperOff0 = feat.entities[4 * ENTITY_FEATURE_DIM + entityOffset('offDmgVsOppActive0')];
+  const pelipperOhko = feat.entities[4 * ENTITY_FEATURE_DIM + entityOffset('offOhkoThreatOppActive')];
+  assert.ok(pelipperOff0 >= 0.99, `Expected Pelipper offDmgVsOppActive0 >= 0.99, got ${pelipperOff0}`);
+  assert.ok(Math.abs(pelipperOhko - 0.85) < 1e-6, `Expected Sash cap 0.85 on offOhkoThreatOppActive, got ${pelipperOhko}`);
+
+  // Pikachu's Quick Attack registers positive-priority threat
+  const arcIncPrio = feat.entities[1 * ENTITY_FEATURE_DIM + entityOffset('incPriorityThreatFromOppActive')];
+  assert.ok(arcIncPrio > 0.05, `Expected positive priority threat from Pikachu Quick Attack, got ${arcIncPrio}`);
+
+  // 2. Bench counter visibility: Gyarados on foe bench deals Water damage to Arcanine (own token 1)
+  const arcIncBench = feat.entities[1 * ENTITY_FEATURE_DIM + entityOffset('incMaxDmgFromOppBench')];
+  assert.ok(arcIncBench > 0.4, `Expected Gyarados bench threat on Arcanine > 0.4, got ${arcIncBench}`);
+
+  // 3. Anti-switch-in move features on slot 0 (Garchomp)
+  // Earthquake (moveIndex 0) -> Gengar (Levitate) and Gyarados (Flying) are both Ground-immune!
+  const idxEq = legal.findIndex(
+    sa => sa[0]?.kind === 'move' && sa[0].moveIndex === 0 && sa[1]?.kind === 'move' && sa[1].moveIndex === 2
+  );
+  // Dragon Claw (moveIndex 1, targetSlot 0) -> neither Gengar nor Gyarados is immune to Dragon!
+  const idxDragonClaw = legal.findIndex(
+    sa => sa[0]?.kind === 'move' && sa[0].moveIndex === 1 && sa[0].targetSlot === 0 && sa[1]?.kind === 'move' && sa[1].moveIndex === 2
+  );
+  assert.ok(idxEq >= 0 && idxDragonClaw >= 0);
+
+  assert.equal(feat.actions[idxEq * ACTION_FEATURE_DIM + slotOffset(0, 'foeBenchHasImmunityOrAbsorb')], 1);
+  assert.equal(feat.actions[idxEq * ACTION_FEATURE_DIM + slotOffset(0, 'foeBenchMinDmgFrac')], 0);
+  assert.equal(feat.actions[idxDragonClaw * ACTION_FEATURE_DIM + slotOffset(0, 'foeBenchHasImmunityOrAbsorb')], 0);
+  assert.ok(feat.actions[idxDragonClaw * ACTION_FEATURE_DIM + slotOffset(0, 'foeBenchMinDmgFrac')] > 0.1);
+
+  // 4. slotIncomingThreatFrac & swBestBenchThreatReduction on slot 1 (Arcanine switching to Gastrodon, benchIndex 2)
+  const idxArcAttack = idxEq; // slot 1 uses Protect (moveIndex 2)
+  const idxArcSwitchGastro = legal.findIndex(
+    sa => sa[0]?.kind === 'move' && sa[0].moveIndex === 2 && sa[1]?.kind === 'switch' && sa[1].benchIndex === 2
+  );
+  assert.ok(idxArcSwitchGastro >= 0);
+  const arcThreat = feat.actions[idxArcAttack * ACTION_FEATURE_DIM + slotOffset(1, 'slotIncomingThreatFrac')];
+  const swThreat = feat.actions[idxArcSwitchGastro * ACTION_FEATURE_DIM + slotOffset(1, 'slotIncomingThreatFrac')];
+  const swReduction = feat.actions[idxArcSwitchGastro * ACTION_FEATURE_DIM + slotOffset(1, 'swBestBenchThreatReduction')];
+  assert.ok(arcThreat > 0.15, `Expected Arcanine incoming threat > 0.15, got ${arcThreat}`);
+  assert.equal(swThreat, arcThreat);
+  assert.ok(swReduction > 0.1, `Expected switching Arcanine -> Gastrodon to reduce threat (> 0.1), got ${swReduction}`);
+  assert.equal(feat.actions[idxArcAttack * ACTION_FEATURE_DIM + slotOffset(1, 'swBestBenchThreatReduction')], 0);
 });

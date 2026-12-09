@@ -23,6 +23,7 @@ import {
 } from '../engine';
 import {applyBoostToStat, type DamageRollOptions} from '../engine/damage';
 import {legalBenchSwitches} from '../engine/state';
+import {extractBattleFeatures, type ActionPruningModel} from './features';
 
 export const WORLD_ENTITY_COUNT = 9;
 export const WORLD_ENTITY_DIM = 16;
@@ -93,7 +94,11 @@ export interface WorldModelOptions {
   counterPoolSize?: number;
   /** Deterministic base seed for compute-mode rollouts. */
   seed?: number;
+  /** Optional symmetric opponent pruning model for counter-pool selection & weighting. */
+  opponentModel?: ActionPruningModel;
 }
+
+export type ObjectiveWorldModelOptions = WorldModelOptions;
 
 export interface WorldModelMatrixResult {
   readonly matrix: Float32Array;
@@ -945,17 +950,74 @@ function assignStratifiedPoolWeights(
   }));
 }
 
+const MODEL_POOL_DIVERSITY_FLOOR_MASS = 0.20;
+
+function assignModelPoolWeights(
+  items: Array<{
+    action: SideAction;
+    modelScore: number;
+    category: CounterPoolCategory;
+    isThreat: boolean;
+  }>
+): StratifiedCounterPoolEntry[] {
+  if (items.length === 0) return [];
+
+  let maxScore = -Infinity;
+  const catCounts = new Map<CounterPoolCategory, number>();
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.modelScore > maxScore) maxScore = it.modelScore;
+    catCounts.set(it.category, (catCounts.get(it.category) ?? 0) + 1);
+  }
+  if (!Number.isFinite(maxScore)) maxScore = 0;
+
+  const softRaw = new Float64Array(items.length);
+  let softSum = 0;
+  for (let i = 0; i < items.length; i++) {
+    const s = Number.isFinite(items[i].modelScore) ? items[i].modelScore : 0;
+    const w = Math.exp(Math.max(-20, Math.min(0, s - maxScore)));
+    softRaw[i] = w;
+    softSum += w;
+  }
+  const invSoftSum = softSum > 0 ? 1 / softSum : 1 / items.length;
+  const numPresentCats = Math.max(1, catCounts.size);
+
+  const weights = new Float64Array(items.length);
+  let totalW = 0;
+  for (let i = 0; i < items.length; i++) {
+    const p = softRaw[i] * invSoftSum;
+    const catCount = catCounts.get(items[i].category) ?? 1;
+    const floor = MODEL_POOL_DIVERSITY_FLOOR_MASS / (numPresentCats * catCount);
+    const w = (1 - MODEL_POOL_DIVERSITY_FLOOR_MASS) * p + floor;
+    weights[i] = w;
+    totalW += w;
+  }
+  const invTotal = totalW > 0 ? 1 / totalW : 1 / items.length;
+
+  return items.map((it, i) => ({
+    action: it.action,
+    weight: weights[i] * invTotal,
+    category: it.category,
+    isThreat: it.isThreat,
+  }));
+}
+
 /**
  * Build stratified 8-12 opponent counter-pool with explicit category weight budgets
  * (`attackSpread ~55%`, `protectAttack ~20%`, `speedCtrlSupport ~15%`, `switch ~10%`)
  * normalized over present categories, preventing heuristic penalties from crushing
  * Protect/Switch to 1-3%.
+ *
+ * When `opponentModel` is provided, extracts features from `oppSide`'s perspective,
+ * scores all opponent legal actions, and selects the pool using model top predictions
+ * + softmax weights plus a mandatory category diversity floor.
  */
 export function buildStratifiedCounterPool(
   ctx: StaticBattleContext,
   state: DynamicState,
   oppSide: 0 | 1,
-  targetSize = 10
+  targetSize = 10,
+  opponentModel?: ActionPruningModel
 ): StratifiedCounterPoolEntry[] {
   const oppLegal = legalSideActions(ctx, state, oppSide);
   if (oppLegal.length === 0) return [];
@@ -1041,6 +1103,72 @@ export function buildStratifiedCounterPool(
       oneSwitch,
       isThreat,
     };
+  }
+
+  if (opponentModel) {
+    const oppFeats = extractBattleFeatures(ctx, state, oppSide, oppLegal);
+    const pred = opponentModel.predict(oppFeats);
+    if (pred.scores.length !== oppLegal.length) {
+      throw new Error(
+        `opponentModel returned ${pred.scores.length} scores for ${oppLegal.length} opponent actions`
+      );
+    }
+
+    interface ModelScoredCandidate extends ScoredCandidate {
+      modelScore: number;
+    }
+    const modelCands: ModelScoredCandidate[] = candidates.map((c, i) => ({
+      ...c,
+      modelScore: Number.isFinite(pred.scores[i]) ? pred.scores[i] : 0,
+    }));
+    const byModel = modelCands.slice().sort((a, b) => (b.modelScore - a.modelScore) || (a.idx - b.idx));
+
+    if (oppLegal.length <= cap) {
+      return assignModelPoolWeights(
+        byModel.map(c => ({
+          action: c.action,
+          modelScore: c.modelScore,
+          category: c.category,
+          isThreat: c.isThreat,
+        }))
+      );
+    }
+
+    const picked = new Set<number>();
+    const selected: Array<{
+      action: SideAction;
+      modelScore: number;
+      category: CounterPoolCategory;
+      isThreat: boolean;
+    }> = [];
+    const addModelCand = (c: ModelScoredCandidate | undefined): boolean => {
+      if (!c || picked.has(c.idx) || selected.length >= cap) return false;
+      picked.add(c.idx);
+      selected.push({
+        action: c.action,
+        modelScore: c.modelScore,
+        category: c.category,
+        isThreat: c.isThreat,
+      });
+      return true;
+    };
+
+    // Mandatory category diversity floor (1 per legal category)
+    addModelCand(byModel.find(c => c.category === 'attackSpread'));
+    addModelCand(
+      byModel.find(c => !picked.has(c.idx) && c.category === 'protectAttack' && (c.prot0Atk1 || c.atk0Prot1)) ??
+      byModel.find(c => !picked.has(c.idx) && c.category === 'protectAttack')
+    );
+    addModelCand(byModel.find(c => !picked.has(c.idx) && c.category === 'speedCtrlSupport'));
+    addModelCand(byModel.find(c => !picked.has(c.idx) && c.category === 'switch'));
+
+    // Fill remaining slots with top model predictions
+    for (const c of byModel) {
+      if (selected.length >= cap) break;
+      addModelCand(c);
+    }
+
+    return assignModelPoolWeights(selected);
   }
 
   if (oppLegal.length <= cap) {
@@ -1215,7 +1343,13 @@ export function computeObjectiveEntityMatrix(
   }
 
   const oppSide: 0 | 1 = sideIdx === 0 ? 1 : 0;
-  const counterPool = buildStratifiedCounterPool(ctx, state, oppSide, targetPoolSize);
+  const counterPool = buildStratifiedCounterPool(
+    ctx,
+    state,
+    oppSide,
+    targetPoolSize,
+    options.opponentModel
+  );
   if (counterPool.length === 0) {
     return {
       matrix,

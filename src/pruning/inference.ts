@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import type {SideAction, SlotAction} from '../engine/types';
 import {
   ACTION_FEATURE_DIM,
   ENTITY_COUNT,
@@ -1261,6 +1262,87 @@ export function loadFloat32PrunerFromFile(manifestPath: string): Float32PrunerBa
   const weightsPath = path.resolve(path.dirname(resolvedManifestPath), manifest.weightsFile);
   const binBuf = fs.readFileSync(weightsPath);
   return Float32PrunerBackend.fromBinary(manifest, binBuf);
+}
+
+export interface SlotDiversityRerankOptions {
+  /** Maximum times any single Slot-0 or Slot-1 action may appear in the top window (default 3). */
+  maxPerSlot?: number;
+  /** Number of leading positions governed by the per-slot cap (default 24). */
+  topWindow?: number;
+}
+
+function slotActionIdentityKey(a: SlotAction): string {
+  if (a.kind === 'pass') return `P:${a.slot}`;
+  if (a.kind === 'switch') return `S:${a.slot}:${a.benchIndex}`;
+  return `M:${a.slot}:${a.moveIndex}:${a.mega ? 1 : 0}:${a.targetSide ?? ''}:${a.targetSlot ?? ''}`;
+}
+
+/**
+ * Anti-flooding slot-diversity reranker for 2-slot turns.
+ *
+ * Only activates on 2-slot turns when `rankedActions.length > 16`; leaves
+ * 1-slot turns or small endgames (`<= 16`) untouched. Greedily fills the first
+ * `topWindow` positions allowing any individual Slot-0 or Slot-1 action to
+ * appear at most `maxPerSlot` times, then appends all deferred actions
+ * immediately after in original score order.
+ */
+export function rerankWithSlotDiversity(
+  rankedActions: readonly SideAction[],
+  options: SlotDiversityRerankOptions = {}
+): SideAction[] {
+  const maxPerSlot = options.maxPerSlot ?? 3;
+  const topWindow = options.topWindow ?? 24;
+  if (
+    rankedActions.length <= 16 ||
+    !Number.isFinite(maxPerSlot) ||
+    !Number.isFinite(topWindow) ||
+    maxPerSlot <= 0 ||
+    topWindow <= 0
+  ) {
+    return rankedActions.slice();
+  }
+
+  const n = rankedActions.length;
+  const keys0 = new Array<string>(n);
+  const keys1 = new Array<string>(n);
+  const distinct0 = new Set<string>();
+  const distinct1 = new Set<string>();
+  for (let i = 0; i < n; i++) {
+    const sa = rankedActions[i];
+    if (sa.length < 2) {
+      return rankedActions.slice();
+    }
+    const k0 = slotActionIdentityKey(sa[0]);
+    const k1 = slotActionIdentityKey(sa[1]);
+    keys0[i] = k0;
+    keys1[i] = k1;
+    distinct0.add(k0);
+    distinct1.add(k1);
+  }
+  if (distinct0.size <= 1 || distinct1.size <= 1) {
+    return rankedActions.slice();
+  }
+
+  const count0 = new Map<string, number>();
+  const count1 = new Map<string, number>();
+  const selected: SideAction[] = [];
+  const deferred: SideAction[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const k0 = keys0[i];
+    const k1 = keys1[i];
+    const c0 = count0.get(k0) ?? 0;
+    const c1 = count1.get(k1) ?? 0;
+    if (selected.length < topWindow && c0 < maxPerSlot && c1 < maxPerSlot) {
+      selected.push(rankedActions[i]);
+      count0.set(k0, c0 + 1);
+      count1.set(k1, c1 + 1);
+    } else {
+      deferred.push(rankedActions[i]);
+    }
+  }
+
+  return selected.concat(deferred);
 }
 
 export function createPruningBackend(config: PruningBackendConfig): PruningBackend {

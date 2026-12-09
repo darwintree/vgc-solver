@@ -22,6 +22,7 @@ import {
 import {extractBattleFeatures} from './features';
 import {
   createPruningBackend,
+  rerankWithSlotDiversity,
   type PruningBackend,
 } from './inference';
 import {
@@ -307,11 +308,13 @@ export function createNeuralDfpMultiViewBaseline(
 
 export function createNeuralDfpLearnedHeadBaseline(
   model: PruningBackend,
-  options: {name?: string} = {}
+  options: {name?: string; slotCap?: number; topWindow?: number} = {}
 ): ActionScorerBaseline {
   if (!model.hasPruneHead) {
     throw new Error('Cannot create NeuralDFP(LearnedHead) baseline: model has hasPruneHead=false');
   }
+  const slotCap = options.slotCap;
+  const topWindow = options.topWindow;
   const baseline: ActionScorerBaseline = {
     name: options.name ?? 'NeuralDFP(LearnedHead)',
     rank(ctx, state, sideIdx, legalActions) {
@@ -329,7 +332,11 @@ export function createNeuralDfpLearnedHeadBaseline(
       const indices = new Array<number>(legalActions.length);
       for (let i = 0; i < legalActions.length; i++) indices[i] = i;
       indices.sort((a, b) => (pruneScores[b] - pruneScores[a]) || (a - b));
-      return indices.map(i => legalActions[i]);
+      const ranked = indices.map(i => legalActions[i]);
+      if (slotCap !== undefined && slotCap > 0) {
+        return rerankWithSlotDiversity(ranked, {maxPerSlot: slotCap, topWindow});
+      }
+      return ranked;
     },
   };
   return baseline;
@@ -1732,6 +1739,7 @@ export interface Phase1EvalOptions {
   backendKind?: 'float32' | 'onnx';
   head?: NeuralHeadMode;
   skipProxy?: boolean;
+  slotCap?: number;
 }
 
 function buildGoNoGoChecksForCandidate(
@@ -1824,6 +1832,10 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
   const brTolerance = options.brTolerance ?? 0.05;
   const kValues = [...(options.kValues ?? DEFAULT_K_VALUES)];
   const headMode: NeuralHeadMode = options.head ?? 'both';
+  const slotCap = options.slotCap ?? 3;
+  if (!Number.isInteger(slotCap) || slotCap <= 0) {
+    throw new Error(`Invalid slotCap "${String(options.slotCap)}": expected a positive integer`);
+  }
 
   const model = options.modelPath
     ? createPruningBackend({
@@ -1891,11 +1903,18 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
         );
       }
       if (model.hasPruneHead) {
-        const b = createNeuralDfpLearnedHeadBaseline(model, {
-          name: 'NeuralWorldModel(PruneHead)',
+        const bRaw = createNeuralDfpLearnedHeadBaseline(model, {
+          name: 'NeuralWorldModel(Raw)',
         });
-        neuralIndices.push({idx: baselines.length, name: b.name});
-        baselines.push(b);
+        neuralIndices.push({idx: baselines.length, name: bRaw.name});
+        baselines.push(bRaw);
+
+        const bDiv = createNeuralDfpLearnedHeadBaseline(model, {
+          name: `NeuralWorldModel(DivCap${slotCap})`,
+          slotCap,
+        });
+        neuralIndices.push({idx: baselines.length, name: bDiv.name});
+        baselines.push(bDiv);
       } else {
         throw new Error(
           `Model "${options.modelPath}" (${model.manifest.format}) has neither signal head nor prune head`
@@ -2020,24 +2039,24 @@ export function formatPhase1Report(report: Phase1EvalReport): string {
       `--- 2. Exact rem=2 Endgames (n=${report.endgameSideStates}, non-degen=${report.endgameResults[0]?.nonDegenerateSideStates ?? 0}, ` +
       `non-trivial(>10)=${report.endgameResults[0]?.nonTrivialSideStates ?? 0}, brTol=${report.brTolerance}) ---`
     );
-    lines.push(`${'Baseline (Metric)'.padEnd(36)} ${'ms/st'.padStart(7)} ${'p50'.padStart(6)} ${'p95'.padStart(6)}  ${kHdr}`);
-    lines.push('-'.repeat(62 + ks.length * 7));
+    lines.push(`${'Baseline (Metric)'.padEnd(42)} ${'ms/st'.padStart(7)} ${'p50'.padStart(6)} ${'p95'.padStart(6)}  ${kHdr}`);
+    lines.push('-'.repeat(68 + ks.length * 7));
     for (const e of report.endgameResults) {
       lines.push(
-        `${(e.name + ' [EqWt]').padEnd(36)} ${e.msPerState.toFixed(2).padStart(7)} ${e.p50Ms.toFixed(2).padStart(6)} ${e.p95Ms.toFixed(2).padStart(6)}  ${ks.map(k => pct(e.eqWeightRecallAtK[k])).join(' ')}`
+        `${(e.name + ' [EqWt]').padEnd(42)} ${e.msPerState.toFixed(2).padStart(7)} ${e.p50Ms.toFixed(2).padStart(6)} ${e.p95Ms.toFixed(2).padStart(6)}  ${ks.map(k => pct(e.eqWeightRecallAtK[k])).join(' ')}`
       );
-      lines.push(`${(e.name + ' [EqSet]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.eqSetRecallAtK[k])).join(' ')}`);
-      lines.push(`${(e.name + ' [OracBR]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.oracleBrRecallAtK[k])).join(' ')}`);
-      lines.push(`${(e.name + ' [FalseSafe]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.falseSafeRateAtK[k])).join(' ')}`);
+      lines.push(`${(e.name + ' [EqSet]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.eqSetRecallAtK[k])).join(' ')}`);
+      lines.push(`${(e.name + ' [OracBR]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.oracleBrRecallAtK[k])).join(' ')}`);
+      lines.push(`${(e.name + ' [FalseSafe]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.falseSafeRateAtK[k])).join(' ')}`);
       if (e.nonDegenerateSideStates > 0) {
-        lines.push(`${(e.name + ' [ND EqWt]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateEqWeightRecallAtK[k])).join(' ')}`);
-        lines.push(`${(e.name + ' [ND OracBR]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateOracleBrRecallAtK[k])).join(' ')}`);
-        lines.push(`${(e.name + ' [ND FalseSafe]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateFalseSafeRateAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [ND EqWt]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateEqWeightRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [ND OracBR]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateOracleBrRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [ND FalseSafe]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateFalseSafeRateAtK[k])).join(' ')}`);
       }
       if (e.nonTrivialSideStates > 0) {
-        lines.push(`${(e.name + ' [>10 EqWt]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialEqWeightRecallAtK[k])).join(' ')}`);
-        lines.push(`${(e.name + ' [>10 OracBR]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialOracleBrRecallAtK[k])).join(' ')}`);
-        lines.push(`${(e.name + ' [>10 FalseSafe]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialFalseSafeRateAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [>10 EqWt]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialEqWeightRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [>10 OracBR]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialOracleBrRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [>10 FalseSafe]').padEnd(42)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialFalseSafeRateAtK[k])).join(' ')}`);
       }
     }
     const endInf = report.endgameResults.filter(e => e.inferenceStats);
