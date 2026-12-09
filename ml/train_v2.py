@@ -160,10 +160,11 @@ def resolve_device(requested: str, config: PrunerV2Config) -> tuple[torch.device
 
 @dataclass
 class WorldModelDataset:
-    entities: np.ndarray  # [N_states, 9, 143] float32
-    actions: np.ndarray  # [N_actions, 175] float32
+    entities: np.ndarray  # [N_states, 9, entity_dim] float32
+    actions: np.ndarray  # [N_actions, action_dim] float32
     world_targets: np.ndarray  # [N_actions, 9, 16] float32
     offsets: np.ndarray  # [N_states + 1] int64
+    schema_version: int
     entity_count: int
     entity_dim: int
     action_dim: int
@@ -229,13 +230,14 @@ def load_world_shards(shard_dirs: Sequence[str | Path]) -> WorldModelDataset:
     offsets_list: list[np.ndarray] = []
     split_names: list[str] = []
 
-    ref_dims: tuple[int, int, int, int] | None = None
+    ref_dims: tuple[int, int, int, int, int] | None = None
     action_cursor = 0
 
     for raw_dir in shard_dirs:
         shard_dir = Path(raw_dir)
         meta, ent, act, targ, off = _load_single_world_shard(shard_dir)
         dims = (
+            int(meta.get("schemaVersion", 1)),
             int(meta.get("entityCount", WORLD_ENTITY_COUNT)),
             int(meta["entityDim"]),
             int(meta["actionDim"]),
@@ -244,7 +246,7 @@ def load_world_shards(shard_dirs: Sequence[str | Path]) -> WorldModelDataset:
         if ref_dims is None:
             ref_dims = dims
         elif dims != ref_dims:
-            raise ValueError(f"Shard {shard_dir} dims {dims} != {ref_dims}")
+            raise ValueError(f"Shard {shard_dir} schema/dims {dims} != {ref_dims}")
 
         entities_list.append(ent)
         actions_list.append(act)
@@ -268,10 +270,11 @@ def load_world_shards(shard_dirs: Sequence[str | Path]) -> WorldModelDataset:
         actions=actions,
         world_targets=targets,
         offsets=offsets,
-        entity_count=ref_dims[0],
-        entity_dim=ref_dims[1],
-        action_dim=ref_dims[2],
-        world_entity_dim=ref_dims[3],
+        schema_version=ref_dims[0],
+        entity_count=ref_dims[1],
+        entity_dim=ref_dims[2],
+        action_dim=ref_dims[3],
+        world_entity_dim=ref_dims[4],
         split_names=split_names,
     )
 
@@ -560,12 +563,16 @@ def format_world_metrics(tag: str, m: dict[str, Any]) -> str:
 
 @dataclass
 class ReplayStep2Dataset:
-    entities: np.ndarray  # [N, 9, 143] float32
-    actions: np.ndarray  # [M, 175] float32
+    entities: np.ndarray  # [N, 9, entity_dim] float32
+    actions: np.ndarray  # [M, action_dim] float32
     offsets: np.ndarray  # [N+1] int64
     human_action_idx: np.ndarray  # [N] int64
     categories: np.ndarray  # [N] uint8
     action_categories: np.ndarray  # [M] uint8
+    schema_version: int
+    entity_count: int
+    entity_dim: int
+    action_dim: int
     meta: dict[str, Any]
 
     @property
@@ -579,12 +586,16 @@ class ReplayStep2Dataset:
 
 @dataclass
 class EndgameStep2Dataset:
-    entities: np.ndarray  # [N, 9, 143] float32
-    actions: np.ndarray  # [M, 175] float32
+    entities: np.ndarray  # [N, 9, entity_dim] float32
+    actions: np.ndarray  # [M, action_dim] float32
     offsets: np.ndarray  # [N+1] int64
     eq_weights: np.ndarray  # [M] float32
     br_mask: np.ndarray  # [M] uint8
     action_evs: np.ndarray  # [M] float32
+    schema_version: int
+    entity_count: int
+    entity_dim: int
+    action_dim: int
     meta: dict[str, Any]
 
     @property
@@ -604,6 +615,7 @@ def load_replay_step2_dataset(data_dir: str | Path) -> ReplayStep2Dataset:
 
     n = int(meta["numStates"])
     m = int(meta["totalActions"])
+    sv = int(meta.get("schemaVersion", 1))
     ec = int(meta.get("entityCount", 9))
     ed = int(meta["entityDim"])
     ad = int(meta["actionDim"])
@@ -629,6 +641,10 @@ def load_replay_step2_dataset(data_dir: str | Path) -> ReplayStep2Dataset:
         human_action_idx=human_idx,
         categories=categories,
         action_categories=act_cats,
+        schema_version=sv,
+        entity_count=ec,
+        entity_dim=ed,
+        action_dim=ad,
         meta=meta,
     )
 
@@ -641,6 +657,7 @@ def load_endgame_step2_dataset(data_dir: str | Path) -> EndgameStep2Dataset:
 
     n = int(meta["numStates"])
     m = int(meta["totalActions"])
+    sv = int(meta.get("schemaVersion", 1))
     ec = int(meta.get("entityCount", 9))
     ed = int(meta["entityDim"])
     ad = int(meta["actionDim"])
@@ -672,6 +689,10 @@ def load_endgame_step2_dataset(data_dir: str | Path) -> EndgameStep2Dataset:
         eq_weights=eq_weights,
         br_mask=br_mask,
         action_evs=action_evs,
+        schema_version=sv,
+        entity_count=ec,
+        entity_dim=ed,
+        action_dim=ad,
         meta=meta,
     )
 
@@ -826,7 +847,7 @@ def iter_endgame_batches(
 
 def compute_category_weights(
     categories: np.ndarray,
-    boosted_weights: tuple[float, float, float, float] = (1.0, 1.15, 1.35, 1.15),
+    boosted_weights: tuple[float, float, float, float] = (1.0, 1.1, 1.35, 1.15),
 ) -> torch.Tensor:
     """Return balanced per-category weights [Attack, Protect, Switch, SpeedCtrl] without flooding Protect/Switch."""
     del categories
@@ -876,9 +897,14 @@ def compute_endgame_prune_loss(
     tau: float = 1.0,
     margin: float = 1.0,
     rank_weight: float = 1.0,
+    good_tol: float = 0.05,
+    bad_gap: float = 0.30,
+    lethal_best_ev: float = 0.85,
+    lethal_bad_ev: float = 0.25,
+    lethal_weight: float = 2.0,
     detach_backbone: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Soft Cross-Entropy vs eq_weights + EV-gap-weighted BR vs non-BR pairwise margin ranking loss."""
+    """Soft Cross-Entropy vs eq_weights + EV-gap-weighted pairwise margin loss with lethal blunder emphasis."""
     out = model(
         batch.entities,
         batch.actions,
@@ -899,14 +925,12 @@ def compute_endgame_prune_loss(
     raw_scores_pad = scores.new_zeros((B, max_n))
     eq_pad = scores.new_zeros((B, max_n))
     ev_pad = scores.new_full((B, max_n), -1e9)
-    br_pad = torch.zeros((B, max_n), dtype=torch.bool, device=dev)
     mask_pad = torch.zeros((B, max_n), dtype=torch.bool, device=dev)
 
     logits_pad[batch.state_idx, action_pos] = scores / tau
     raw_scores_pad[batch.state_idx, action_pos] = scores
     eq_pad[batch.state_idx, action_pos] = batch.eq_weights
     ev_pad[batch.state_idx, action_pos] = batch.action_evs
-    br_pad[batch.state_idx, action_pos] = batch.br_mask > 0
     mask_pad[batch.state_idx, action_pos] = True
 
     eq_sum = eq_pad.sum(dim=1, keepdim=True).clamp(min=1e-8)
@@ -915,19 +939,21 @@ def compute_endgame_prune_loss(
     safe_log_probs = torch.where(mask_pad, log_probs, torch.zeros_like(log_probs))
     soft_ce = -(target_dist * safe_log_probs).sum(dim=1).mean()
 
-    # Pairwise margin ranking loss: score(br) > score(non_br) + margin, weighted by (best_ev - ev[non_br])
-    best_ev = ev_pad.max(dim=1, keepdim=True).values  # [B, 1]
-    ev_gap = (best_ev - ev_pad).clamp(min=0.0)  # [B, max_n]
-    pair_valid = (
-        mask_pad.unsqueeze(2)
-        & mask_pad.unsqueeze(1)
-        & br_pad.unsqueeze(2)
-        & (~br_pad.unsqueeze(1))
-    )
+    # Pairwise margin ranking loss:
+    # Enforce score(good_action) > score(bad_action) + margin whenever
+    # ev_good >= best_ev - good_tol and ev_bad <= best_ev - bad_gap,
+    # weighted by (ev_good - ev_bad), with extra lethal_weight (2.0) on winning states
+    # where best_ev >= lethal_best_ev (0.85) and ev_bad <= lethal_bad_ev (0.25).
+    best_ev = ev_pad.masked_fill(~mask_pad, -1e9).max(dim=1, keepdim=True).values  # [B, 1]
+    good_mask = mask_pad & (ev_pad >= best_ev - good_tol)
+    bad_mask = mask_pad & (ev_pad <= best_ev - bad_gap)
+    pair_valid = good_mask.unsqueeze(2) & bad_mask.unsqueeze(1)  # [B, i(good), j(bad)]
     if pair_valid.any():
-        score_diff = raw_scores_pad.unsqueeze(2) - raw_scores_pad.unsqueeze(1)  # [B, i(br), j(non_br)]
+        score_diff = raw_scores_pad.unsqueeze(2) - raw_scores_pad.unsqueeze(1)
         hinge = F.relu(margin - score_diff)
-        pair_w = ev_gap.unsqueeze(1).expand_as(hinge)
+        ev_diff = (ev_pad.unsqueeze(2) - ev_pad.unsqueeze(1)).clamp(min=0.0)
+        lethal_mask = (best_ev.unsqueeze(2) >= lethal_best_ev) & (ev_pad.unsqueeze(1) <= lethal_bad_ev)
+        pair_w = torch.where(lethal_mask, ev_diff * lethal_weight, ev_diff)
         weighted_hinge = torch.where(pair_valid, hinge * pair_w, torch.zeros_like(hinge))
         weight_sum = torch.where(pair_valid, pair_w, torch.zeros_like(pair_w)).sum().clamp(min=1e-6)
         margin_loss = weighted_hinge.sum() / weight_sum
@@ -1122,6 +1148,7 @@ def write_v2_parity_fixture(
 
     payload: dict[str, Any] = {
         "format": "vgc-pruner-v2-parity",
+        "schemaVersion": cpu_model.config.schema_version,
         "stateIndex": state_index,
         "entityCount": cpu_model.config.entity_count,
         "entityDim": cpu_model.config.entity_dim,
@@ -1140,11 +1167,26 @@ def write_v2_parity_fixture(
 # Stage 1 & Stage 2 Drivers
 # ---------------------------------------------------------------------------
 
-def run_stage1(
-    args: argparse.Namespace,
+def _assert_dataset_matches_config(
+    label: str,
+    schema_version: int,
+    entity_count: int,
+    entity_dim: int,
+    action_dim: int,
     config: PrunerV2Config,
-    device: torch.device,
-) -> tuple[VgcPrunerV2, dict[str, Any]]:
+) -> None:
+    expected = (config.schema_version, config.entity_count, config.entity_dim, config.action_dim)
+    actual = (schema_version, entity_count, entity_dim, action_dim)
+    if actual != expected:
+        raise ValueError(
+            f"Dataset '{label}' schema/dims (schemaVersion={schema_version}, entityCount={entity_count}, "
+            f"entityDim={entity_dim}, actionDim={action_dim}) != model config "
+            f"(schemaVersion={config.schema_version}, entityCount={config.entity_count}, "
+            f"entityDim={config.entity_dim}, actionDim={config.action_dim})"
+        )
+
+
+def _resolve_stage1_shard_paths(args: argparse.Namespace) -> tuple[list[Path], list[Path], list[Path]]:
     datasets_dir = Path(args.datasets_v2_dir)
     if args.train_shards:
         train_shards = [Path(p) for p in args.train_shards]
@@ -1156,13 +1198,39 @@ def run_stage1(
     hold_shards = (
         [Path(p) for p in args.holdout_shards] if args.holdout_shards else [datasets_dir / "holdout"]
     )
+    return train_shards, val_shards, hold_shards
+
+
+def _read_meta_dims(meta_path: Path) -> tuple[int, int, int, int]:
+    if not meta_path.exists():
+        raise FileNotFoundError(f"Missing dataset metadata: {meta_path}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    return (
+        int(meta.get("schemaVersion", 1)),
+        int(meta.get("entityCount", WORLD_ENTITY_COUNT)),
+        int(meta["entityDim"]),
+        int(meta["actionDim"]),
+    )
+
+
+def run_stage1(
+    args: argparse.Namespace,
+    config: PrunerV2Config,
+    device: torch.device,
+) -> tuple[VgcPrunerV2, dict[str, Any]]:
+    train_shards, val_shards, hold_shards = _resolve_stage1_shard_paths(args)
 
     print(f"Stage 1 loading train shards: {[str(p) for p in train_shards]}")
     train_ds = load_world_shards(train_shards)
     val_ds = load_world_shards(val_shards)
     hold_ds = load_world_shards(hold_shards)
+    for name, ds in (("stage1-train", train_ds), ("stage1-val", val_ds), ("stage1-holdout", hold_ds)):
+        _assert_dataset_matches_config(
+            name, ds.schema_version, ds.entity_count, ds.entity_dim, ds.action_dim, config
+        )
     print(
-        f"Stage 1 datasets: train=({train_ds.num_states} st, {train_ds.total_actions} act), "
+        f"Stage 1 datasets (schemaVersion={train_ds.schema_version}, E={train_ds.entity_dim}, A={train_ds.action_dim}): "
+        f"train=({train_ds.num_states} st, {train_ds.total_actions} act), "
         f"val=({val_ds.num_states} st, {val_ds.total_actions} act), "
         f"holdout=({hold_ds.num_states} st, {hold_ds.total_actions} act)"
     )
@@ -1317,6 +1385,12 @@ def _train_stage2_single_mode(
     rng_rep = np.random.default_rng(args.seed + 11)
     rng_end = np.random.default_rng(args.seed + 29)
     rng_wm = np.random.default_rng(args.seed + 47)
+    n_rep_batches = max(1, math.ceil(replays_train.num_states / args.batch_size))
+    n_end_batches = max(1, math.ceil(endgames_train.num_states / args.endgame_batch_size))
+    steps_per_epoch = max(n_rep_batches, n_end_batches)
+    rep_iter = iter_replay_batches(
+        replays_train, args.batch_size, shuffle=True, rng=rng_rep, device=device
+    )
     end_iter = iter_endgame_batches(
         endgames_train, args.endgame_batch_size, shuffle=True, rng=rng_end, device=device
     )
@@ -1333,7 +1407,10 @@ def _train_stage2_single_mode(
     best_end_val: dict[str, Any] = {}
     best_epoch = 0
 
-    print(f"\n=== Stage 2 [{mode}]: Hybrid Cold-Start Prune Head Training (wm_aux={use_wm_aux}) ===")
+    print(
+        f"\n=== Stage 2 [{mode}]: Hybrid Cold-Start Prune Head Training "
+        f"(1:1 replay/endgame steps_per_epoch={steps_per_epoch}, wm_aux={use_wm_aux}) ==="
+    )
     t0 = time.perf_counter()
     for epoch in range(1, args.epochs_stage2 + 1):
         model.train()
@@ -1341,9 +1418,14 @@ def _train_stage2_single_mode(
         steps = 0
         ep0 = time.perf_counter()
 
-        for rep_batch in iter_replay_batches(
-            replays_train, args.batch_size, shuffle=True, rng=rng_rep, device=device
-        ):
+        for _ in range(steps_per_epoch):
+            try:
+                rep_batch = next(rep_iter)
+            except StopIteration:
+                rep_iter = iter_replay_batches(
+                    replays_train, args.batch_size, shuffle=True, rng=rng_rep, device=device
+                )
+                rep_batch = next(rep_iter)
             try:
                 end_batch = next(end_iter)
             except StopIteration:
@@ -1442,6 +1524,16 @@ def run_stage2(
     endgames_train = load_endgame_step2_dataset(step2_dir / "endgames-train")
     endgames_val = load_endgame_step2_dataset(step2_dir / "endgames-val")
 
+    for name, ds in (
+        ("replays-train", replays_train),
+        ("replays-val", replays_val),
+        ("endgames-train", endgames_train),
+        ("endgames-val", endgames_val),
+    ):
+        _assert_dataset_matches_config(
+            name, ds.schema_version, ds.entity_count, ds.entity_dim, ds.action_dim, base_model.config
+        )
+
     if wm_train_ds is None and args.wm_aux_weight > 0.0 and args.backbone_mode in ("auto", "low-lr"):
         datasets_dir = Path(args.datasets_v2_dir)
         train_shards = (
@@ -1451,6 +1543,14 @@ def run_stage2(
         )
         if train_shards:
             wm_train_ds = load_world_shards(train_shards)
+            _assert_dataset_matches_config(
+                "wm-aux-train",
+                wm_train_ds.schema_version,
+                wm_train_ds.entity_count,
+                wm_train_ds.entity_dim,
+                wm_train_ds.action_dim,
+                base_model.config,
+            )
 
     cat_weights = compute_category_weights(replays_train.categories)
     counts = np.bincount(replays_train.categories.astype(np.int64), minlength=4)
@@ -1506,7 +1606,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--train-shards", nargs="*", default=None)
     p.add_argument("--val-shards", nargs="*", default=None)
     p.add_argument("--holdout-shards", nargs="*", default=None)
-    p.add_argument("--step2-dir", default=".pruning-cache/step2-data")
+    p.add_argument("--step2-dir", default=".pruning-cache/step2-data-v3")
     p.add_argument("--out-dir", default=".pruning-cache/models/tier1-wm-v2")
     p.add_argument("--wm-ckpt", default=None, help="Optional Stage 1 checkpoint path when running --stage 2")
     p.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"])
@@ -1542,19 +1642,42 @@ def main() -> None:
     set_seed(args.seed)
     t_total0 = time.perf_counter()
 
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wm_ckpt_path = Path(args.wm_ckpt) if args.wm_ckpt else out_dir / "stage1_world_model.pt"
+
+    ckpt_loaded: dict[str, Any] | None = None
+    if args.stage in ("all", "1"):
+        train_shards, _, _ = _resolve_stage1_shard_paths(args)
+        if not train_shards:
+            raise FileNotFoundError(f"No Stage 1 train shards found under {args.datasets_v2_dir}")
+        schema_ver, entity_cnt, entity_dim, action_dim = _read_meta_dims(train_shards[0] / "meta.json")
+    else:
+        ckpt_loaded = torch.load(wm_ckpt_path, map_location="cpu", weights_only=False)
+        ckpt_cfg = dict(ckpt_loaded["config"])
+        rep_meta_dims = _read_meta_dims(Path(args.step2_dir) / "replays-train" / "meta.json")
+        schema_ver = int(ckpt_cfg.get("schema_version", rep_meta_dims[0]))
+        entity_cnt = int(ckpt_cfg.get("entity_count", rep_meta_dims[1]))
+        entity_dim = int(ckpt_cfg["entity_dim"])
+        action_dim = int(ckpt_cfg["action_dim"])
+
     config = PrunerV2Config(
+        schema_version=schema_ver,
+        entity_count=entity_cnt,
+        entity_dim=entity_dim,
+        action_dim=action_dim,
         hidden_dim=args.hidden_dim,
         num_heads=args.num_heads,
         ffn_dim=args.ffn_dim,
         prune_hidden_dim=args.prune_hidden_dim,
         dropout=args.dropout,
     )
+    print(
+        f"Resolved model schema from dataset meta.json: schemaVersion={config.schema_version}, "
+        f"entityCount={config.entity_count}, entityDim={config.entity_dim}, actionDim={config.action_dim}"
+    )
     device, dev_timings = resolve_device(args.device, config)
     print(f"Selected device: {device} (microbench: {dev_timings})")
-
-    out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    wm_ckpt_path = Path(args.wm_ckpt) if args.wm_ckpt else out_dir / "stage1_world_model.pt"
 
     stage1_summary: dict[str, Any] | None = None
     if args.stage in ("all", "1"):
@@ -1569,10 +1692,13 @@ def main() -> None:
         )
         print(f"Saved Stage 1 world-model checkpoint to {wm_ckpt_path}")
     else:
-        ckpt = torch.load(wm_ckpt_path, map_location="cpu", weights_only=False)
-        model = VgcPrunerV2(PrunerV2Config(**ckpt["config"])).to(device)
-        model.load_state_dict(ckpt["state_dict"])
-        stage1_summary = ckpt.get("stage1_summary")
+        assert ckpt_loaded is not None
+        ckpt_cfg = dict(ckpt_loaded["config"])
+        ckpt_cfg.setdefault("schema_version", config.schema_version)
+        config = PrunerV2Config(**ckpt_cfg)
+        model = VgcPrunerV2(config).to(device)
+        model.load_state_dict(ckpt_loaded["state_dict"])
+        stage1_summary = ckpt_loaded.get("stage1_summary")
         print(f"Loaded Stage 1 checkpoint from {wm_ckpt_path}")
 
     if args.stage == "1":
@@ -1584,7 +1710,7 @@ def main() -> None:
     ckpt_path = out_dir / "checkpoint.pt"
     torch.save(
         {
-            "config": vars(config),
+            "config": vars(final_model.config),
             "state_dict": {k: v.cpu() for k, v in final_model.state_dict().items()},
             "stage1_summary": stage1_summary,
             "stage2_summary": stage2_summary,
@@ -1597,7 +1723,9 @@ def main() -> None:
         final_model,
         out_dir / "model.json",
         weights_filename="model.bin",
+        schema_version=final_model.config.schema_version,
         extra_metadata={
+            "schemaVersion": final_model.config.schema_version,
             "totalParams": final_model.count_parameters(),
             "inferenceParams": final_model.count_inference_parameters(),
             "device": str(device),

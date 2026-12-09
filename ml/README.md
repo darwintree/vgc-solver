@@ -2,9 +2,9 @@
 
 PyTorch training pipelines for the Tier 1 VGC 4v4 neural action pruner:
 - **`vgc-pruner-v1`**: `~0.17M` params (`D=96, H=4, F=192, P=32`) Direct Future Prediction (DFP) 5-signal backbone + nonlinear pruning head.
-- **`vgc-pruner-v2`**: Same shared `D=96, H=4, F=192` WASM-SIMD-compatible backbone trained in two stages:
-  1. **Stage 1 (Self-Supervised `9x16` Entity World Model)**: `189,761` training params with a training-only entity-interaction head predicting objective physical post-turn transitions (`8` Pokemon x `16` + `1` Global Field x `16`, dropped at export).
-  2. **Stage 2 (Hybrid Cold-Start Prune Head, `P=64`, `168,033` inference params)**: Reads `a3` (`[D]`) directly, trained jointly on public OTS Champions VGC replays (`replays-train`) and synthetic exact `train`-split endgames (`endgames-train`), automatically ablating `--backbone-mode frozen|low-lr` on validation splits.
+- **`vgc-pruner-v2`**: Same shared `D=96, H=4, F=192` WASM-SIMD-compatible backbone trained in two stages (with `schemaVersion`, `entityDim`, and `actionDim` read dynamically from dataset `meta.json`, e.g. v2 schema `entityDim=155, actionDim=183`):
+  1. **Stage 1 (Self-Supervised `9x16` Entity World Model)**: Training-only entity-interaction head predicting objective physical post-turn transitions (`8` Pokemon x `16` + `1` Global Field x `16`, dropped at export).
+  2. **Stage 2 (Hybrid Cold-Start Prune Head, `P=64`)**: Reads `a3` (`[D]`) directly, trained with 1:1 balanced epoch exposure between public OTS Champions VGC replays (`replays-train`, category weights `Attack=1.0, Protect=1.1, Switch=1.35, SpeedControl=1.15`) and shape-stratified synthetic exact `train`-split endgames (`endgames-train`, soft CE + EV-weighted pairwise ranking with `2.0x` weight on lethal `best_ev >= 0.85` vs `ev_bad <= 0.25`), automatically ablating `--backbone-mode frozen|low-lr` strictly on `replays-val` + `endgames-val`.
 
 ## 1. Environment Setup
 
@@ -36,18 +36,20 @@ node scripts/export-world-dataset.mjs --split train   --states 800  --seed 201 -
 node scripts/export-world-dataset.mjs --split holdout --states 800  --seed 301 --format regmd --out .pruning-cache/datasets-v2/holdout
 ```
 
-2. **Stage 2 Hybrid Cold-Start Datasets** (public OTS replays excluding held-out `data/champions-replays/doubles/` + synthetic exact `train`-split endgames) into `.pruning-cache/step2-data/`:
+2. **Stage 2 Hybrid Cold-Start Datasets** (public OTS replays excluding held-out `data/champions-replays/doubles/` + shape-stratified synthetic exact `train`-split endgames: `2v2 >= 120` @ `maxMs=2000`, `3v2/2v3 >= 60` @ `maxMs=2000`, `1v2/2v1/1v3/3v1 >= 220` @ `maxMs=1200`) into `.pruning-cache/step2-data-v3/`:
 
 ```bash
-node scripts/collect-step2-data.mjs --mode all
+node scripts/collect-step2-data.mjs --mode all --reuse-cached-replays --out-dir .pruning-cache/step2-data-v3
 ```
+
+(`--reuse-cached-replays` defaults to `true` when `.pruning-cache/train-replays/doubles/` already has `>= 200` JSON files; `--out-dir` defaults to `.pruning-cache/step2-data-v3`.)
 
 ## 3. Train & Export `vgc-pruner-v2`
 
-`--device` supports `auto` (CUDA if present, else benchmarks MPS vs CPU), `cuda`, `mps`, or `cpu`; `--backbone-mode` supports `auto` (runs both `frozen` and `low-lr` and selects best on `replays-val` + `endgames-val`), `frozen`, or `low-lr`:
+`--device` supports `auto` (CUDA if present, else benchmarks MPS vs CPU), `cuda`, `mps`, or `cpu`; `--backbone-mode` supports `auto` (runs both `frozen` and `low-lr` and selects best strictly on `replays-val` + `endgames-val`), `frozen`, or `low-lr`; `--step2-dir` defaults to `.pruning-cache/step2-data-v3`:
 
 ```bash
-uv run --project ml python ml/train_v2.py --stage all --backbone-mode auto --device auto
+uv run --project ml python ml/train_v2.py --stage all --backbone-mode auto --device auto --step2-dir .pruning-cache/step2-data-v3
 ```
 
 Outputs written under `.pruning-cache/models/tier1-wm-v2/` (gitignored):

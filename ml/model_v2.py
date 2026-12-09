@@ -58,9 +58,10 @@ KEY_FIELD_PAIRWISE_COLS: Tuple[int, ...] = (3, 5)
 
 @dataclass(frozen=True)
 class PrunerV2Config:
+    schema_version: int = 2
     entity_count: int = 9
-    entity_dim: int = 143
-    action_dim: int = 175
+    entity_dim: int = 155
+    action_dim: int = 183
     world_entity_dim: int = WORLD_ENTITY_DIM
     hidden_dim: int = 96
     num_heads: int = 4
@@ -112,6 +113,10 @@ class VgcPrunerV2(nn.Module):
         super().__init__()
         self.config = config or PrunerV2Config()
         c = self.config
+        if c.schema_version < 1:
+            raise ValueError(f"schema_version must be >= 1, got {c.schema_version}")
+        if c.entity_dim <= 0 or c.action_dim <= 0:
+            raise ValueError(f"entity_dim ({c.entity_dim}) and action_dim ({c.action_dim}) must be > 0")
         if c.hidden_dim % c.num_heads != 0:
             raise ValueError(
                 f"hidden_dim ({c.hidden_dim}) must be divisible by num_heads ({c.num_heads})"

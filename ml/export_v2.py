@@ -74,6 +74,7 @@ def export_vgc_pruner_v2(
     manifest_path: str | Path,
     weights_filename: str = "model.bin",
     extra_metadata: dict[str, Any] | None = None,
+    schema_version: int | None = None,
 ) -> Path:
     """Write inference-only <manifest_path> (model.json) and <weights_filename> (model.bin)."""
     manifest_file = Path(manifest_path)
@@ -81,6 +82,9 @@ def export_vgc_pruner_v2(
     weights_file = manifest_file.parent / weights_filename
 
     c = model.config
+    resolved_schema_version = int(schema_version if schema_version is not None else c.schema_version)
+    if resolved_schema_version < 1:
+        raise ValueError(f"schema_version must be >= 1, got {resolved_schema_version}")
     tensors = collect_vgc_pruner_v2_tensors(model)
 
     tensor_meta: dict[str, dict[str, Any]] = {}
@@ -100,7 +104,7 @@ def export_vgc_pruner_v2(
 
     manifest: dict[str, Any] = {
         "format": "vgc-pruner-v2",
-        "schemaVersion": 1,
+        "schemaVersion": resolved_schema_version,
         "entityCount": c.entity_count,
         "entityDim": c.entity_dim,
         "actionDim": c.action_dim,

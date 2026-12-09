@@ -43,14 +43,33 @@ const CATEGORY_TO_U8 = Object.freeze({
   'SpeedControl/Support': 3,
 });
 
-const TARGET_ENDGAME_SHAPES = new Set(['2v2', '3v2', '2v3', '2v1', '1v2']);
+const TARGET_ENDGAME_SHAPES = new Set(['2v2', '3v2', '2v3', '1v2', '2v1', '1v3', '3v1']);
+const ENDGAME_BUCKETS = Object.freeze({
+  '2v2': '2v2',
+  '3v2': '3v2',
+  '2v3': '3v2',
+  '1v2': 'small',
+  '2v1': 'small',
+  '1v3': 'small',
+  '3v1': 'small',
+});
+
+const DEFAULT_QUOTA_2V2 = 144;
+const DEFAULT_QUOTA_3V2 = 72;
+const DEFAULT_QUOTA_SMALL = 250;
+
+function parseBoolFlagVal(val, flagName) {
+  if (val === 'true' || val === '1') return true;
+  if (val === 'false' || val === '0') return false;
+  throw new Error(`Invalid boolean value "${val}" for --${flagName}`);
+}
 
 function parseArgs(argv) {
   const opts = {
     mode: 'all',
     heldOutDir: 'data/champions-replays/doubles',
     trainReplaysDir: '.pruning-cache/train-replays/doubles',
-    outDir: '.pruning-cache/step2-data',
+    outDir: '.pruning-cache/step2-data-v3',
     formats: ['gen9championsvgc2026regmcbo3', 'gen9championsvgc2026regmdbo3'],
     targetReplays: 240,
     minRating: 1450,
@@ -60,8 +79,18 @@ function parseArgs(argv) {
     fetchOnly: false,
     skipFetch: false,
     refreshReplays: false,
-    targetEndgames: 320,
-    solverMaxMs: 1200,
+    reuseCachedReplays: null,
+    targetEndgames: null,
+    quota2v2: DEFAULT_QUOTA_2V2,
+    quota3v2: DEFAULT_QUOTA_3V2,
+    quotaSmall: DEFAULT_QUOTA_SMALL,
+    hasExplicitQuotas: false,
+    solverMaxMsSmall: 1200,
+    solverMaxMs2v2: 2000,
+    solverMaxMs3v2: 2000,
+    maxProd2v2: 4800,
+    maxProd3v2: 3600,
+    workerDeadlineMs: 190_000,
     solverTol: 0.05,
     brTol: 0.05,
     minEvSpread: 0.05,
@@ -93,6 +122,14 @@ function parseArgs(argv) {
       opts.refreshReplays = true;
       continue;
     }
+    if (raw === '--reuse-cached-replays') {
+      opts.reuseCachedReplays = true;
+      continue;
+    }
+    if (raw === '--no-reuse-cached-replays') {
+      opts.reuseCachedReplays = false;
+      continue;
+    }
     if (!raw.startsWith('--')) {
       throw new Error(`Unexpected positional argument: ${raw}`);
     }
@@ -115,7 +152,11 @@ function parseArgs(argv) {
         opts.trainReplaysDir = val;
         break;
       case 'out':
+      case 'out-dir':
         opts.outDir = val;
+        break;
+      case 'reuse-cached-replays':
+        opts.reuseCachedReplays = parseBoolFlagVal(val, 'reuse-cached-replays');
         break;
       case 'target-replays':
         opts.targetReplays = Number(val);
@@ -135,8 +176,38 @@ function parseArgs(argv) {
       case 'target-endgames':
         opts.targetEndgames = Number(val);
         break;
+      case 'quota-2v2':
+        opts.quota2v2 = Math.max(0, Number(val));
+        opts.hasExplicitQuotas = true;
+        break;
+      case 'quota-3v2':
+        opts.quota3v2 = Math.max(0, Number(val));
+        opts.hasExplicitQuotas = true;
+        break;
+      case 'quota-small':
+        opts.quotaSmall = Math.max(0, Number(val));
+        opts.hasExplicitQuotas = true;
+        break;
       case 'solver-max-ms':
-        opts.solverMaxMs = Number(val);
+        opts.solverMaxMsSmall = Number(val);
+        break;
+      case 'solver-max-ms-2v2':
+        opts.solverMaxMs2v2 = Number(val);
+        break;
+      case 'solver-max-ms-3v2':
+        opts.solverMaxMs3v2 = Number(val);
+        break;
+      case 'solver-max-ms-small':
+        opts.solverMaxMsSmall = Number(val);
+        break;
+      case 'max-prod-2v2':
+        opts.maxProd2v2 = Number(val);
+        break;
+      case 'max-prod-3v2':
+        opts.maxProd3v2 = Number(val);
+        break;
+      case 'worker-deadline-ms':
+        opts.workerDeadlineMs = Number(val);
         break;
       case 'solver-tol':
         opts.solverTol = Number(val);
@@ -172,7 +243,37 @@ function parseArgs(argv) {
         throw new Error(`Unknown option: --${key}`);
     }
   }
+
+  if (opts.refreshReplays && opts.reuseCachedReplays === true) {
+    throw new Error('Conflicting options: --refresh-replays cannot be combined with --reuse-cached-replays');
+  }
+
+  if (opts.targetEndgames !== null && !opts.hasExplicitQuotas) {
+    const total = Math.max(1, Math.round(opts.targetEndgames));
+    const baseSum = DEFAULT_QUOTA_2V2 + DEFAULT_QUOTA_3V2 + DEFAULT_QUOTA_SMALL;
+    opts.quota2v2 = Math.round((total * DEFAULT_QUOTA_2V2) / baseSum);
+    opts.quota3v2 = Math.round((total * DEFAULT_QUOTA_3V2) / baseSum);
+    opts.quotaSmall = Math.max(0, total - opts.quota2v2 - opts.quota3v2);
+  }
+  opts.targetEndgames = opts.quota2v2 + opts.quota3v2 + opts.quotaSmall;
+
   return opts;
+}
+
+function countCachedReplayJsonFiles(trainReplaysDir) {
+  const absDir = path.resolve(trainReplaysDir);
+  if (!fs.existsSync(absDir)) return 0;
+  let count = 0;
+  for (const name of fs.readdirSync(absDir)) {
+    if (name.endsWith('.json')) count++;
+  }
+  return count;
+}
+
+function resolveReuseCachedReplays(opts) {
+  if (opts.refreshReplays) return false;
+  if (opts.reuseCachedReplays !== null) return opts.reuseCachedReplays;
+  return countCachedReplayJsonFiles(opts.trainReplaysDir) >= 200;
 }
 
 function toLittleEndianBuffer(typedArray) {
@@ -657,10 +758,15 @@ async function runReplaysMode(opts) {
   const HELD_OUT_IDS = loadHeldOutDenyList(opts.heldOutDir);
   console.log(`[replays] Loaded immutable HELD_OUT_IDS (${HELD_OUT_IDS.count} replays, ${HELD_OUT_IDS.fullIds.length} keys).`);
 
+  const reuseCached = resolveReuseCachedReplays(opts);
   let cachedReplays;
-  if (opts.skipFetch) {
+  if (opts.skipFetch || reuseCached) {
+    const jsonCount = countCachedReplayJsonFiles(opts.trainReplaysDir);
     cachedReplays = scanCachedTrainReplays(opts.trainReplaysDir, HELD_OUT_IDS, opts.minRating, opts.minTurns);
-    console.log(`[replays] --skip-fetch: loaded ${cachedReplays.length} cached replays from ${opts.trainReplaysDir}.`);
+    const reason = opts.skipFetch ? '--skip-fetch' : `--reuse-cached-replays (cachedFiles=${jsonCount})`;
+    console.log(
+      `[replays] ${reason}: loaded ${cachedReplays.length} valid cached replays from ${opts.trainReplaysDir} (0 network requests, heldOutOverlap=0).`
+    );
   } else {
     cachedReplays = await fetchTrainingReplays(opts, HELD_OUT_IDS);
   }
@@ -1057,7 +1163,7 @@ function readEndgameShardBinary(shardPrefix) {
   };
 }
 
-function runEndgameWorkerShard(opts) {
+async function runEndgameWorkerShard(opts) {
   const splitInfo = getSpeciesSplit({ruleset: 'regmd'});
   const shardSeed = (opts.seed + Math.imul(opts.workerShard + 1, 1000003)) >>> 0 || 1;
   const rng = new FastRng(shardSeed);
@@ -1069,12 +1175,38 @@ function runEndgameWorkerShard(opts) {
     converged: 0,
     keptStates: 0,
     shapeCounts: {},
+    bucketCounts: {'2v2': 0, '3v2': 0, small: 0},
   };
 
-  const maxMatchups = Math.max(400, opts.workerTarget * 35);
-  const deadlineMs = performance.now() + 115_000;
+  let stopped = false;
+  const needs = {
+    '2v2': opts.quota2v2,
+    '3v2': opts.quota3v2,
+    small: opts.quotaSmall,
+  };
+  if (typeof process.on === 'function') {
+    process.on('message', msg => {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'stop') {
+        stopped = true;
+      } else if (msg.type === 'needs' && msg.remaining) {
+        needs['2v2'] = Math.max(0, Number(msg.remaining['2v2'] ?? 0));
+        needs['3v2'] = Math.max(0, Number(msg.remaining['3v2'] ?? 0));
+        needs.small = Math.max(0, Number(msg.remaining.small ?? 0));
+      }
+    });
+  }
 
-  while (records.length < opts.workerTarget && stats.matchupsRun < maxMatchups && performance.now() < deadlineMs) {
+  const anyNeeded = () => !stopped && (needs['2v2'] > 0 || needs['3v2'] > 0 || needs.small > 0);
+  const totalQuota = Math.max(1, opts.quota2v2 + opts.quota3v2 + opts.quotaSmall);
+  const maxMatchups = Math.max(2500, totalQuota * 40);
+  const deadlineMs = performance.now() + opts.workerDeadlineMs;
+
+  while (anyNeeded() && stats.matchupsRun < maxMatchups && performance.now() < deadlineMs) {
+    // Yield to event loop once per matchup so IPC needs/stop updates from coordinator arrive promptly
+    await new Promise(resolve => setImmediate(resolve));
+    if (!anyNeeded() || performance.now() >= deadlineMs) break;
+
     const matchupIdx = stats.matchupsRun++;
     const matchupSeed = ((shardSeed ^ Math.imul(matchupIdx + 1, 0x9e3779b9)) >>> 0) || 1;
     const matchup = generateSyntheticMatchup({
@@ -1089,11 +1221,9 @@ function runEndgameWorkerShard(opts) {
     const matchupKey = `s${opts.workerShard}-m${matchupIdx}-${matchupSeed}`;
 
     let cur = cloneState(matchup.initialState);
-    let matchupSolved = false;
-    let attemptsInMatchup = 0;
-    let tried3v2 = false;
+    const triedBuckets = new Set();
 
-    for (let turn = 1; turn <= 14 && !matchupSolved && performance.now() < deadlineMs; turn++) {
+    for (let turn = 1; turn <= 14 && anyNeeded() && performance.now() < deadlineMs; turn++) {
       let guard = 0;
       while (cur.phase.kind === 'switch' && guard++ < 12) {
         const sw0 = legalSideActions(matchup.ctx, cur, 0);
@@ -1111,45 +1241,59 @@ function runEndgameWorkerShard(opts) {
       const alive0 = countAlive(cur, 0);
       const alive1 = countAlive(cur, 1);
       const shape = `${alive0}v${alive1}`;
+      const bucket = ENDGAME_BUCKETS[shape];
 
       const legal0 = legalSideActions(matchup.ctx, cur, 0);
       const legal1 = legalSideActions(matchup.ctx, cur, 1);
-      const is3v2 = shape === '3v2' || shape === '2v3';
+      if (legal0.length === 0 || legal1.length === 0) break;
 
       if (
-        TARGET_ENDGAME_SHAPES.has(shape) &&
-        attemptsInMatchup < 3 &&
-        (!is3v2 || !tried3v2) &&
-        (legal0.length >= opts.minActions || legal1.length >= opts.minActions) &&
-        legal0.length >= 1 &&
-        legal1.length >= 1
+        bucket &&
+        needs[bucket] > 0 &&
+        !triedBuckets.has(bucket) &&
+        (legal0.length >= opts.minActions || legal1.length >= opts.minActions)
       ) {
-        if (is3v2) tried3v2 = true;
-        stats.solveAttempts++;
-        attemptsInMatchup++;
-        const solver = new BoundedSolver({
-          adapter,
-          tolerance: opts.solverTol,
-          maxSearchMs: opts.solverMaxMs,
-        });
-        const res = solver.solve(cur);
-        if (res.converged) {
-          stats.converged++;
-          const recs = extractSideSolveRecords(res, solver, matchup.ctx, cur, matchupKey, shape, opts);
-          if (recs.length > 0) {
-            for (const r of recs) {
-              if (records.length >= opts.workerTarget) break;
-              records.push(r);
-              stats.keptStates++;
-              stats.shapeCounts[r.shape] = (stats.shapeCounts[r.shape] ?? 0) + 1;
+        const prod = legal0.length * legal1.length;
+        const maxProd =
+          bucket === '2v2' ? opts.maxProd2v2 : bucket === '3v2' ? opts.maxProd3v2 : Infinity;
+
+        if (prod <= maxProd) {
+          triedBuckets.add(bucket);
+          const maxMs =
+            bucket === '2v2'
+              ? opts.solverMaxMs2v2
+              : bucket === '3v2'
+                ? opts.solverMaxMs3v2
+                : opts.solverMaxMsSmall;
+
+          stats.solveAttempts++;
+          const solver = new BoundedSolver({
+            adapter,
+            tolerance: opts.solverTol,
+            maxSearchMs: maxMs,
+          });
+          const res = solver.solve(cur);
+          if (res.converged) {
+            stats.converged++;
+            const recs = extractSideSolveRecords(res, solver, matchup.ctx, cur, matchupKey, shape, opts);
+            if (recs.length > 0) {
+              for (const r of recs) {
+                records.push(r);
+                stats.keptStates++;
+                stats.shapeCounts[r.shape] = (stats.shapeCounts[r.shape] ?? 0) + 1;
+                stats.bucketCounts[bucket] = (stats.bucketCounts[bucket] ?? 0) + 1;
+              }
+              needs[bucket] = Math.max(0, needs[bucket] - recs.length);
+              if (typeof process.send === 'function') {
+                process.send({type: 'collected', bucket, count: recs.length});
+              }
+              await new Promise(resolve => setImmediate(resolve));
+              if (!anyNeeded()) break;
             }
-            matchupSolved = true;
-            break;
           }
         }
       }
 
-      if (legal0.length === 0 || legal1.length === 0) break;
       const act0 = pickRolloutSideAction(matchup.ctx, cur, 0, legal0, rng);
       const act1 = pickRolloutSideAction(matchup.ctx, cur, 1, legal1, rng);
       cur = stepBattle(matchup.ctx, cur, act0, act1, {
@@ -1161,6 +1305,9 @@ function runEndgameWorkerShard(opts) {
   }
 
   writeEndgameShardBinary(opts.workerOut, records, stats);
+  if (typeof process.disconnect === 'function' && process.connected) {
+    process.disconnect();
+  }
 }
 
 function writeEndgameSplitDataset(splitName, selectedRows, shards, outDir) {
@@ -1178,6 +1325,7 @@ function writeEndgameSplitDataset(splitName, selectedRows, shards, outDir) {
   const actionEvs = new Float32Array(totalActions);
 
   const shapeCounts = {};
+  const bucketCounts = {'2v2': 0, '3v2_2v3': 0, small: 0};
   let actionCursor = 0;
   offsets[0] = 0;
 
@@ -1220,6 +1368,11 @@ function writeEndgameSplitDataset(splitName, selectedRows, shards, outDir) {
     actionEvs.set(evSlice, actionCursor);
 
     shapeCounts[ref.shape] = (shapeCounts[ref.shape] ?? 0) + 1;
+    const b = ENDGAME_BUCKETS[ref.shape];
+    if (b === '2v2') bucketCounts['2v2']++;
+    else if (b === '3v2') bucketCounts['3v2_2v3']++;
+    else if (b === 'small') bucketCounts.small++;
+
     actionCursor += nActs;
     offsets[i + 1] = actionCursor;
   }
@@ -1246,6 +1399,7 @@ function writeEndgameSplitDataset(splitName, selectedRows, shards, outDir) {
     totalActions,
     zeroHoldoutLeakage: true,
     shapeCounts,
+    bucketCounts,
   };
   fs.writeFileSync(path.join(absOut, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8');
   return meta;
@@ -1253,23 +1407,42 @@ function writeEndgameSplitDataset(splitName, selectedRows, shards, outDir) {
 
 async function runEndgamesMode(opts) {
   const t0 = performance.now();
-  const numWorkers = Math.max(1, Math.min(opts.workers, opts.targetEndgames));
+  const numWorkers = Math.max(1, Math.min(opts.workers, Math.max(1, opts.targetEndgames)));
   const shardDir = path.resolve(opts.outDir, '.shards');
   fs.rmSync(shardDir, {recursive: true, force: true});
   fs.mkdirSync(shardDir, {recursive: true});
 
   console.log(
-    `[endgames] Collecting ~${opts.targetEndgames} converged non-degenerate side-states across ` +
-      `${numWorkers} workers (maxMs=${opts.solverMaxMs}, tol=${opts.solverTol}, evSpread>${opts.minEvSpread}, minActions>=${opts.minActions})...`
+    `[endgames] Collecting shape-stratified converged non-degenerate side-states across ${numWorkers} workers ` +
+      `(quotas: 2v2=${opts.quota2v2}@${opts.solverMaxMs2v2}ms, 3v2/2v3=${opts.quota3v2}@${opts.solverMaxMs3v2}ms, ` +
+      `small=${opts.quotaSmall}@${opts.solverMaxMsSmall}ms, total=${opts.targetEndgames}, tol=${opts.solverTol}, ` +
+      `evSpread>${opts.minEvSpread}, minActions>=${opts.minActions})...`
   );
 
-  const perWorkerBase = Math.floor(opts.targetEndgames / numWorkers);
-  const remainder = opts.targetEndgames % numWorkers;
+  const globalRemaining = {
+    '2v2': opts.quota2v2,
+    '3v2': opts.quota3v2,
+    small: opts.quotaSmall,
+  };
+  const liveChildren = new Set();
   const shardPrefixes = [];
+
+  const broadcastNeeds = () => {
+    const doneAll = globalRemaining['2v2'] <= 0 && globalRemaining['3v2'] <= 0 && globalRemaining.small <= 0;
+    const msg = doneAll ? {type: 'stop'} : {type: 'needs', remaining: {...globalRemaining}};
+    for (const ch of liveChildren) {
+      if (ch.connected) {
+        try {
+          ch.send(msg);
+        } catch {
+          // Ignore channel closed concurrently
+        }
+      }
+    }
+  };
 
   await Promise.all(
     Array.from({length: numWorkers}, (_, w) => {
-      const target = perWorkerBase + (w < remainder ? 1 : 0);
       const shardPrefix = path.join(shardDir, `shard-${w}`);
       shardPrefixes.push(shardPrefix);
       return new Promise((resolve, reject) => {
@@ -1280,12 +1453,26 @@ async function runEndgamesMode(opts) {
             'endgames-worker',
             '--worker-shard',
             String(w),
-            '--worker-target',
-            String(target),
             '--worker-out',
             shardPrefix,
-            '--solver-max-ms',
-            String(opts.solverMaxMs),
+            '--quota-2v2',
+            String(opts.quota2v2),
+            '--quota-3v2',
+            String(opts.quota3v2),
+            '--quota-small',
+            String(opts.quotaSmall),
+            '--solver-max-ms-2v2',
+            String(opts.solverMaxMs2v2),
+            '--solver-max-ms-3v2',
+            String(opts.solverMaxMs3v2),
+            '--solver-max-ms-small',
+            String(opts.solverMaxMsSmall),
+            '--max-prod-2v2',
+            String(opts.maxProd2v2),
+            '--max-prod-3v2',
+            String(opts.maxProd3v2),
+            '--worker-deadline-ms',
+            String(opts.workerDeadlineMs),
             '--solver-tol',
             String(opts.solverTol),
             '--br-tol',
@@ -1299,11 +1486,25 @@ async function runEndgamesMode(opts) {
           ],
           {stdio: ['ignore', 'inherit', 'inherit', 'ipc']}
         );
+        liveChildren.add(child);
+        child.on('message', msg => {
+          if (!msg || typeof msg !== 'object' || msg.type !== 'collected') return;
+          const b = msg.bucket;
+          const c = Number(msg.count ?? 0);
+          if (b in globalRemaining && c > 0) {
+            globalRemaining[b] = Math.max(0, globalRemaining[b] - c);
+            broadcastNeeds();
+          }
+        });
         child.on('exit', code => {
+          liveChildren.delete(child);
           if (code === 0) resolve();
           else reject(new Error(`Endgame worker ${w} exited with code ${code}`));
         });
-        child.on('error', reject);
+        child.on('error', err => {
+          liveChildren.delete(child);
+          reject(err);
+        });
       });
     })
   );
@@ -1323,11 +1524,12 @@ async function runEndgamesMode(opts) {
     }
   }
 
-  if (allRows.length < 10) {
+  if (allRows.length < 4) {
     throw new Error(`Too few converged non-degenerate endgame side-states collected: ${allRows.length}`);
   }
 
-  // Group by matchupKey so side 0 and side 1 of the same matchup never split across train and val
+  // Group by matchupKey so side 0 and side 1 of the same matchup never split across train and val,
+  // and stratify val split across primary buckets ('3v2', '2v2', 'small').
   const byMatchup = new Map();
   for (const row of allRows) {
     let arr = byMatchup.get(row.matchupKey);
@@ -1337,15 +1539,32 @@ async function runEndgamesMode(opts) {
     }
     arr.push(row);
   }
-  const matchupKeys = [...byMatchup.keys()].sort((a, b) =>
+  const bucketMatchups = {'3v2': [], '2v2': [], small: []};
+  for (const [mk, rows] of byMatchup.entries()) {
+    const buckets = new Set(rows.map(r => ENDGAME_BUCKETS[r.shape] ?? 'small'));
+    const primary = buckets.has('3v2') ? '3v2' : buckets.has('2v2') ? '2v2' : 'small';
+    bucketMatchups[primary].push(mk);
+  }
+  const valMatchups = new Set();
+  for (const keys of Object.values(bucketMatchups)) {
+    if (keys.length < 2) continue;
+    keys.sort((a, b) => deterministicScore(opts.seed, a).localeCompare(deterministicScore(opts.seed, b)));
+    const valCnt = Math.max(1, Math.round(keys.length * opts.valFraction));
+    for (const mk of keys.slice(0, valCnt)) valMatchups.add(mk);
+  }
+  if (valMatchups.size === 0 && byMatchup.size >= 2) {
+    const allKeys = [...byMatchup.keys()].sort((a, b) =>
+      deterministicScore(opts.seed, a).localeCompare(deterministicScore(opts.seed, b))
+    );
+    valMatchups.add(allKeys[0]);
+  }
+
+  const orderedMatchupKeys = [...byMatchup.keys()].sort((a, b) =>
     deterministicScore(opts.seed, a).localeCompare(deterministicScore(opts.seed, b))
   );
-  const valMatchupCount = Math.max(1, Math.round(matchupKeys.length * opts.valFraction));
-  const valMatchups = new Set(matchupKeys.slice(0, valMatchupCount));
-
   const trainRows = [];
   const valRows = [];
-  for (const mk of matchupKeys) {
+  for (const mk of orderedMatchupKeys) {
     const targetArr = valMatchups.has(mk) ? valRows : trainRows;
     targetArr.push(...byMatchup.get(mk));
   }
@@ -1384,17 +1603,24 @@ function usage() {
     '',
     'Options:',
     '  --mode replays|endgames|all   Collection mode (default: all)',
+    '  --reuse-cached-replays        Reuse cached replays with 0 network requests (default: true if >=200 cached JSONs)',
+    '  --no-reuse-cached-replays     Disable auto-reusing cached replays',
     '  --target-replays N            Target public Bo3 OTS replays (default: 240)',
     '  --min-rating N                Minimum replay rating (default: 1450)',
     '  --min-turns N                 Minimum replay turns (default: 5)',
     '  --fetch-only                  Only fetch & cache replays (Mode A)',
     '  --skip-fetch                  Only process cached replays (Mode A)',
     '  --refresh-replays             Clear and re-fetch cached replays',
-    '  --target-endgames N           Target non-degenerate endgame side-states (default: 320)',
-    '  --solver-max-ms N             BoundedSolver maxSearchMs (default: 1200)',
+    '  --quota-2v2 N                 Target converged 2v2 side-states (default: 144)',
+    '  --quota-3v2 N                 Target converged 3v2/2v3 side-states (default: 72)',
+    '  --quota-small N               Target converged 1v2/2v1/1v3/3v1 side-states (default: 250)',
+    '  --target-endgames N           Total endgame target scaling the 3 bucket quotas proportionally',
+    '  --solver-max-ms-2v2 N         BoundedSolver maxSearchMs for 2v2 (default: 2000)',
+    '  --solver-max-ms-3v2 N         BoundedSolver maxSearchMs for 3v2/2v3 (default: 2000)',
+    '  --solver-max-ms N             BoundedSolver maxSearchMs for 1v2/2v1/1v3/3v1 (default: 1200)',
     '  --solver-tol F                BoundedSolver tolerance (default: 0.05)',
     '  --workers N                   Parallel child workers for endgames (default: min(cpus,10))',
-    '  --out <dir>                   Output directory (default: .pruning-cache/step2-data)',
+    '  --out-dir <dir>               Output directory (default: .pruning-cache/step2-data-v3; alias: --out)',
     '  --seed S                      Deterministic split/sampling seed (default: 202602)',
   ].join('\n');
 }
@@ -1406,7 +1632,7 @@ async function main() {
     return;
   }
   if (opts.mode === 'endgames-worker') {
-    runEndgameWorkerShard(opts);
+    await runEndgameWorkerShard(opts);
     return;
   }
 
