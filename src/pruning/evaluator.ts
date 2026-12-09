@@ -137,6 +137,7 @@ export interface EndgameSideGroundTruth {
 export interface EndgameBaselineStats {
   name: string;
   sideStates: number;
+  nonDegenerateSideStates: number;
   nonTrivialSideStates: number;
   totalMs: number;
   msPerState: number;
@@ -144,6 +145,10 @@ export interface EndgameBaselineStats {
   eqWeightRecallAtK: Record<number, number>;
   oracleBrRecallAtK: Record<number, number>;
   falseSafeRateAtK: Record<number, number>;
+  nonDegenerateEqSetRecallAtK: Record<number, number>;
+  nonDegenerateEqWeightRecallAtK: Record<number, number>;
+  nonDegenerateOracleBrRecallAtK: Record<number, number>;
+  nonDegenerateFalseSafeRateAtK: Record<number, number>;
   nonTrivialEqWeightRecallAtK: Record<number, number>;
   nonTrivialOracleBrRecallAtK: Record<number, number>;
   nonTrivialFalseSafeRateAtK: Record<number, number>;
@@ -209,12 +214,14 @@ export function categorizeSideAction(
     } else if (
       move.category === 'Status' ||
       SPEED_CTRL_SUPPORT_SPECIAL_KINDS.has(move.specialKind) ||
-      move.id === 'icywind' ||
-      move.id === 'electroweb' ||
-      move.id === 'snarl' ||
-      move.id === 'strugglebug' ||
-      !!move.targetBoosts?.spe ||
-      move.secondaries.some(sec => (sec.boosts?.spe ?? 0) < 0)
+      (move.targetBoosts?.spe ?? 0) < 0 ||
+      (move.targetBoosts?.atk ?? 0) < 0 ||
+      (move.targetBoosts?.spa ?? 0) < 0 ||
+      move.secondaries.some(sec =>
+        (sec.boosts?.spe ?? 0) < 0 ||
+        (sec.boosts?.atk ?? 0) < 0 ||
+        (sec.boosts?.spa ?? 0) < 0
+      )
     ) {
       hasSpeedOrSupport = true;
     }
@@ -1436,6 +1443,11 @@ export function evaluateEndgameOracleMetrics(
     const brHitSum: Record<number, number> = {};
     const falseSafeSum: Record<number, number> = {};
 
+    const ndEqSetSum: Record<number, number> = {};
+    const ndEqWeightSum: Record<number, number> = {};
+    const ndBrHitSum: Record<number, number> = {};
+    const ndFalseSafeSum: Record<number, number> = {};
+
     const ntEqWeightSum: Record<number, number> = {};
     const ntBrHitSum: Record<number, number> = {};
     const ntFalseSafeSum: Record<number, number> = {};
@@ -1445,11 +1457,16 @@ export function evaluateEndgameOracleMetrics(
       eqWeightSum[k] = 0;
       brHitSum[k] = 0;
       falseSafeSum[k] = 0;
+      ndEqSetSum[k] = 0;
+      ndEqWeightSum[k] = 0;
+      ndBrHitSum[k] = 0;
+      ndFalseSafeSum[k] = 0;
       ntEqWeightSum[k] = 0;
       ntBrHitSum[k] = 0;
       ntFalseSafeSum[k] = 0;
     }
 
+    let nonDegenerateCount = 0;
     let nonTrivialCount = 0;
     const t0 = performance.now();
 
@@ -1461,7 +1478,13 @@ export function evaluateEndgameOracleMetrics(
       const rankedIndices = ranked.map(sa => keyToIdx.get(sideActionKey(sa)) ?? -1).filter(i => i >= 0);
 
       let globalBestEv = -Infinity;
-      for (const ev of tr.evMid) if (ev > globalBestEv) globalBestEv = ev;
+      let globalWorstEv = Infinity;
+      for (const ev of tr.evMid) {
+        if (ev > globalBestEv) globalBestEv = ev;
+        if (ev < globalWorstEv) globalWorstEv = ev;
+      }
+      const isNonDegenerate = (globalBestEv - globalWorstEv) > brTolerance;
+      if (isNonDegenerate) nonDegenerateCount++;
 
       const isNonTrivial = tr.legalActions.length > 10;
       if (isNonTrivial) nonTrivialCount++;
@@ -1498,6 +1521,13 @@ export function evaluateEndgameOracleMetrics(
         const isFalseSafe = (bestOutside - bestTopK) > brTolerance ? 1 : 0;
         falseSafeSum[k] += isFalseSafe;
 
+        if (isNonDegenerate) {
+          ndEqSetSum[k] += setRec;
+          ndEqWeightSum[k] += weightSum;
+          ndBrHitSum[k] += brHit;
+          ndFalseSafeSum[k] += isFalseSafe;
+        }
+
         if (isNonTrivial) {
           ntEqWeightSum[k] += weightSum;
           ntBrHitSum[k] += brHit;
@@ -1508,12 +1538,17 @@ export function evaluateEndgameOracleMetrics(
 
     const totalMs = performance.now() - t0;
     const n = truths.length || 1;
+    const ndN = nonDegenerateCount || 1;
     const ntN = nonTrivialCount || 1;
 
     const eqSetRecallAtK: Record<number, number> = {};
     const eqWeightRecallAtK: Record<number, number> = {};
     const oracleBrRecallAtK: Record<number, number> = {};
     const falseSafeRateAtK: Record<number, number> = {};
+    const nonDegenerateEqSetRecallAtK: Record<number, number> = {};
+    const nonDegenerateEqWeightRecallAtK: Record<number, number> = {};
+    const nonDegenerateOracleBrRecallAtK: Record<number, number> = {};
+    const nonDegenerateFalseSafeRateAtK: Record<number, number> = {};
     const nonTrivialEqWeightRecallAtK: Record<number, number> = {};
     const nonTrivialOracleBrRecallAtK: Record<number, number> = {};
     const nonTrivialFalseSafeRateAtK: Record<number, number> = {};
@@ -1523,6 +1558,10 @@ export function evaluateEndgameOracleMetrics(
       eqWeightRecallAtK[k] = truths.length > 0 ? eqWeightSum[k] / n : 0;
       oracleBrRecallAtK[k] = truths.length > 0 ? brHitSum[k] / n : 0;
       falseSafeRateAtK[k] = truths.length > 0 ? falseSafeSum[k] / n : 0;
+      nonDegenerateEqSetRecallAtK[k] = nonDegenerateCount > 0 ? ndEqSetSum[k] / ndN : 0;
+      nonDegenerateEqWeightRecallAtK[k] = nonDegenerateCount > 0 ? ndEqWeightSum[k] / ndN : 0;
+      nonDegenerateOracleBrRecallAtK[k] = nonDegenerateCount > 0 ? ndBrHitSum[k] / ndN : 0;
+      nonDegenerateFalseSafeRateAtK[k] = nonDegenerateCount > 0 ? ndFalseSafeSum[k] / ndN : 0;
       nonTrivialEqWeightRecallAtK[k] = nonTrivialCount > 0 ? ntEqWeightSum[k] / ntN : 0;
       nonTrivialOracleBrRecallAtK[k] = nonTrivialCount > 0 ? ntBrHitSum[k] / ntN : 0;
       nonTrivialFalseSafeRateAtK[k] = nonTrivialCount > 0 ? ntFalseSafeSum[k] / ntN : 0;
@@ -1531,6 +1570,7 @@ export function evaluateEndgameOracleMetrics(
     results.push({
       name: base.name,
       sideStates: truths.length,
+      nonDegenerateSideStates: nonDegenerateCount,
       nonTrivialSideStates: nonTrivialCount,
       totalMs,
       msPerState: truths.length > 0 ? totalMs / truths.length : 0,
@@ -1538,6 +1578,10 @@ export function evaluateEndgameOracleMetrics(
       eqWeightRecallAtK,
       oracleBrRecallAtK,
       falseSafeRateAtK,
+      nonDegenerateEqSetRecallAtK,
+      nonDegenerateEqWeightRecallAtK,
+      nonDegenerateOracleBrRecallAtK,
+      nonDegenerateFalseSafeRateAtK,
       nonTrivialEqWeightRecallAtK,
       nonTrivialOracleBrRecallAtK,
       nonTrivialFalseSafeRateAtK,
@@ -1614,7 +1658,6 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
 
   const k8 = kValues.includes(8) ? 8 : kValues[Math.min(1, kValues.length - 1)];
   const k12 = kValues.includes(12) ? 12 : kValues[Math.min(2, kValues.length - 1)];
-  const k16 = kValues.includes(16) ? 16 : kValues[Math.min(3, kValues.length - 1)];
 
   const goNoGoChecks: Phase1GoNoGoCheck[] = [
     {
@@ -1648,6 +1691,9 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
   ];
 
   if (truths.length > 0) {
+    const hasNd = proxyEnd.nonDegenerateSideStates > 0;
+    const pNdEqWt = hasNd ? proxyEnd.nonDegenerateEqWeightRecallAtK[k12] : proxyEnd.eqWeightRecallAtK[k12];
+    const hNdEqWt = hasNd ? heurEnd.nonDegenerateEqWeightRecallAtK[k12] : heurEnd.eqWeightRecallAtK[k12];
     goNoGoChecks.push(
       {
         label: `Endgame Eq Set Recall@${k12} (Proxy >= Heuristic)`,
@@ -1657,11 +1703,11 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
         detail: `${(proxyEnd.eqSetRecallAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.eqSetRecallAtK[k12] * 100).toFixed(1)}%`,
       },
       {
-        label: `Endgame Eq Weight Recall@${k16} (Proxy >= Heuristic)`,
-        passed: proxyEnd.eqWeightRecallAtK[k16] >= heurEnd.eqWeightRecallAtK[k16] - 1e-6,
-        proxyValue: proxyEnd.eqWeightRecallAtK[k16],
-        heuristicValue: heurEnd.eqWeightRecallAtK[k16],
-        detail: `${(proxyEnd.eqWeightRecallAtK[k16] * 100).toFixed(1)}% vs ${(heurEnd.eqWeightRecallAtK[k16] * 100).toFixed(1)}%`,
+        label: `Endgame Non-Degen Eq Weight Recall@${k12} (Proxy >= Heuristic)`,
+        passed: pNdEqWt >= hNdEqWt - 1e-6,
+        proxyValue: pNdEqWt,
+        heuristicValue: hNdEqWt,
+        detail: `${(pNdEqWt * 100).toFixed(1)}% vs ${(hNdEqWt * 100).toFixed(1)}% (raw all=${(proxyEnd.eqWeightRecallAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.eqWeightRecallAtK[k12] * 100).toFixed(1)}%)`,
       },
       {
         label: `Endgame Oracle BR Recall@${k12} (Proxy >= Heuristic)`,
@@ -1733,7 +1779,10 @@ export function formatPhase1Report(report: Phase1EvalReport): string {
   lines.push('');
 
   if (report.endgameSideStates > 0) {
-    lines.push(`--- 2. Exact rem=2 Endgames (n=${report.endgameSideStates}, non-trivial(>10)=${report.endgameResults[0]?.nonTrivialSideStates ?? 0}, brTol=${report.brTolerance}) ---`);
+    lines.push(
+      `--- 2. Exact rem=2 Endgames (n=${report.endgameSideStates}, non-degen=${report.endgameResults[0]?.nonDegenerateSideStates ?? 0}, ` +
+      `non-trivial(>10)=${report.endgameResults[0]?.nonTrivialSideStates ?? 0}, brTol=${report.brTolerance}) ---`
+    );
     lines.push(`${'Baseline (Metric)'.padEnd(36)} ${'ms/st'.padStart(7)}  ${kHdr}`);
     lines.push('-'.repeat(48 + ks.length * 7));
     for (const e of report.endgameResults) {
@@ -1741,6 +1790,11 @@ export function formatPhase1Report(report: Phase1EvalReport): string {
       lines.push(`${(e.name + ' [EqSet]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.eqSetRecallAtK[k])).join(' ')}`);
       lines.push(`${(e.name + ' [OracBR]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.oracleBrRecallAtK[k])).join(' ')}`);
       lines.push(`${(e.name + ' [FalseSafe]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.falseSafeRateAtK[k])).join(' ')}`);
+      if (e.nonDegenerateSideStates > 0) {
+        lines.push(`${(e.name + ' [ND EqWt]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonDegenerateEqWeightRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [ND OracBR]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonDegenerateOracleBrRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [ND FalseSafe]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonDegenerateFalseSafeRateAtK[k])).join(' ')}`);
+      }
       if (e.nonTrivialSideStates > 0) {
         lines.push(`${(e.name + ' [>10 EqWt]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonTrivialEqWeightRecallAtK[k])).join(' ')}`);
         lines.push(`${(e.name + ' [>10 OracBR]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonTrivialOracleBrRecallAtK[k])).join(' ')}`);

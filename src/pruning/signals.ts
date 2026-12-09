@@ -580,10 +580,9 @@ function classifySlotAction(
     sk === 'redirect' ||
     sk === 'quash' ||
     sk === 'after-you' ||
-    move.id === 'icywind' ||
-    move.id === 'electroweb' ||
-    move.id === 'thunderwave' ||
-    !!move.targetBoosts?.spe ||
+    (move.targetBoosts?.spe ?? 0) < 0 ||
+    move.statusInflict === 'par' ||
+    move.statusInflict === 'slp' ||
     move.secondaries.some(sec => (sec.boosts?.spe ?? 0) < 0 || sec.status === 'par' || sec.status === 'slp');
 
   const isAllyHit =
