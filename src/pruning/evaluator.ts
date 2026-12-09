@@ -284,6 +284,9 @@ export function createNeuralDfpMultiViewBaseline(
   model: PruningBackend,
   options: MultiViewRankOptions & {name?: string} = {}
 ): ActionScorerBaseline {
+  if (!model.hasSignalHead) {
+    throw new Error('Cannot create NeuralDFP(MultiView) baseline: model has hasSignalHead=false');
+  }
   const baseline: ActionScorerBaseline = {
     name: options.name ?? 'NeuralDFP(MultiView)',
     rank(ctx, state, sideIdx, legalActions) {
@@ -1864,19 +1867,38 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
 
   const neuralIndices: Array<{idx: number; name: string}> = [];
   if (model) {
-    if (headMode === 'multiview' || headMode === 'both') {
-      const b = createNeuralDfpMultiViewBaseline(model);
-      neuralIndices.push({idx: baselines.length, name: b.name});
-      baselines.push(b);
-    }
-    if (headMode === 'learned' || headMode === 'both') {
-      if (model.hasPruneHead) {
-        const b = createNeuralDfpLearnedHeadBaseline(model);
+    if (model.hasSignalHead) {
+      if (headMode === 'multiview' || headMode === 'both') {
+        const b = createNeuralDfpMultiViewBaseline(model);
         neuralIndices.push({idx: baselines.length, name: b.name});
         baselines.push(b);
-      } else if (headMode === 'learned') {
+      }
+      if (headMode === 'learned' || headMode === 'both') {
+        if (model.hasPruneHead) {
+          const b = createNeuralDfpLearnedHeadBaseline(model);
+          neuralIndices.push({idx: baselines.length, name: b.name});
+          baselines.push(b);
+        } else if (headMode === 'learned') {
+          throw new Error(
+            `--head learned requested, but model "${options.modelPath}" has hasPruneHead=false`
+          );
+        }
+      }
+    } else {
+      if (headMode === 'multiview') {
         throw new Error(
-          `--head learned requested, but model "${options.modelPath}" has hasPruneHead=false`
+          `--head multiview requested, but model "${options.modelPath}" (${model.manifest.format}) has hasSignalHead=false`
+        );
+      }
+      if (model.hasPruneHead) {
+        const b = createNeuralDfpLearnedHeadBaseline(model, {
+          name: 'NeuralWorldModel(PruneHead)',
+        });
+        neuralIndices.push({idx: baselines.length, name: b.name});
+        baselines.push(b);
+      } else {
+        throw new Error(
+          `Model "${options.modelPath}" (${model.manifest.format}) has neither signal head nor prune head`
         );
       }
     }
