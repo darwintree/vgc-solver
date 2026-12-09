@@ -19,6 +19,11 @@ import {
   type StaticBattleContext,
   type StatusId,
 } from '../engine';
+import {extractBattleFeatures} from './features';
+import {
+  createPruningBackend,
+  type PruningBackend,
+} from './inference';
 import {
   computeActionSignalMatrix,
   rankActionsMultiViewUnion,
@@ -75,12 +80,19 @@ const PIVOT_MOVE_IDS = new Set([
 
 export interface ActionScorerBaseline {
   readonly name: string;
+  lastInferenceMs?: number;
   rank(
     ctx: StaticBattleContext,
     state: DynamicState,
     sideIdx: 0 | 1,
     legalActions: readonly SideAction[]
   ): SideAction[];
+}
+
+export interface LatencySummary {
+  msPerState: number;
+  p50Ms: number;
+  p95Ms: number;
 }
 
 export interface ReplayTurnSample {
@@ -116,6 +128,9 @@ export interface ReplayBaselineStats {
   samples: number;
   totalMs: number;
   msPerState: number;
+  p50Ms: number;
+  p95Ms: number;
+  inferenceStats?: LatencySummary;
   overallRecallAtK: Record<number, number>;
   byCategory: Record<ActionCategory, CategoryRecallRow>;
 }
@@ -141,6 +156,9 @@ export interface EndgameBaselineStats {
   nonTrivialSideStates: number;
   totalMs: number;
   msPerState: number;
+  p50Ms: number;
+  p95Ms: number;
+  inferenceStats?: LatencySummary;
   eqSetRecallAtK: Record<number, number>;
   eqWeightRecallAtK: Record<number, number>;
   oracleBrRecallAtK: Record<number, number>;
@@ -260,6 +278,58 @@ export function createProxySignalMultiViewBaseline(
       return ranked.map(r => r.action);
     },
   };
+}
+
+export function createNeuralDfpMultiViewBaseline(
+  model: PruningBackend,
+  options: MultiViewRankOptions & {name?: string} = {}
+): ActionScorerBaseline {
+  const baseline: ActionScorerBaseline = {
+    name: options.name ?? 'NeuralDFP(MultiView)',
+    rank(ctx, state, sideIdx, legalActions) {
+      if (legalActions.length <= 1) {
+        baseline.lastInferenceMs = 0;
+        return legalActions.slice();
+      }
+      const features = extractBattleFeatures(ctx, state, sideIdx, legalActions);
+      const t0 = performance.now();
+      const {signals} = model.predictSignalsAndScores(features);
+      baseline.lastInferenceMs = performance.now() - t0;
+      const ranked = rankActionsMultiViewUnion(signals, legalActions, options);
+      return ranked.map(r => r.action);
+    },
+  };
+  return baseline;
+}
+
+export function createNeuralDfpLearnedHeadBaseline(
+  model: PruningBackend,
+  options: {name?: string} = {}
+): ActionScorerBaseline {
+  if (!model.hasPruneHead) {
+    throw new Error('Cannot create NeuralDFP(LearnedHead) baseline: model has hasPruneHead=false');
+  }
+  const baseline: ActionScorerBaseline = {
+    name: options.name ?? 'NeuralDFP(LearnedHead)',
+    rank(ctx, state, sideIdx, legalActions) {
+      if (legalActions.length <= 1) {
+        baseline.lastInferenceMs = 0;
+        return legalActions.slice();
+      }
+      const features = extractBattleFeatures(ctx, state, sideIdx, legalActions);
+      const t0 = performance.now();
+      const {pruneScores} = model.predictSignalsAndScores(features);
+      baseline.lastInferenceMs = performance.now() - t0;
+      if (!pruneScores) {
+        throw new Error('Model returned null pruneScores despite hasPruneHead=true');
+      }
+      const indices = new Array<number>(legalActions.length);
+      for (let i = 0; i < legalActions.length; i++) indices[i] = i;
+      indices.sort((a, b) => (pruneScores[b] - pruneScores[a]) || (a - b));
+      return indices.map(i => legalActions[i]);
+    },
+  };
+  return baseline;
 }
 
 export function createRandomBaseline(baseSeed = 0x13579bdf): ActionScorerBaseline {
@@ -1256,6 +1326,29 @@ export function extractReplayEndgameState(
   };
 }
 
+function computePercentile(sorted: readonly number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  if (sorted.length === 1) return sorted[0];
+  const idx = (sorted.length - 1) * q;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo];
+  const frac = idx - lo;
+  return sorted[lo] * (1 - frac) + sorted[hi] * frac;
+}
+
+function summarizeLatencies(values: readonly number[]): LatencySummary {
+  if (values.length === 0) return {msPerState: 0, p50Ms: 0, p95Ms: 0};
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) sum += values[i];
+  const sorted = values.slice().sort((a, b) => a - b);
+  return {
+    msPerState: sum / values.length,
+    p50Ms: computePercentile(sorted, 0.5),
+    p95Ms: computePercentile(sorted, 0.95),
+  };
+}
+
 export function evaluateReplayHumanRecall(
   samples: readonly ReplayTurnSample[],
   baselines: readonly ActionScorerBaseline[],
@@ -1283,9 +1376,19 @@ export function evaluateReplayHumanRecall(
       for (const c of categories) byCatHits[c][k] = 0;
     }
 
-    const t0 = performance.now();
-    for (const s of samples) {
+    const perStateMs = new Array<number>(samples.length);
+    const perStateInferenceMs: number[] = [];
+    const tAll0 = performance.now();
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      base.lastInferenceMs = undefined;
+      const ts0 = performance.now();
       const ranked = base.rank(s.ctx, s.state, s.sideIdx, s.legalActions);
+      perStateMs[i] = performance.now() - ts0;
+      if (base.lastInferenceMs !== undefined) {
+        perStateInferenceMs.push(base.lastInferenceMs);
+      }
+
       const rankedKeys = ranked.map(sideActionKey);
       const pos = rankedKeys.indexOf(s.humanActionKey);
       byCatCounts[s.category]++;
@@ -1296,7 +1399,9 @@ export function evaluateReplayHumanRecall(
         }
       }
     }
-    const totalMs = performance.now() - t0;
+    const totalMs = performance.now() - tAll0;
+    const lat = summarizeLatencies(perStateMs);
+    const inferenceStats = perStateInferenceMs.length > 0 ? summarizeLatencies(perStateInferenceMs) : undefined;
 
     const overallRecallAtK: Record<number, number> = {};
     for (const k of kValues) {
@@ -1318,6 +1423,9 @@ export function evaluateReplayHumanRecall(
       samples: samples.length,
       totalMs,
       msPerState: samples.length > 0 ? totalMs / samples.length : 0,
+      p50Ms: lat.p50Ms,
+      p95Ms: lat.p95Ms,
+      inferenceStats,
       overallRecallAtK,
       byCategory,
     });
@@ -1468,13 +1576,22 @@ export function evaluateEndgameOracleMetrics(
 
     let nonDegenerateCount = 0;
     let nonTrivialCount = 0;
-    const t0 = performance.now();
+    const perStateMs = new Array<number>(truths.length);
+    const perStateInferenceMs: number[] = [];
+    const tAll0 = performance.now();
 
-    for (const tr of truths) {
+    for (let tIdx = 0; tIdx < truths.length; tIdx++) {
+      const tr = truths[tIdx];
       const keyToIdx = new Map<string, number>();
       for (let i = 0; i < tr.actionKeys.length; i++) keyToIdx.set(tr.actionKeys[i], i);
 
+      base.lastInferenceMs = undefined;
+      const ts0 = performance.now();
       const ranked = base.rank(tr.ctx, tr.state, tr.sideIdx, tr.legalActions);
+      perStateMs[tIdx] = performance.now() - ts0;
+      if (base.lastInferenceMs !== undefined) {
+        perStateInferenceMs.push(base.lastInferenceMs);
+      }
       const rankedIndices = ranked.map(sa => keyToIdx.get(sideActionKey(sa)) ?? -1).filter(i => i >= 0);
 
       let globalBestEv = -Infinity;
@@ -1536,7 +1653,9 @@ export function evaluateEndgameOracleMetrics(
       }
     }
 
-    const totalMs = performance.now() - t0;
+    const totalMs = performance.now() - tAll0;
+    const lat = summarizeLatencies(perStateMs);
+    const inferenceStats = perStateInferenceMs.length > 0 ? summarizeLatencies(perStateInferenceMs) : undefined;
     const n = truths.length || 1;
     const ndN = nonDegenerateCount || 1;
     const ntN = nonTrivialCount || 1;
@@ -1574,6 +1693,9 @@ export function evaluateEndgameOracleMetrics(
       nonTrivialSideStates: nonTrivialCount,
       totalMs,
       msPerState: truths.length > 0 ? totalMs / truths.length : 0,
+      p50Ms: lat.p50Ms,
+      p95Ms: lat.p95Ms,
+      inferenceStats,
       eqSetRecallAtK,
       eqWeightRecallAtK,
       oracleBrRecallAtK,
@@ -1591,6 +1713,8 @@ export function evaluateEndgameOracleMetrics(
   return results;
 }
 
+export type NeuralHeadMode = 'multiview' | 'learned' | 'both';
+
 export interface Phase1EvalOptions {
   replayDir?: string;
   limit?: number;
@@ -1601,6 +1725,90 @@ export interface Phase1EvalOptions {
   brTolerance?: number;
   kValues?: readonly number[];
   skipEndgames?: boolean;
+  modelPath?: string;
+  backendKind?: 'float32' | 'onnx';
+  head?: NeuralHeadMode;
+  skipProxy?: boolean;
+}
+
+function buildGoNoGoChecksForCandidate(
+  candidateLabel: string,
+  heurRep: ReplayBaselineStats,
+  candRep: ReplayBaselineStats,
+  heurEnd: EndgameBaselineStats | undefined,
+  candEnd: EndgameBaselineStats | undefined,
+  k8: number,
+  k12: number,
+  hasTruths: boolean
+): Phase1GoNoGoCheck[] {
+  const checks: Phase1GoNoGoCheck[] = [
+    {
+      label: `Replay Overall Recall@${k8} (${candidateLabel} >= Heuristic)`,
+      passed: candRep.overallRecallAtK[k8] >= heurRep.overallRecallAtK[k8],
+      proxyValue: candRep.overallRecallAtK[k8],
+      heuristicValue: heurRep.overallRecallAtK[k8],
+      detail: `${(candRep.overallRecallAtK[k8] * 100).toFixed(1)}% vs ${(heurRep.overallRecallAtK[k8] * 100).toFixed(1)}%`,
+    },
+    {
+      label: `Replay Protect Recall@${k12} (${candidateLabel} > Heuristic)`,
+      passed: candRep.byCategory.Protect.count === 0 || candRep.byCategory.Protect.recallAtK[k12] > heurRep.byCategory.Protect.recallAtK[k12],
+      proxyValue: candRep.byCategory.Protect.recallAtK[k12],
+      heuristicValue: heurRep.byCategory.Protect.recallAtK[k12],
+      detail: `${(candRep.byCategory.Protect.recallAtK[k12] * 100).toFixed(1)}% vs ${(heurRep.byCategory.Protect.recallAtK[k12] * 100).toFixed(1)}% (n=${candRep.byCategory.Protect.count})`,
+    },
+    {
+      label: `Replay Switch Recall@${k12} (${candidateLabel} > Heuristic)`,
+      passed: candRep.byCategory.Switch.count === 0 || candRep.byCategory.Switch.recallAtK[k12] > heurRep.byCategory.Switch.recallAtK[k12],
+      proxyValue: candRep.byCategory.Switch.recallAtK[k12],
+      heuristicValue: heurRep.byCategory.Switch.recallAtK[k12],
+      detail: `${(candRep.byCategory.Switch.recallAtK[k12] * 100).toFixed(1)}% vs ${(heurRep.byCategory.Switch.recallAtK[k12] * 100).toFixed(1)}% (n=${candRep.byCategory.Switch.count})`,
+    },
+    {
+      label: `Replay SpeedCtrl/Support Recall@${k12} (${candidateLabel} >= Heuristic)`,
+      passed: candRep.byCategory['SpeedControl/Support'].count === 0 || candRep.byCategory['SpeedControl/Support'].recallAtK[k12] >= heurRep.byCategory['SpeedControl/Support'].recallAtK[k12],
+      proxyValue: candRep.byCategory['SpeedControl/Support'].recallAtK[k12],
+      heuristicValue: heurRep.byCategory['SpeedControl/Support'].recallAtK[k12],
+      detail: `${(candRep.byCategory['SpeedControl/Support'].recallAtK[k12] * 100).toFixed(1)}% vs ${(heurRep.byCategory['SpeedControl/Support'].recallAtK[k12] * 100).toFixed(1)}% (n=${candRep.byCategory['SpeedControl/Support'].count})`,
+    },
+  ];
+
+  if (hasTruths && heurEnd && candEnd) {
+    const hasNd = candEnd.nonDegenerateSideStates > 0;
+    const pNdEqWt = hasNd ? candEnd.nonDegenerateEqWeightRecallAtK[k12] : candEnd.eqWeightRecallAtK[k12];
+    const hNdEqWt = hasNd ? heurEnd.nonDegenerateEqWeightRecallAtK[k12] : heurEnd.eqWeightRecallAtK[k12];
+    checks.push(
+      {
+        label: `Endgame Eq Set Recall@${k12} (${candidateLabel} >= Heuristic)`,
+        passed: candEnd.eqSetRecallAtK[k12] >= heurEnd.eqSetRecallAtK[k12] - 1e-6,
+        proxyValue: candEnd.eqSetRecallAtK[k12],
+        heuristicValue: heurEnd.eqSetRecallAtK[k12],
+        detail: `${(candEnd.eqSetRecallAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.eqSetRecallAtK[k12] * 100).toFixed(1)}%`,
+      },
+      {
+        label: `Endgame Non-Degen Eq Weight Recall@${k12} (${candidateLabel} >= Heuristic)`,
+        passed: pNdEqWt >= hNdEqWt - 1e-6,
+        proxyValue: pNdEqWt,
+        heuristicValue: hNdEqWt,
+        detail: `${(pNdEqWt * 100).toFixed(1)}% vs ${(hNdEqWt * 100).toFixed(1)}% (raw all=${(candEnd.eqWeightRecallAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.eqWeightRecallAtK[k12] * 100).toFixed(1)}%)`,
+      },
+      {
+        label: `Endgame Oracle BR Recall@${k12} (${candidateLabel} >= Heuristic)`,
+        passed: candEnd.oracleBrRecallAtK[k12] >= heurEnd.oracleBrRecallAtK[k12] - 1e-6,
+        proxyValue: candEnd.oracleBrRecallAtK[k12],
+        heuristicValue: heurEnd.oracleBrRecallAtK[k12],
+        detail: `${(candEnd.oracleBrRecallAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.oracleBrRecallAtK[k12] * 100).toFixed(1)}%`,
+      },
+      {
+        label: `Endgame False-Safe Rate@${k12} (${candidateLabel} <= Heuristic)`,
+        passed: candEnd.falseSafeRateAtK[k12] <= heurEnd.falseSafeRateAtK[k12] + 1e-6,
+        proxyValue: candEnd.falseSafeRateAtK[k12],
+        heuristicValue: heurEnd.falseSafeRateAtK[k12],
+        detail: `${(candEnd.falseSafeRateAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.falseSafeRateAtK[k12] * 100).toFixed(1)}%`,
+      }
+    );
+  }
+
+  return checks;
 }
 
 export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1EvalReport {
@@ -1612,6 +1820,14 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
   const solverTol = options.solverTol ?? 0.04;
   const brTolerance = options.brTolerance ?? 0.05;
   const kValues = [...(options.kValues ?? DEFAULT_K_VALUES)];
+  const headMode: NeuralHeadMode = options.head ?? 'both';
+
+  const model = options.modelPath
+    ? createPruningBackend({
+        kind: options.backendKind ?? 'float32',
+        modelPath: options.modelPath,
+      })
+    : null;
 
   const files = fs.readdirSync(replayDir).filter(f => f.endsWith('.json')).sort();
   const selectedFiles = limit > 0 ? files.slice(0, limit) : files;
@@ -1636,11 +1852,37 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
     }
   }
 
-  const baselines: ActionScorerBaseline[] = [
-    createHeuristicBaseline(),
-    createProxySignalMultiViewBaseline({horizon, counterPoolSize}),
-    createRandomBaseline(),
-  ];
+  const baselines: ActionScorerBaseline[] = [];
+  const heurIdx = 0;
+  baselines.push(createHeuristicBaseline());
+
+  let proxyIdx = -1;
+  if (!options.skipProxy) {
+    proxyIdx = baselines.length;
+    baselines.push(createProxySignalMultiViewBaseline({horizon, counterPoolSize}));
+  }
+
+  const neuralIndices: Array<{idx: number; name: string}> = [];
+  if (model) {
+    if (headMode === 'multiview' || headMode === 'both') {
+      const b = createNeuralDfpMultiViewBaseline(model);
+      neuralIndices.push({idx: baselines.length, name: b.name});
+      baselines.push(b);
+    }
+    if (headMode === 'learned' || headMode === 'both') {
+      if (model.hasPruneHead) {
+        const b = createNeuralDfpLearnedHeadBaseline(model);
+        neuralIndices.push({idx: baselines.length, name: b.name});
+        baselines.push(b);
+      } else if (headMode === 'learned') {
+        throw new Error(
+          `--head learned requested, but model "${options.modelPath}" has hasPruneHead=false`
+        );
+      }
+    }
+  }
+
+  baselines.push(createRandomBaseline());
 
   const replayResults = evaluateReplayHumanRecall(allSamples, baselines, kValues);
 
@@ -1650,79 +1892,40 @@ export function runPhase1Evaluation(options: Phase1EvalOptions = {}): Phase1Eval
   });
   const endgameResults = evaluateEndgameOracleMetrics(truths, baselines, kValues, brTolerance);
 
-  // Go/No-Go gate checks: ProxySignalMultiView vs HeuristicBaseline
-  const heurRep = replayResults[0];
-  const proxyRep = replayResults[1];
-  const heurEnd = endgameResults[0];
-  const proxyEnd = endgameResults[1];
-
   const k8 = kValues.includes(8) ? 8 : kValues[Math.min(1, kValues.length - 1)];
   const k12 = kValues.includes(12) ? 12 : kValues[Math.min(2, kValues.length - 1)];
 
-  const goNoGoChecks: Phase1GoNoGoCheck[] = [
-    {
-      label: `Replay Overall Recall@${k8} (Proxy >= Heuristic)`,
-      passed: proxyRep.overallRecallAtK[k8] >= heurRep.overallRecallAtK[k8],
-      proxyValue: proxyRep.overallRecallAtK[k8],
-      heuristicValue: heurRep.overallRecallAtK[k8],
-      detail: `${(proxyRep.overallRecallAtK[k8] * 100).toFixed(1)}% vs ${(heurRep.overallRecallAtK[k8] * 100).toFixed(1)}%`,
-    },
-    {
-      label: `Replay Protect Recall@${k12} (Proxy > Heuristic)`,
-      passed: proxyRep.byCategory.Protect.count === 0 || proxyRep.byCategory.Protect.recallAtK[k12] > heurRep.byCategory.Protect.recallAtK[k12],
-      proxyValue: proxyRep.byCategory.Protect.recallAtK[k12],
-      heuristicValue: heurRep.byCategory.Protect.recallAtK[k12],
-      detail: `${(proxyRep.byCategory.Protect.recallAtK[k12] * 100).toFixed(1)}% vs ${(heurRep.byCategory.Protect.recallAtK[k12] * 100).toFixed(1)}% (n=${proxyRep.byCategory.Protect.count})`,
-    },
-    {
-      label: `Replay Switch Recall@${k12} (Proxy > Heuristic)`,
-      passed: proxyRep.byCategory.Switch.count === 0 || proxyRep.byCategory.Switch.recallAtK[k12] > heurRep.byCategory.Switch.recallAtK[k12],
-      proxyValue: proxyRep.byCategory.Switch.recallAtK[k12],
-      heuristicValue: heurRep.byCategory.Switch.recallAtK[k12],
-      detail: `${(proxyRep.byCategory.Switch.recallAtK[k12] * 100).toFixed(1)}% vs ${(heurRep.byCategory.Switch.recallAtK[k12] * 100).toFixed(1)}% (n=${proxyRep.byCategory.Switch.count})`,
-    },
-    {
-      label: `Replay SpeedCtrl/Support Recall@${k12} (Proxy >= Heuristic)`,
-      passed: proxyRep.byCategory['SpeedControl/Support'].count === 0 || proxyRep.byCategory['SpeedControl/Support'].recallAtK[k12] >= heurRep.byCategory['SpeedControl/Support'].recallAtK[k12],
-      proxyValue: proxyRep.byCategory['SpeedControl/Support'].recallAtK[k12],
-      heuristicValue: heurRep.byCategory['SpeedControl/Support'].recallAtK[k12],
-      detail: `${(proxyRep.byCategory['SpeedControl/Support'].recallAtK[k12] * 100).toFixed(1)}% vs ${(heurRep.byCategory['SpeedControl/Support'].recallAtK[k12] * 100).toFixed(1)}% (n=${proxyRep.byCategory['SpeedControl/Support'].count})`,
-    },
-  ];
+  const heurRep = replayResults[heurIdx];
+  const heurEnd = endgameResults[heurIdx];
+  const goNoGoChecks: Phase1GoNoGoCheck[] = [];
 
-  if (truths.length > 0) {
-    const hasNd = proxyEnd.nonDegenerateSideStates > 0;
-    const pNdEqWt = hasNd ? proxyEnd.nonDegenerateEqWeightRecallAtK[k12] : proxyEnd.eqWeightRecallAtK[k12];
-    const hNdEqWt = hasNd ? heurEnd.nonDegenerateEqWeightRecallAtK[k12] : heurEnd.eqWeightRecallAtK[k12];
+  if (neuralIndices.length > 0) {
+    for (const ni of neuralIndices) {
+      goNoGoChecks.push(
+        ...buildGoNoGoChecksForCandidate(
+          ni.name,
+          heurRep,
+          replayResults[ni.idx],
+          heurEnd,
+          endgameResults[ni.idx],
+          k8,
+          k12,
+          truths.length > 0
+        )
+      );
+    }
+  } else if (proxyIdx >= 0) {
     goNoGoChecks.push(
-      {
-        label: `Endgame Eq Set Recall@${k12} (Proxy >= Heuristic)`,
-        passed: proxyEnd.eqSetRecallAtK[k12] >= heurEnd.eqSetRecallAtK[k12] - 1e-6,
-        proxyValue: proxyEnd.eqSetRecallAtK[k12],
-        heuristicValue: heurEnd.eqSetRecallAtK[k12],
-        detail: `${(proxyEnd.eqSetRecallAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.eqSetRecallAtK[k12] * 100).toFixed(1)}%`,
-      },
-      {
-        label: `Endgame Non-Degen Eq Weight Recall@${k12} (Proxy >= Heuristic)`,
-        passed: pNdEqWt >= hNdEqWt - 1e-6,
-        proxyValue: pNdEqWt,
-        heuristicValue: hNdEqWt,
-        detail: `${(pNdEqWt * 100).toFixed(1)}% vs ${(hNdEqWt * 100).toFixed(1)}% (raw all=${(proxyEnd.eqWeightRecallAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.eqWeightRecallAtK[k12] * 100).toFixed(1)}%)`,
-      },
-      {
-        label: `Endgame Oracle BR Recall@${k12} (Proxy >= Heuristic)`,
-        passed: proxyEnd.oracleBrRecallAtK[k12] >= heurEnd.oracleBrRecallAtK[k12] - 1e-6,
-        proxyValue: proxyEnd.oracleBrRecallAtK[k12],
-        heuristicValue: heurEnd.oracleBrRecallAtK[k12],
-        detail: `${(proxyEnd.oracleBrRecallAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.oracleBrRecallAtK[k12] * 100).toFixed(1)}%`,
-      },
-      {
-        label: `Endgame False-Safe Rate@${k12} (Proxy <= Heuristic)`,
-        passed: proxyEnd.falseSafeRateAtK[k12] <= heurEnd.falseSafeRateAtK[k12] + 1e-6,
-        proxyValue: proxyEnd.falseSafeRateAtK[k12],
-        heuristicValue: heurEnd.falseSafeRateAtK[k12],
-        detail: `${(proxyEnd.falseSafeRateAtK[k12] * 100).toFixed(1)}% vs ${(heurEnd.falseSafeRateAtK[k12] * 100).toFixed(1)}%`,
-      }
+      ...buildGoNoGoChecksForCandidate(
+        'Proxy',
+        heurRep,
+        replayResults[proxyIdx],
+        heurEnd,
+        endgameResults[proxyIdx],
+        k8,
+        k12,
+        truths.length > 0
+      )
     );
   }
 
@@ -1759,11 +1962,23 @@ export function formatPhase1Report(report: Phase1EvalReport): string {
   lines.push('');
 
   lines.push('--- 1. Held-Out Doubles Replays: Human Action Recall@K ---');
-  lines.push(`${'Baseline'.padEnd(30)} ${'ms/st'.padStart(7)}  ${kHdr}`);
-  lines.push('-'.repeat(42 + ks.length * 7));
+  lines.push(`${'Baseline'.padEnd(30)} ${'ms/st'.padStart(7)} ${'p50'.padStart(6)} ${'p95'.padStart(6)}  ${kHdr}`);
+  lines.push('-'.repeat(56 + ks.length * 7));
   for (const r of report.replayResults) {
     const vals = ks.map(k => pct(r.overallRecallAtK[k])).join(' ');
-    lines.push(`${r.name.padEnd(30)} ${r.msPerState.toFixed(1).padStart(7)}  ${vals}`);
+    lines.push(
+      `${r.name.padEnd(30)} ${r.msPerState.toFixed(2).padStart(7)} ${r.p50Ms.toFixed(2).padStart(6)} ${r.p95Ms.toFixed(2).padStart(6)}  ${vals}`
+    );
+  }
+  const replayInf = report.replayResults.filter(r => r.inferenceStats);
+  if (replayInf.length > 0) {
+    lines.push('  Inference-only forward latency (Replay):');
+    for (const r of replayInf) {
+      const inf = r.inferenceStats!;
+      lines.push(
+        `    ${r.name.padEnd(28)} ${inf.msPerState.toFixed(3)} ms/st (p50=${inf.p50Ms.toFixed(3)}, p95=${inf.p95Ms.toFixed(3)})`
+      );
+    }
   }
   lines.push('');
 
@@ -1783,22 +1998,34 @@ export function formatPhase1Report(report: Phase1EvalReport): string {
       `--- 2. Exact rem=2 Endgames (n=${report.endgameSideStates}, non-degen=${report.endgameResults[0]?.nonDegenerateSideStates ?? 0}, ` +
       `non-trivial(>10)=${report.endgameResults[0]?.nonTrivialSideStates ?? 0}, brTol=${report.brTolerance}) ---`
     );
-    lines.push(`${'Baseline (Metric)'.padEnd(36)} ${'ms/st'.padStart(7)}  ${kHdr}`);
-    lines.push('-'.repeat(48 + ks.length * 7));
+    lines.push(`${'Baseline (Metric)'.padEnd(36)} ${'ms/st'.padStart(7)} ${'p50'.padStart(6)} ${'p95'.padStart(6)}  ${kHdr}`);
+    lines.push('-'.repeat(62 + ks.length * 7));
     for (const e of report.endgameResults) {
-      lines.push(`${(e.name + ' [EqWt]').padEnd(36)} ${e.msPerState.toFixed(1).padStart(7)}  ${ks.map(k => pct(e.eqWeightRecallAtK[k])).join(' ')}`);
-      lines.push(`${(e.name + ' [EqSet]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.eqSetRecallAtK[k])).join(' ')}`);
-      lines.push(`${(e.name + ' [OracBR]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.oracleBrRecallAtK[k])).join(' ')}`);
-      lines.push(`${(e.name + ' [FalseSafe]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.falseSafeRateAtK[k])).join(' ')}`);
+      lines.push(
+        `${(e.name + ' [EqWt]').padEnd(36)} ${e.msPerState.toFixed(2).padStart(7)} ${e.p50Ms.toFixed(2).padStart(6)} ${e.p95Ms.toFixed(2).padStart(6)}  ${ks.map(k => pct(e.eqWeightRecallAtK[k])).join(' ')}`
+      );
+      lines.push(`${(e.name + ' [EqSet]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.eqSetRecallAtK[k])).join(' ')}`);
+      lines.push(`${(e.name + ' [OracBR]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.oracleBrRecallAtK[k])).join(' ')}`);
+      lines.push(`${(e.name + ' [FalseSafe]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.falseSafeRateAtK[k])).join(' ')}`);
       if (e.nonDegenerateSideStates > 0) {
-        lines.push(`${(e.name + ' [ND EqWt]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonDegenerateEqWeightRecallAtK[k])).join(' ')}`);
-        lines.push(`${(e.name + ' [ND OracBR]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonDegenerateOracleBrRecallAtK[k])).join(' ')}`);
-        lines.push(`${(e.name + ' [ND FalseSafe]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonDegenerateFalseSafeRateAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [ND EqWt]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateEqWeightRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [ND OracBR]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateOracleBrRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [ND FalseSafe]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonDegenerateFalseSafeRateAtK[k])).join(' ')}`);
       }
       if (e.nonTrivialSideStates > 0) {
-        lines.push(`${(e.name + ' [>10 EqWt]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonTrivialEqWeightRecallAtK[k])).join(' ')}`);
-        lines.push(`${(e.name + ' [>10 OracBR]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonTrivialOracleBrRecallAtK[k])).join(' ')}`);
-        lines.push(`${(e.name + ' [>10 FalseSafe]').padEnd(36)} ${''.padStart(7)}  ${ks.map(k => pct(e.nonTrivialFalseSafeRateAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [>10 EqWt]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialEqWeightRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [>10 OracBR]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialOracleBrRecallAtK[k])).join(' ')}`);
+        lines.push(`${(e.name + ' [>10 FalseSafe]').padEnd(36)} ${''.padStart(21)}  ${ks.map(k => pct(e.nonTrivialFalseSafeRateAtK[k])).join(' ')}`);
+      }
+    }
+    const endInf = report.endgameResults.filter(e => e.inferenceStats);
+    if (endInf.length > 0) {
+      lines.push('  Inference-only forward latency (Endgame):');
+      for (const e of endInf) {
+        const inf = e.inferenceStats!;
+        lines.push(
+          `    ${e.name.padEnd(28)} ${inf.msPerState.toFixed(3)} ms/st (p50=${inf.p50Ms.toFixed(3)}, p95=${inf.p95Ms.toFixed(3)})`
+        );
       }
     }
     lines.push('');
