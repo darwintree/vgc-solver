@@ -911,7 +911,8 @@ interface FoeSlotSnapshot {
   readonly abActive: boolean;
   readonly itemSpec: CompiledItemSpec | null;
   readonly hasSashOrSturdy: boolean;
-  readonly hasDisguiseOrIceFace: boolean;
+  readonly hasDisguise: boolean;
+  readonly hasIceFace: boolean;
   readonly poke: PokemonState;
   readonly sp: StaticPokemonData;
 }
@@ -1451,8 +1452,9 @@ function evaluateSlotAction(
             ? Math.max(0, f.hp - expectedHp(poke))
             : f.hp;
       const dmgFrac = clamp((rawDmg * acc) / Math.max(1, f.hp), 0, 1.5);
-      const koP = (rawDmg >= f.hp && !f.hasSashOrSturdy && !f.hasDisguiseOrIceFace) ? acc : 0;
-      if (rawDmg >= f.hp && (f.hasSashOrSturdy || f.hasDisguiseOrIceFace)) sashBlockedAny = 1;
+      const blocksOhko = f.hasSashOrSturdy || f.hasDisguise || (f.hasIceFace && move.category === 'Physical');
+      const koP = (rawDmg >= f.hp && !blocksOhko) ? acc : 0;
+      if (rawDmg >= f.hp && blocksOhko) sashBlockedAny = 1;
       maxDmgFrac = Math.max(maxDmgFrac, dmgFrac);
       if (f.slot === 0) {
         expDmg0 = dmgFrac;
@@ -1489,7 +1491,9 @@ function evaluateSlotAction(
     let sumDmg = 0;
     let koHits = 0;
     const foeHp = Math.max(1, f.hp);
-    const blockedBySashOrDisguise = f.hasSashOrSturdy || (f.hasDisguiseOrIceFace && hitCount <= 1);
+    const blockedBySashOrDisguise =
+      f.hasSashOrSturdy ||
+      ((f.hasDisguise || (f.hasIceFace && move.category === 'Physical')) && hitCount <= 1);
     for (let r = 0; r < rolls.rolls.length; r++) {
       const dmg = rolls.rolls[r] * hitCount;
       sumDmg += dmg;
@@ -1533,8 +1537,6 @@ function evaluateSlotAction(
         break;
       }
     }
-  } else if ((move.protect || hasAnyProtectSpecial(sk)) && poke.protectStreak >= 3) {
-    failureGuaranteed = 1;
   } else if (targetFoeList.length > 0 && blockedAll === 1) {
     failureGuaranteed = 1;
   }
@@ -1683,10 +1685,8 @@ function buildFoeSnapshots(
     const fItemSpec = isItemEffectActive(state, fSp, fp) ? activeItemSpec(ctx, fSp, fp) : null;
     const atFullHp = !fp.hpDist && fp.hp === fSp.maxhp;
     const hasSashOrSturdy = atFullHp && (fItemSpec?.archetype === 'focus-sash' || (fAbActive && !!fAb.sturdy));
-    const hasDisguiseOrIceFace = fAbActive && (
-      (!!fAb.disguise && !fp.disguiseBusted) ||
-      (!!fAb.iceFace && fp.formeId !== 'eiscuenoice')
-    );
+    const hasDisguise = fAbActive && !!fAb.disguise && !fp.disguiseBusted;
+    const hasIceFace = fAbActive && !!fAb.iceFace && !fp.formeId;
     foeSlots.push({
       slot: sl,
       pokeIdx: fIdx,
@@ -1699,7 +1699,8 @@ function buildFoeSnapshots(
       abActive: fAbActive,
       itemSpec: fItemSpec,
       hasSashOrSturdy,
-      hasDisguiseOrIceFace,
+      hasDisguise,
+      hasIceFace,
       poke: fp,
       sp: fSp,
     });
@@ -1845,8 +1846,8 @@ export function extractBattleFeatures(
       e0.targetsAllyDirectDamaging || e1.targetsAllyDirectDamaging ? 1 : 0;
     const spreadHitsAlly =
       ctx.activeCount > 1 && (
-        (e0.isAllAdjacent && isAllyVulnerableToSpread(ctx, state, sideIdx, 1, e0.effectiveMoveType, e1.isProtectAny)) ||
-        (e1.isAllAdjacent && isAllyVulnerableToSpread(ctx, state, sideIdx, 0, e1.effectiveMoveType, e0.isProtectAny))
+        (e0.isAllAdjacent && e0.isDamagingMove && isAllyVulnerableToSpread(ctx, state, sideIdx, 1, e0.effectiveMoveType, e1.isProtectAny)) ||
+        (e1.isAllAdjacent && e1.isDamagingMove && isAllyVulnerableToSpread(ctx, state, sideIdx, 0, e1.effectiveMoveType, e0.isProtectAny))
       ) ? 1 : 0;
     const dualSwitch = e0.kind === 'switch' && e1.kind === 'switch' ? 1 : 0;
     const dualProtect = e0.isProtectAny && e1.isProtectAny ? 1 : 0;

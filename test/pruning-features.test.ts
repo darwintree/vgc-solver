@@ -536,6 +536,19 @@ test('real-time engine expectations and joint slot-synergy checks', () => {
     assert.equal(f0.actions[idxEqVuln * ACTION_FEATURE_DIM + slotOffset(0, 'foeSashOrSturdyBlocksOhko')], 1);
   }
 
+  // Protect at streak >= 3 still has non-zero probability (1/27) and is NOT failureGuaranteed
+  const idxProtProt = legal0.findIndex(
+    sa => sa[0]?.kind === 'move' && sa[0].moveIndex === 3 && sa[1]?.kind === 'move' && sa[1].moveIndex === 2
+  );
+  assert.ok(idxProtProt >= 0);
+  const stateStreak3 = cloneState(stateTurn0);
+  stateStreak3.sides[0].pokemon[0].protectStreak = 3;
+  const fStreak3 = extractBattleFeatures(ctx, stateStreak3, 0, legal0);
+  assert.equal(fStreak3.actions[idxProtProt * ACTION_FEATURE_DIM + slotOffset(0, 'failureGuaranteed')], 0);
+  assert.ok(
+    Math.abs(fStreak3.actions[idxProtProt * ACTION_FEATURE_DIM + slotOffset(0, 'protectSuccessProb')] - 1 / 27) < 1e-6
+  );
+
   // Trick Room flips speed comparison
   const idxDragonClawGengar = legal0.findIndex(
     sa => sa[0]?.kind === 'move' && sa[0].moveIndex === 3 && sa[1]?.kind === 'move' && sa[1].moveIndex === 1 && sa[1].targetSlot === 0
