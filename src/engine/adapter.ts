@@ -1010,7 +1010,7 @@ function formatSideAction(
  * penalizing redundant double-target overkill and blocked priority (e.g. under
  * Psychic Terrain), and putting failing Fake Out and ally-damaging moves last.
  */
-function createDoublesActionScorer(
+export function createDoublesActionScorer(
   ctx: StaticBattleContext,
   state: DynamicState,
   sideIdx: 0 | 1

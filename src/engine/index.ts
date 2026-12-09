@@ -50,6 +50,7 @@ export {
 export {stepBattle} from './turn';
 export {compareTurnWithShowdown, type ParityReport} from './parity';
 export {
+  createDoublesActionScorer,
   createEngineBoundedAdapter,
   createMonotoneAnalyzer,
   createMonotoneSignature,
