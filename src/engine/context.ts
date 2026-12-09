@@ -22,6 +22,7 @@ const SUPPORTED_VOLATILES = new Set([
   'syrupbomb', 'destinybond', 'noretreat', 'flashfire', 'unburden', 'twoTurnMove',
   'confusion', 'attract', 'magnetrise', 'lockon', 'stockpile', 'powertrick', 'powershift',
   'imprison', 'octolock', 'uproar', 'gastroacid', 'focuspunch', 'beakblast', 'electrify', 'fling', 'lockedmove',
+  'commanding', 'commanded',
 ]);
 
 const ALT_FORMES_BY_BASE: Record<string, readonly string[]> = {
@@ -102,11 +103,18 @@ export function canRunInEngine(battle: Battle): EngineSupportReport {
         reasons.push(`Unsupported item on ${pokemon.name}: ${pokemon.item}`);
       }
       // If the Pokemon can Mega Evolve, audit its Mega ability as well!
-      if (itemSpec.archetype === 'mega-stone' && itemSpec.megaSpeciesId) {
-        const megaSpecies = battle.dex.species.get(itemSpec.megaSpeciesId);
-        const megaAb = megaSpecies?.abilities?.[0] || '';
-        if (megaAb && !compileAbilitySpec(megaAb).supported) {
-          reasons.push(`Unsupported Mega ability on ${megaSpecies.name}: ${megaAb}`);
+      if (itemSpec.archetype === 'mega-stone') {
+        const baseId = toID(pokemon.baseSpecies?.id || pokemon.species?.id || '');
+        const resolvedMega =
+          (typeof pokemon.canMegaEvo === 'string' ? toID(pokemon.canMegaEvo) : undefined) ??
+          itemSpec.megaStoneMap?.[baseId] ??
+          itemSpec.megaSpeciesId;
+        if (resolvedMega) {
+          const megaSpecies = battle.dex.species.get(resolvedMega);
+          const megaAb = megaSpecies?.abilities?.[0] || '';
+          if (megaAb && !compileAbilitySpec(megaAb).supported) {
+            reasons.push(`Unsupported Mega ability on ${megaSpecies.name}: ${megaAb}`);
+          }
         }
       }
       const status = toID(pokemon.status);
@@ -189,12 +197,15 @@ export function compileContextFromBattle(battle: Battle): StaticBattleContext {
 
       // Compile Mega Evolution target forme using the battle's EXACT statModify (works for both Champions Stat Points and mainline EV/IV!)
       let megaForme: StaticMegaFormeData | null = null;
+      const baseId = toID(baseSpecies.id);
+      const mappedMega = itemSpec.megaStoneMap?.[baseId];
       const canMegaSpeciesName =
         (typeof p.canMegaEvo === 'string' ? p.canMegaEvo : null) ??
-        (itemSpec.archetype === 'mega-stone' && itemSpec.megaSpeciesId &&
-          (!itemSpec.megaEvolves || itemSpec.megaEvolves === toID(baseSpecies.id))
-          ? itemSpec.megaSpeciesId
-          : null);
+        (mappedMega ??
+          (itemSpec.archetype === 'mega-stone' && itemSpec.megaSpeciesId &&
+            (!itemSpec.megaEvolves || itemSpec.megaEvolves === baseId)
+            ? itemSpec.megaSpeciesId
+            : null));
       if (canMegaSpeciesName) {
         const compiled = compileForme(canMegaSpeciesName, p.set);
         if (compiled) {
@@ -277,7 +288,7 @@ export function compileContextFromBattle(battle: Battle): StaticBattleContext {
     if (moves.some(m => m.specialKind === 'copycat')) {
       featureMask |= FeatureBit.FIELD_LAST_MOVE | FeatureBit.LAST_MOVE_ID;
     }
-    if (moves.some(m => m.specialKind === 'instruct' || m.specialKind === 'uproar')) {
+    if (moves.some(m => m.specialKind === 'instruct' || m.specialKind === 'uproar' || m.specialKind === 'conversion2')) {
       featureMask |= FeatureBit.LAST_MOVE_ID;
     }
     if (moves.some(m => m.specialKind === 'stomping-tantrum')) {

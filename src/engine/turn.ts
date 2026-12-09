@@ -1,4 +1,5 @@
 import {compileAbilitySpec} from './effects/abilities';
+import {isChoiceItemArchetype} from './effects/items';
 import {compileMoveSpec} from './effects/moves';
 import {
   DamageBatchCache,
@@ -550,6 +551,104 @@ function eatBerryEffect(
   }
 }
 
+function onAbilityLost(
+  ctx: StaticBattleContext,
+  p: DynamicState['sides'][0]['pokemon'][0],
+  oldAbId: string
+): void {
+  if (oldAbId === 'flashfire' && !ctx.ruleset.flashFirePersistsOnAbilityChange) {
+    p.flashFireActive = false;
+  }
+  if (oldAbId === 'slowstart') {
+    p.slowStartTurns = 0;
+  }
+}
+
+function flushMirrorHerbs(ctx: StaticBattleContext, state: DynamicState): void {
+  const candidates: {side: 0 | 1; idx: number; spe: number}[] = [];
+  for (const s of [0, 1] as const) {
+    for (const idx of state.sides[s].active) {
+      if (idx < 0) continue;
+      const p = state.sides[s].pokemon[idx];
+      if (!p.fainted && p.mirrorHerbPending) {
+        candidates.push({side: s, idx, spe: effectiveSpeed(ctx, state, s, idx)});
+      }
+    }
+  }
+  if (candidates.length === 0) return;
+  candidates.sort((a, b) => b.spe - a.spe);
+  for (const c of candidates) {
+    const p = state.sides[c.side].pokemon[c.idx];
+    const sp = ctx.sides[c.side].team[c.idx];
+    const pending = p.mirrorHerbPending;
+    p.mirrorHerbPending = undefined;
+    if (!pending || p.fainted) continue;
+    if (!isItemEffectActive(state, sp, p) || activeItemSpec(ctx, sp, p).archetype !== 'mirror-herb') continue;
+    consumeItem(ctx, state, c.side, c.idx);
+    for (const [stat, delta] of Object.entries(pending)) {
+      if (delta && delta > 0) {
+        applyStatBoost(ctx, state, c.side, c.idx, stat as BoostStat, delta, false, false, undefined, undefined, false);
+      }
+    }
+  }
+}
+
+function updateCommanderState(
+  ctx: StaticBattleContext,
+  state: DynamicState,
+  remainingActions?: PendingQueuedAction[]
+): void {
+  if (ctx.gameType !== 'doubles') return;
+  for (const s of [0, 1] as const) {
+    const side = state.sides[s];
+    const a0 = side.active[0];
+    const a1 = side.active[1];
+    // Clear commanding if ally fainted or is no longer Dondozo
+    for (const [mySlot, allySlot] of [[0, 1], [1, 0]] as const) {
+      const myIdx = side.active[mySlot];
+      if (myIdx < 0) continue;
+      const mp = side.pokemon[myIdx];
+      if (!mp.commanding) continue;
+      const allyIdx = side.active[allySlot];
+      const allyP = allyIdx >= 0 ? side.pokemon[allyIdx] : null;
+      const allySp = allyIdx >= 0 ? ctx.sides[s].team[allyIdx] : null;
+      if (!allyP || allyP.fainted || !allySp || allySp.speciesId !== 'dondozo') {
+        mp.commanding = false;
+      }
+    }
+    if (a0 < 0 || a1 < 0) continue;
+    const p0 = side.pokemon[a0];
+    const p1 = side.pokemon[a1];
+    if (p0.fainted || p1.fainted) continue;
+    for (const [tSlot, dSlot] of [[0, 1], [1, 0]] as const) {
+      const tIdx = side.active[tSlot];
+      const dIdx = side.active[dSlot];
+      const tp = side.pokemon[tIdx];
+      const dp = side.pokemon[dIdx];
+      const tSp = ctx.sides[s].team[tIdx];
+      const dSp = ctx.sides[s].team[dIdx];
+      if (tp.commanding || dp.commanded) continue;
+      if (!tp.abilityActive || tp.gastroAcid) continue;
+      if (!activeAbilitySpec(tSp, tp).commander) continue;
+      if (!tSp.speciesId.startsWith('tatsugiri') || tp.megaEvolved || tp.transformed) continue;
+      if (dSp.speciesId !== 'dondozo' || dp.transformed) continue;
+      tp.commanding = true;
+      dp.commanded = true;
+      dp.commandedSourceIdx = tIdx;
+      if (remainingActions) {
+        for (let i = remainingActions.length - 1; i >= 0; i--) {
+          if (remainingActions[i].side === s && remainingActions[i].action.slot === tSlot) {
+            remainingActions.splice(i, 1);
+          }
+        }
+      }
+      for (const st of ['atk', 'def', 'spa', 'spd', 'spe'] as const) {
+        applyStatBoost(ctx, state, s, dIdx, st, 2, false);
+      }
+    }
+  }
+}
+
 function tryChangeAbility(
   ctx: StaticBattleContext,
   state: DynamicState,
@@ -564,6 +663,7 @@ function tryChangeAbility(
   if (curAb.id === newAbilityId) return false;
   const curFlags = abilityFlags(ctx, curAb.id);
   if (curFlags.cantsuppress) return false;
+  onAbilityLost(ctx, p, curAb.id);
   p.abilityOverride = newAbilityId;
   p.abilityActive = !p.gastroAcid && newAbilityId !== '';
   return true;
@@ -588,6 +688,8 @@ function trySkillSwap(
   const f1 = abilityFlags(ctx, ab1);
   const f2 = abilityFlags(ctx, ab2);
   if (f1.failskillswap || f2.failskillswap) return false;
+  onAbilityLost(ctx, p1, ab1);
+  onAbilityLost(ctx, p2, ab2);
   p1.abilityOverride = ab2;
   p2.abilityOverride = ab1;
   p1.abilityActive = !p1.gastroAcid;
@@ -788,14 +890,21 @@ function applyStatBoost(
     if (ab.competitive) applyStatBoost(ctx, state, targetSide, targetIdx, 'spa', 2, false);
   }
 
-  // Opportunist: active opposing Pokemon with Opportunist copies positive stat raises
+  // Opportunist & Mirror Herb: active opposing Pokemon copies positive stat raises
   if (allowOpportunist && delta > 0) {
+    const actualDelta = next - prev;
     const oppSide: 0 | 1 = targetSide === 0 ? 1 : 0;
     for (const oIdx of state.sides[oppSide].active) {
       if (oIdx < 0) continue;
       const op = state.sides[oppSide].pokemon[oIdx];
-      if (!op.fainted && op.abilityActive && activeAbilitySpec(ctx.sides[oppSide].team[oIdx], op).opportunist) {
-        applyStatBoost(ctx, state, oppSide, oIdx, stat, delta, false, false, undefined, undefined, false);
+      if (op.fainted) continue;
+      const oSp = ctx.sides[oppSide].team[oIdx];
+      if (op.abilityActive && !op.gastroAcid && activeAbilitySpec(oSp, op).opportunist) {
+        applyStatBoost(ctx, state, oppSide, oIdx, stat, actualDelta, false, false, undefined, undefined, false);
+      }
+      if (actualDelta > 0 && isItemEffectActive(state, oSp, op) && activeItemSpec(ctx, oSp, op).archetype === 'mirror-herb') {
+        if (!op.mirrorHerbPending) op.mirrorHerbPending = {};
+        op.mirrorHerbPending[stat] = (op.mirrorHerbPending[stat] || 0) + actualDelta;
       }
     }
   }
@@ -1022,8 +1131,46 @@ function triggerEntryAbilities(
   if (ab.setsTerrain) {
     setTerrain(ctx, state, ab.setsTerrain, sideIdx, pokeIdx);
   }
+  if (ab.curesBurnOnStart && p.status === 'brn') {
+    p.status = '';
+    p.statusTurns = 0;
+  }
+  if (ab.slowStart) {
+    p.slowStartTurns = 5;
+  }
   if (ab.embodyAspectStat) {
     applyStatBoost(ctx, state, sideIdx, pokeIdx, ab.embodyAspectStat, 1, false);
+  }
+  if (ab.download) {
+    let totalDef = 0;
+    let totalSpd = 0;
+    const wr = state.field.wonderRoomTurns > 0;
+    for (const oppIdx of state.sides[oppSideIdx].active) {
+      if (oppIdx < 0) continue;
+      const oppPoke = state.sides[oppSideIdx].pokemon[oppIdx];
+      if (oppPoke.fainted) continue;
+      const oppStats = activeStats(ctx.sides[oppSideIdx].team[oppIdx], oppPoke);
+      const baseDef = wr ? oppStats.spd : oppStats.def;
+      const baseSpd = wr ? oppStats.def : oppStats.spd;
+      totalDef += applyBoostToStat(baseDef, oppPoke.boosts[1]);
+      totalSpd += applyBoostToStat(baseSpd, oppPoke.boosts[3]);
+    }
+    if (totalDef > 0 && totalDef >= totalSpd) {
+      applyStatBoost(ctx, state, sideIdx, pokeIdx, 'spa', 1, false);
+    } else if (totalSpd > 0) {
+      applyStatBoost(ctx, state, sideIdx, pokeIdx, 'atk', 1, false);
+    }
+  }
+  if (ab.costar && ctx.gameType === 'doubles') {
+    for (const aIdx of state.sides[sideIdx].active) {
+      if (aIdx >= 0 && aIdx !== pokeIdx && !state.sides[sideIdx].pokemon[aIdx].fainted) {
+        const ally = state.sides[sideIdx].pokemon[aIdx];
+        p.boosts = [ally.boosts[0], ally.boosts[1], ally.boosts[2], ally.boosts[3], ally.boosts[4], ally.boosts[5], ally.boosts[6]];
+        p.focusEnergy = ally.focusEnergy;
+        p.dragonCheer = ally.dragonCheer;
+        break;
+      }
+    }
   }
   if (ab.screenCleaner) {
     for (const s of [0, 1] as const) {
@@ -1062,21 +1209,37 @@ function triggerEntryAbilities(
       if (oppIdx < 0) continue;
       const oppPoke = state.sides[oppSideIdx].pokemon[oppIdx];
       if (oppPoke.fainted || oppPoke.substituteHp > 0) continue;
-      const oppAb = activeAbilitySpec(ctx.sides[oppSideIdx].team[oppIdx], oppPoke);
-      if (oppPoke.abilityActive && !oppPoke.gastroAcid && oppAb.guardDog) {
+      const oppSp = ctx.sides[oppSideIdx].team[oppIdx];
+      const oppAb = activeAbilitySpec(oppSp, oppPoke);
+      const oppAbActive = oppPoke.abilityActive && !oppPoke.gastroAcid;
+      const hasAdrenalineOrb = isItemEffectActive(state, oppSp, oppPoke) &&
+        activeItemSpec(ctx, oppSp, oppPoke).archetype === 'adrenaline-orb';
+      let adrenalineBlockedByCap = false;
+      if (oppAbActive && oppAb.guardDog) {
+        adrenalineBlockedByCap = oppPoke.boosts[0] >= 6;
         applyStatBoost(ctx, state, oppSideIdx, oppIdx, 'atk', 1, false);
-        continue;
+      } else if (oppAbActive && (oppAb.innerFocus || oppAb.oblivious || oppAb.ownTempo || oppAb.scrappy)) {
+        // Blocked by ability (boost.atk deleted) -> Adrenaline Orb still triggers
+      } else {
+        const prevAtk = oppPoke.boosts[0];
+        const wouldDrop = !(oppAbActive && oppAb.contrary);
+        const blockedByAbOrVeil =
+          (activeTypes(oppSp, oppPoke).includes('Grass') && sideHasActiveAbility(ctx, state, oppSideIdx, a => !!a.flowerVeil)) ||
+          (oppAbActive && (oppAb.clearBody || oppAb.hyperCutter || oppAb.mirrorArmor));
+        adrenalineBlockedByCap = !blockedByAbOrVeil && (wouldDrop ? prevAtk <= -6 : prevAtk >= 6);
+        applyStatBoost(ctx, state, oppSideIdx, oppIdx, 'atk', -1, true, false, sideIdx, pokeIdx);
+        if (oppAbActive && oppAb.rattled) {
+          applyStatBoost(ctx, state, oppSideIdx, oppIdx, 'spe', 1, false);
+        }
       }
-      if (oppPoke.abilityActive && !oppPoke.gastroAcid && (oppAb.innerFocus || oppAb.oblivious || oppAb.ownTempo || oppAb.scrappy)) {
-        continue;
-      }
-      applyStatBoost(ctx, state, oppSideIdx, oppIdx, 'atk', -1, true, false, sideIdx, pokeIdx);
-      if (oppPoke.abilityActive && !oppPoke.gastroAcid && oppAb.rattled) {
+      if (hasAdrenalineOrb && !adrenalineBlockedByCap && oppPoke.boosts[4] < 6) {
+        consumeItem(ctx, state, oppSideIdx, oppIdx);
         applyStatBoost(ctx, state, oppSideIdx, oppIdx, 'spe', 1, false);
       }
     }
   }
   maybeTriggerTerrainSeed(ctx, state, sideIdx, pokeIdx);
+  updateCommanderState(ctx, state);
 }
 
 function triggerEntryAbilitiesBranching(
@@ -1207,7 +1370,13 @@ function resetOnSwitchOut(ctx: StaticBattleContext, state: DynamicState, sideIdx
   p.activeTurns = 0;
   p.lastMoveIdx = -1;
   p.lastMoveId = '';
+  p.lastMoveUsedType = '';
   p.lastMoveFailed = false;
+  p.slowStartTurns = 0;
+  p.commanding = false;
+  p.commanded = false;
+  p.commandedSourceIdx = -1;
+  p.mirrorHerbPending = undefined;
   p.types = null;
   if (abActive && !p.fainted) {
     if (ab.naturalCure) {
@@ -1380,7 +1549,12 @@ function performSwitchIn(
       if (b.state.sides[sideIdx].stickyWeb && grounded) {
         applyStatBoost(ctx, b.state, sideIdx, benchIndex, 'spe', -1, true);
       }
-      afterEntry.push(...triggerEntryAbilitiesBranching(ctx, b, sideIdx, benchIndex, policy, stats));
+      const spawned = triggerEntryAbilitiesBranching(ctx, b, sideIdx, benchIndex, policy, stats);
+      for (const sb of spawned) {
+        updateCommanderState(ctx, sb.state, sb.remainingActions);
+        flushMirrorHerbs(ctx, sb.state);
+        afterEntry.push(sb);
+      }
     }
 
     nextBatch.push(...afterEntry);
@@ -1404,6 +1578,14 @@ function resolveTargets(
     const idx = state.sides[s].active[sl];
     return idx >= 0 && !state.sides[s].pokemon[idx].fainted;
   };
+  const isTargetable = (s: 0 | 1, sl: number) => {
+    if (!isAlive(s, sl)) return false;
+    if (ctx.ruleset.commanderRedirectsAttacks) {
+      const idx = state.sides[s].active[sl];
+      if (state.sides[s].pokemon[idx].commanding) return false;
+    }
+    return true;
+  };
 
   if (move.target === 'self' || move.target === 'allySide') {
     const idx = state.sides[atkSide].active[atkSlot];
@@ -1417,13 +1599,13 @@ function resolveTargets(
 
   if (move.target === 'allAdjacentFoes' || move.target === 'allAdjacent') {
     for (let sl = 0; sl < ctx.activeCount; sl++) {
-      if (isAlive(oppSide, sl)) {
+      if (isTargetable(oppSide, sl)) {
         targets.push({side: oppSide, slot: sl, pokeIdx: state.sides[oppSide].active[sl]});
       }
     }
     if (move.target === 'allAdjacent' && ctx.activeCount === 2) {
       const allySlot = atkSlot === 0 ? 1 : 0;
-      if (isAlive(atkSide, allySlot)) {
+      if (isTargetable(atkSide, allySlot)) {
         targets.push({side: atkSide, slot: allySlot, pokeIdx: state.sides[atkSide].active[allySlot]});
       }
     }
@@ -1442,7 +1624,7 @@ function resolveTargets(
   const atkStatic = atkIdx >= 0 ? ctx.sides[atkSide].team[atkIdx] : null;
   const atkPoke = atkIdx >= 0 ? state.sides[atkSide].pokemon[atkIdx] : null;
   const atkAb = atkStatic && atkPoke ? activeAbilitySpec(atkStatic, atkPoke) : null;
-  const ignoreRedirect = !!(atkPoke?.abilityActive && atkAb?.stalwart);
+  const ignoreRedirect = !!(atkPoke?.abilityActive && !atkPoke.gastroAcid && atkAb?.stalwart);
 
   if (ctx.activeCount === 2 && preferredSide === oppSide && !ignoreRedirect) {
     const atkImmunePowder = !!(
@@ -1453,7 +1635,7 @@ function resolveTargets(
       )
     );
     for (let sl = 0; sl < ctx.activeCount; sl++) {
-      if (!isAlive(oppSide, sl)) continue;
+      if (!isTargetable(oppSide, sl)) continue;
       const oIdx = state.sides[oppSide].active[sl];
       const op = state.sides[oppSide].pokemon[oIdx];
       if (op.redirectKind === 'followme' || (op.redirectKind === 'ragepowder' && !atkImmunePowder)) {
@@ -1465,7 +1647,7 @@ function resolveTargets(
 
   // Record whether opponent targetSlot (0 vs 1) could actually distinguish outcomes
   if (obsFlags && ctx.activeCount === 2 && preferredSide === oppSide) {
-    if (isAlive(oppSide, 0) && isAlive(oppSide, 1)) {
+    if (isTargetable(oppSide, 0) && isTargetable(oppSide, 1)) {
       const i0 = state.sides[oppSide].active[0];
       const i1 = state.sides[oppSide].active[1];
       const p0 = state.sides[oppSide].pokemon[i0];
@@ -1493,7 +1675,7 @@ function resolveTargets(
     }
   }
 
-  if (isAlive(preferredSide, preferredSlot)) {
+  if (isTargetable(preferredSide, preferredSlot)) {
     targets.push({
       side: preferredSide,
       slot: preferredSlot,
@@ -1502,9 +1684,14 @@ function resolveTargets(
     return targets;
   }
 
+  if (preferredSide === atkSide && move.target === 'adjacentAllyOrSelf' && isAlive(atkSide, atkSlot)) {
+    targets.push({side: atkSide, slot: atkSlot, pokeIdx: state.sides[atkSide].active[atkSlot]});
+    return targets;
+  }
+
   if (preferredSide === oppSide) {
     for (let sl = 0; sl < ctx.activeCount; sl++) {
-      if (sl !== preferredSlot && isAlive(oppSide, sl)) {
+      if (sl !== preferredSlot && isTargetable(oppSide, sl)) {
         targets.push({side: oppSide, slot: sl, pokeIdx: state.sides[oppSide].active[sl]});
         return targets;
       }
@@ -1860,8 +2047,9 @@ function executeSingleHitOnTarget(
     }
     const atkAb = activeAbilitySpec(atkStatic, atk);
     const defAb = activeAbilitySpec(defStatic, def);
-    const moldBreaker = atk.abilityActive && !!atkAb.moldBreaker;
-    const hitSub = def.substituteHp > 0 && !move.bypassSub && !(atk.abilityActive && atkAb.infiltrator);
+    const moldBreaker = atk.abilityActive && !atk.gastroAcid && !!atkAb.moldBreaker;
+    const hitSub = def.substituteHp > 0 && !move.bypassSub &&
+      !(atk.abilityActive && !atk.gastroAcid && (atkAb.infiltrator || (ctx.ruleset.stalwartBypassesSub && atkAb.stalwart)));
 
     if (!hitSub && !moldBreaker && def.abilityActive && !def.gastroAcid && defAb.disguise && !def.disguiseBusted) {
       anyHitLanded = true;
@@ -2050,6 +2238,7 @@ function executeSingleHitOnTarget(
 
     // Special direct HP moves (Super Fang / Endeavor / Final Gambit / OHKO / Counter / Mirror Coat / Metal Burst)
     let rolls: readonly number[];
+    let hitTypeMod = 0;
     if (move.specialKind === 'ohko') {
       rolls = [defStatic.maxhp];
     } else if (move.specialKind === 'counter') {
@@ -2110,6 +2299,7 @@ function executeSingleHitOnTarget(
         continue;
       }
       rolls = dmgRes.rolls;
+      if (move.fixedDamage === null) hitTypeMod = dmgRes.typeMod;
     }
 
     anyHitLanded = true;
@@ -2127,7 +2317,8 @@ function executeSingleHitOnTarget(
     }
 
     // Substitute absorbs damage if active and not bypassed
-    const hitSub = def.substituteHp > 0 && !move.bypassSub && !(atk.abilityActive && atkAb.infiltrator);
+    const hitSub = def.substituteHp > 0 && !move.bypassSub &&
+      !(atk.abilityActive && !atk.gastroAcid && (atkAb.infiltrator || (ctx.ruleset.stalwartBypassesSub && atkAb.stalwart)));
     if (hitSub) {
       const grouped = new Map<number, number>();
       for (const d of rolls) {
@@ -2593,21 +2784,31 @@ function executeSingleHitOnTarget(
             if (dp.focusPunchReady) dp.focusPunchLost = true;
           }
 
-          // Pop Air Balloon on damaging hit
+          // Pop Air Balloon & trigger Weakness Policy on damaging hit
           for (const b of surv) {
             const dp = b.state.sides[targetSide].pokemon[targetIdx];
-            if (dp.itemActive && isItemEffectActive(b.state, defStatic, dp) && activeItemSpec(ctx, defStatic, dp).archetype === 'air-balloon') {
-              consumeItem(ctx, b.state, targetSide, targetIdx);
+            if (dp.itemActive && isItemEffectActive(b.state, defStatic, dp)) {
+              const dItem = activeItemSpec(ctx, defStatic, dp);
+              if (dItem.archetype === 'air-balloon') {
+                consumeItem(ctx, b.state, targetSide, targetIdx);
+              } else if (dItem.archetype === 'weakness-policy' && hitTypeMod > 0) {
+                consumeItem(ctx, b.state, targetSide, targetIdx);
+                applyStatBoost(ctx, b.state, targetSide, targetIdx, 'atk', 2, false);
+                applyStatBoost(ctx, b.state, targetSide, targetIdx, 'spa', 2, false);
+              }
             }
           }
 
-          // Defender onDamagingHit abilities (Stamina, Weak Armor, Justified, Anger Point, Electromorphosis, Rattled, Thermal Exchange, Sand Spit, Seed Sower, Toxic Debris)
+          // Defender onDamagingHit abilities (Stamina, Weak Armor, Justified, Water Compaction, Anger Point, Electromorphosis, Rattled, Thermal Exchange, Sand Spit, Seed Sower, Toxic Debris)
           const effCatNow = hitOpts.categoryOverride ?? move.category;
           for (const b of surv) {
             const dp = b.state.sides[targetSide].pokemon[targetIdx];
             if (!dp.abilityActive || dp.gastroAcid) continue;
             const dAb = activeAbilitySpec(defStatic, dp);
             if (dAb.stamina) applyStatBoost(ctx, b.state, targetSide, targetIdx, 'def', 1, false);
+            if (dAb.waterCompaction && effMoveType === 'Water') {
+              applyStatBoost(ctx, b.state, targetSide, targetIdx, 'def', 2, false);
+            }
             if (dAb.weakArmor && effCatNow === 'Physical') {
               applyStatBoost(ctx, b.state, targetSide, targetIdx, 'def', -1, false);
               applyStatBoost(ctx, b.state, targetSide, targetIdx, 'spe', 2, false);
@@ -2814,8 +3015,13 @@ function executeSingleHitOnTarget(
             if (move.specialKind === 'smack-down') dp.smackedDown = true;
             if (move.specialKind === 'syrup-bomb') dp.syrupBombTurns = 3;
             if (move.id === 'jawlock') {
-              dp.trapped = true;
-              b.state.sides[atkSide].pokemon[atkIdx].trapped = true;
+              const ap = b.state.sides[atkSide].pokemon[atkIdx];
+              const atkGhost = activeTypes(atkStatic, ap).includes('Ghost');
+              const defGhost = activeTypes(defStatic, dp).includes('Ghost');
+              if (!atkGhost && !defGhost && !ap.trapped && !dp.trapped) {
+                dp.trapped = true;
+                ap.trapped = true;
+              }
             }
             if (isFinalHit) {
               if (move.specialKind === 'ceaseless-edge') b.state.sides[targetSide].spikes = Math.min(3, b.state.sides[targetSide].spikes + 1);
@@ -2828,13 +3034,13 @@ function executeSingleHitOnTarget(
             }
           }
 
-          // Partially trapped moves (Wrap, Bind, Fire Spin, Whirlpool, Sand Tomb, Infestation, Snap Trap): 50% 4 turns, 50% 5 turns
+          // Partially trapped moves (Wrap, Bind, Fire Spin, Whirlpool, Sand Tomb, Infestation, Snap Trap, Magma Storm, Thunder Cage): Showdown random(5, 7) -> 5 or 6 (4 or 5 remaining after T1 residual)
           if (move.specialKind === 'partial-trap' && isFinalHit) {
             const nextPt: ActiveBranch[] = [];
             for (const b of surv) {
               const dp = b.state.sides[targetSide].pokemon[targetIdx];
               if (!dp.fainted && dp.partialTrapTurns === 0) {
-                const choices = pickChoices([{item: 4, prob: 0.5}, {item: 5, prob: 0.5}], policy, stats);
+                const choices = pickChoices([{item: 5, prob: 0.5}, {item: 6, prob: 0.5}], policy, stats);
                 for (const c of choices) {
                   const st = choices.length === 1 ? b.state : cloneState(b.state);
                   st.sides[targetSide].pokemon[targetIdx].partialTrapTurns = c.item;
@@ -2863,6 +3069,18 @@ function executeSingleHitOnTarget(
               afterSec.push(...applySecondaries(ctx, b, atkSide, atkIdx, targetSide, targetIdx, move, policy, stats));
             }
             surv = afterSec;
+          }
+
+          // Color Change (onAfterMoveSecondary): runs after final hit if defender survived
+          if (isFinalHit && effMoveType !== '???') {
+            for (const b of surv) {
+              const dp = b.state.sides[targetSide].pokemon[targetIdx];
+              if (!dp.fainted && dp.abilityActive && !dp.gastroAcid && activeAbilitySpec(defStatic, dp).colorChange) {
+                if (!activeTypes(defStatic, dp).includes(effMoveType)) {
+                  dp.types = [effMoveType];
+                }
+              }
+            }
           }
 
           postKo.push(...surv);
@@ -3545,7 +3763,7 @@ function executeMoveAction(
       p.lastMoveIdx = moveIndex;
       p.lastMoveId = move.id;
       p.usedMovesMask |= 1 << moveIndex;
-      if (isItemEffectActive(cur.state, atkStatic, p) && activeItemSpec(ctx, atkStatic, p).archetype === 'choice-scarf' && p.choiceLockedMoveIdx < 0) {
+      if (isItemEffectActive(cur.state, atkStatic, p) && isChoiceItemArchetype(activeItemSpec(ctx, atkStatic, p).archetype) && p.choiceLockedMoveIdx < 0) {
         p.choiceLockedMoveIdx = moveIndex;
       }
     } else if (!overrideMove && moveIndex >= 0 && wasLocked) {
@@ -3556,6 +3774,7 @@ function executeMoveAction(
       p.lastMoveIdx = -2;
       p.lastMoveId = 'struggle';
     }
+    p.lastMoveUsedType = resolveMoveType(ctx, cur.state, actorSide, pokeIdx, move).type;
     if (move.id !== 'struggle' && move.specialKind !== 'copycat') {
       cur.state.field.lastMoveId = move.id;
     }
@@ -4188,6 +4407,17 @@ function executeMoveAction(
       outActive.push(cur);
       continue;
     }
+    if (move.specialKind === 'conversion') {
+      const firstMove = activeMoves(atkStatic, p)[0];
+      const newType = firstMove ? ctx.dex.moves.get(firstMove.id).type : '';
+      if (!newType || activeTypes(atkStatic, p).includes(newType)) {
+        p.lastMoveFailed = true;
+      } else {
+        p.types = [newType];
+      }
+      outActive.push(cur);
+      continue;
+    }
     if (move.specialKind === 'dragon-cheer') {
       const allySlot = action.slot === 0 ? 1 : 0;
       const allyIdx = ctx.activeCount === 2 ? cur.state.sides[actorSide].active[allySlot] : -1;
@@ -4590,7 +4820,8 @@ function executeMoveAction(
       const def = cur.state.sides[tSide].pokemon[tIdx];
       const defStatic = ctx.sides[tSide].team[tIdx];
       const defAb = activeAbilitySpec(defStatic, def);
-      const blockedBySub = !bounced && def.substituteHp > 0 && !move.bypassSub && !(p.abilityActive && atkAb.infiltrator) &&
+      const blockedBySub = !bounced && def.substituteHp > 0 && !move.bypassSub &&
+        !(p.abilityActive && !p.gastroAcid && (atkAb.infiltrator || (ctx.ruleset.stalwartBypassesSub && atkAb.stalwart))) &&
         move.specialKind !== 'psych-up' && move.specialKind !== 'power-swap' && move.specialKind !== 'guard-swap' && move.specialKind !== 'speed-swap';
       const pranksterBlocked = !bounced && p.abilityActive && atkAb.prankster && tSide !== actorSide && activeTypes(defStatic, def).includes('Dark');
 
@@ -4793,7 +5024,11 @@ function executeMoveAction(
           continue;
         }
         if (move.specialKind === 'trap-target') {
-          dp.trapped = true;
+          if (activeTypes(defStatic, dp).includes('Ghost') || dp.trapped) {
+            ap.lastMoveFailed = true;
+          } else {
+            dp.trapped = true;
+          }
           outActive.push(br);
           continue;
         }
@@ -4820,6 +5055,7 @@ function executeMoveAction(
         if (move.specialKind === 'gastro-acid') {
           const dAbId = activeAbilitySpec(defStatic, dp).id;
           if (!dp.gastroAcid && !abilityFlags(ctx, dAbId).cantsuppress) {
+            onAbilityLost(ctx, dp, dAbId);
             dp.gastroAcid = true;
             dp.abilityActive = false;
           } else {
@@ -4922,8 +5158,60 @@ function executeMoveAction(
           outActive.push(br);
           continue;
         }
+        if (move.specialKind === 'conversion2') {
+          const attackType = dp.lastMoveUsedType;
+          if (!attackType) {
+            ap.lastMoveFailed = true;
+            outActive.push(br);
+            continue;
+          }
+          const srcTypes = activeTypes(atkStatic, ap);
+          const possibleTypes: string[] = [];
+          for (const typeName of ctx.dex.types.names()) {
+            if (srcTypes.includes(typeName)) continue;
+            const effCode = ctx.typeChart.get(attackType)?.get(typeName) ?? 0;
+            if (effCode < 0) possibleTypes.push(typeName);
+          }
+          if (possibleTypes.length === 0) {
+            ap.lastMoveFailed = true;
+            outActive.push(br);
+            continue;
+          }
+          const prob = 1 / possibleTypes.length;
+          const choices = pickChoices(possibleTypes.map(t => ({item: t, prob})), policy, stats);
+          for (const c of choices) {
+            const nxt = choices.length === 1 ? st : cloneState(st);
+            nxt.sides[actorSide].pokemon[pokeIdx].types = [c.item];
+            outActive.push({
+              state: nxt,
+              probability: br.probability * c.prob,
+              remainingActions: br.remainingActions.map(a => ({...a, action: {...a.action}})),
+            });
+          }
+          continue;
+        }
+        if (move.specialKind === 'doodle') {
+          const dAbId = activeAbilitySpec(defStatic, dp).id;
+          let success = false;
+          if (dAbId && !abilityFlags(ctx, dAbId).failroleplay) {
+            for (const aIdx of st.sides[actorSide].active) {
+              if (aIdx < 0) continue;
+              const allyP = st.sides[actorSide].pokemon[aIdx];
+              if (allyP.fainted) continue;
+              const allyAbId = activeAbilitySpec(ctx.sides[actorSide].team[aIdx], allyP).id;
+              if (allyAbId === dAbId) continue;
+              if (tryChangeAbility(ctx, st, actorSide, aIdx, dAbId)) {
+                triggerEntryAbilities(ctx, st, actorSide, aIdx);
+                success = true;
+              }
+            }
+          }
+          if (!success) ap.lastMoveFailed = true;
+          outActive.push(br);
+          continue;
+        }
         if (move.specialKind === 'octolock') {
-          if (dp.octolockSide < 0) {
+          if (!activeTypes(defStatic, dp).includes('Ghost') && dp.octolockSide < 0) {
             dp.octolockSide = actorSide;
             dp.octolockSlot = action.slot;
           } else {
@@ -5681,6 +5969,24 @@ function executeMoveAction(
         postBranches = nextAfterLock;
       }
 
+      if (move.specialKind === 'order-up' && mb.hitAny) {
+        for (const b of postBranches) {
+          const ap = b.state.sides[actorSide].pokemon[pokeIdx];
+          if (!ap.fainted && ap.commanded && ap.commandedSourceIdx >= 0) {
+            const side = b.state.sides[actorSide];
+            const srcIdx = ap.commandedSourceIdx;
+            if (side.active.includes(srcIdx) && !side.pokemon[srcIdx].fainted) {
+              const srcSpId = ctx.sides[actorSide].team[srcIdx].speciesId;
+              const boostStat: BoostStat = srcSpId === 'tatsugiridroopy'
+                ? 'def'
+                : srcSpId === 'tatsugiristretchy'
+                  ? 'spe'
+                  : 'atk';
+              applyStatBoost(ctx, b.state, actorSide, pokeIdx, boostStat, 1, false);
+            }
+          }
+        }
+      }
       if (move.specialKind === 'round') {
         for (const b of postBranches) {
           b.state.sides[actorSide].roundUsedThisTurn = true;
@@ -5700,6 +6006,8 @@ function executeMoveAction(
       }
 
       for (const b of postBranches) {
+        updateCommanderState(ctx, b.state, b.remainingActions);
+        flushMirrorHerbs(ctx, b.state);
         if (b.state.phase.kind === 'ended' || checkEnded(b.state, actorSide)) {
           ended.push({state: b.state, probability: b.probability});
           continue;
@@ -5745,6 +6053,15 @@ function executeMoveAction(
         outActive.push(b);
       }
     }
+  }
+
+  for (const b of outActive) {
+    updateCommanderState(ctx, b.state, b.remainingActions);
+    flushMirrorHerbs(ctx, b.state);
+  }
+  for (const b of paused) {
+    updateCommanderState(ctx, b.state);
+    flushMirrorHerbs(ctx, b.state);
   }
 
   return {
@@ -6348,6 +6665,19 @@ function runEndOfTurn(
           if (!p.fainted && p.abilityActive && !p.gastroAcid && ab.speedBoost && !p.switchedInThisTurn) {
             applyStatBoost(ctx, b.state, s, idx, 'spe', 1, false);
           }
+          if (!p.fainted && p.abilityActive && !p.gastroAcid && ab.slowStart && !p.switchedInThisTurn && p.slowStartTurns > 0) {
+            p.slowStartTurns--;
+          }
+          if (!p.fainted && p.status === '' && isItemEffectActive(b.state, sp, p)) {
+            const it = activeItemSpec(ctx, sp, p);
+            if (it.archetype === 'flame-orb' && canApplyStatus(ctx, b.state, s, idx, 'brn', false, false, false)) {
+              p.status = 'brn';
+              p.statusTurns = 0;
+            } else if (it.archetype === 'toxic-orb' && canApplyStatus(ctx, b.state, s, idx, 'tox', false, false, false)) {
+              p.status = 'tox';
+              p.statusTurns = 0;
+            }
+          }
           if (!p.protecting && !p.enduring) p.protectStreak = 0;
           p.protecting = false;
           p.protectKind = '';
@@ -6435,6 +6765,8 @@ function runEndOfTurn(
       if (f.wonderRoomTurns > 0) f.wonderRoomTurns--;
       if (f.fairyLockTurns > 0) f.fairyLockTurns--;
 
+      flushMirrorHerbs(ctx, b.state);
+      updateCommanderState(ctx, b.state);
       if (checkEnded(b.state)) {
         out.push({state: b.state, probability: b.probability});
         continue;
@@ -6805,7 +7137,7 @@ export function stepBattle(
     for (const act of sideActions[s]) {
       const slotId = s * 2 + act.slot;
       const pokeIdx = root.sides[s].active[act.slot];
-      if (pokeIdx < 0 || root.sides[s].pokemon[pokeIdx].fainted) continue;
+      if (pokeIdx < 0 || root.sides[s].pokemon[pokeIdx].fainted || root.sides[s].pokemon[pokeIdx].commanding) continue;
       if (act.kind === 'switch') {
         switches.push({
           side: s,
@@ -6872,11 +7204,19 @@ export function stepBattle(
         continue;
       }
       const pokeIdx = b.state.sides[mg.side].active[mg.slot];
+      const sp = ctx.sides[mg.side].team[pokeIdx];
       const p = b.state.sides[mg.side].pokemon[pokeIdx];
+      const oldAbId = activeAbilitySpec(sp, p).id;
+      onAbilityLost(ctx, p, oldAbId);
       b.state.sides[mg.side].megaUsed = true;
       p.megaEvolved = true;
       p.types = null;
-      nextMg.push(...triggerEntryAbilitiesBranching(ctx, b, mg.side, pokeIdx, policy, stats));
+      const spawned = triggerEntryAbilitiesBranching(ctx, b, mg.side, pokeIdx, policy, stats);
+      for (const sb of spawned) {
+        updateCommanderState(ctx, sb.state, sb.remainingActions);
+        flushMirrorHerbs(ctx, sb.state);
+        nextMg.push(sb);
+      }
     }
     batch = nextMg;
   }

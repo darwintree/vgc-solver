@@ -20,7 +20,7 @@
 随时区间搜索，维护围绕极小极大值的安全证书 `[lowerBound, upperBound]`；仅在 `upperBound - lowerBound <= tolerance` 时标记 `converged: true`，仅在全部可达结果精确闭合时标记 `exact: true`。
 
 **紧凑引擎（Compact Engine，`src/engine/*`）**：
-零序列化单趟分支对战引擎，对齐 `@pkmn/mods/champions`（`@pkmn/sim@0.11.0`）精确分布（`TVD < 1e-8`）；在 `engine: 'auto'` 下通过 `canRunInEngine(battle)`（非 Champions 格式另需原生规则审计）自动准入。
+零序列化单趟分支对战引擎，对齐 `@pkmn/mods/champions`（`@pkmn/sim@0.11.2`）精确分布（`TVD < 1e-8`）；在 `engine: 'auto'` 下通过 `canRunInEngine(battle)`（非 Champions 格式另需原生规则审计）自动准入。
 
 **`optTraits`**：
 与招式 / 道具 / 特性表并置的穷尽式 fail-closed 优化元信息（`MoveOptimizationTraits`、`ItemOptimizationTraits`、`AbilityOptimizationTraits`）。新增任何 `MoveSpecialKind`、`ItemArchetype` 或 `AbilityEffectFields` 字段在分类前都会在 `tsc --noEmit` 阶段报错。

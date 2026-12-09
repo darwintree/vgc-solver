@@ -51,7 +51,19 @@ export type ItemArchetype =
   | 'shed-shell'
   | 'binding-band'
   | 'safety-goggles'
-  | 'power-herb';
+  | 'power-herb'
+  | 'adrenaline-orb'
+  | 'assault-vest'
+  | 'choice-band'
+  | 'choice-specs'
+  | 'flame-orb'
+  | 'mirror-herb'
+  | 'toxic-orb'
+  | 'weakness-policy';
+
+export function isChoiceItemArchetype(archetype: ItemArchetype): boolean {
+  return archetype === 'choice-scarf' || archetype === 'choice-band' || archetype === 'choice-specs';
+}
 
 export interface CompiledItemSpec {
   id: string;
@@ -64,6 +76,8 @@ export interface CompiledItemSpec {
   megaSpeciesId?: string;
   /** Required base species ID for Mega Evolution (from item.megaEvolves). */
   megaEvolves?: string;
+  /** Multi-forme Mega Stone map: normalized base species ID -> normalized Mega species ID. */
+  megaStoneMap?: Readonly<Record<string, string>>;
   /** Boosted or resisted move type for type-boost / resist-berry / normal-gem. */
   affectedType?: string;
   /** Status cured by status-berry ('any' for Lum Berry, 'confusion' for Persim Berry). */
@@ -160,6 +174,14 @@ const UNIQUE_ITEMS: Record<string, {archetype: ItemArchetype; featureBits: numbe
   oranberry: {archetype: 'oran-berry', featureBits: FeatureBit.SITRUS_BERRY},
   leftovers: {archetype: 'leftovers', featureBits: FeatureBit.LEFTOVERS},
   choicescarf: {archetype: 'choice-scarf', featureBits: FeatureBit.CHOICE_LOCK},
+  choiceband: {archetype: 'choice-band', featureBits: FeatureBit.CHOICE_LOCK},
+  choicespecs: {archetype: 'choice-specs', featureBits: FeatureBit.CHOICE_LOCK},
+  assaultvest: {archetype: 'assault-vest', featureBits: FeatureBit.NONE},
+  flameorb: {archetype: 'flame-orb', featureBits: FeatureBit.NONE},
+  toxicorb: {archetype: 'toxic-orb', featureBits: FeatureBit.NONE},
+  weaknesspolicy: {archetype: 'weakness-policy', featureBits: FeatureBit.NONE},
+  adrenalineorb: {archetype: 'adrenaline-orb', featureBits: FeatureBit.NONE},
+  mirrorherb: {archetype: 'mirror-herb', featureBits: FeatureBit.NONE},
   rockyhelmet: {archetype: 'rocky-helmet', featureBits: FeatureBit.ROUGH_SKIN},
   airballoon: {archetype: 'air-balloon', featureBits: FeatureBit.NONE},
   scopelens: {archetype: 'scope-lens', featureBits: FeatureBit.NONE},
@@ -230,6 +252,14 @@ const ITEM_ARCHETYPE_TRAITS: Record<ItemArchetype, ItemOptimizationTraits> = {
   'oran-berry': {...SAFE_ITEM_TRAITS, hpThresholdBerry: true},
   leftovers: {...SAFE_ITEM_TRAITS, canHealWithoutBerry: true},
   'choice-scarf': SAFE_ITEM_TRAITS,
+  'choice-band': SAFE_ITEM_TRAITS,
+  'choice-specs': SAFE_ITEM_TRAITS,
+  'assault-vest': SAFE_ITEM_TRAITS,
+  'flame-orb': SAFE_ITEM_TRAITS,
+  'toxic-orb': SAFE_ITEM_TRAITS,
+  'weakness-policy': SAFE_ITEM_TRAITS,
+  'adrenaline-orb': {...SAFE_ITEM_TRAITS, readsGlobalBoosts: true},
+  'mirror-herb': {...SAFE_ITEM_TRAITS, readsGlobalBoosts: true},
   'rocky-helmet': {...SAFE_ITEM_TRAITS, damagesAttackerOnHit: true},
   'air-balloon': SAFE_ITEM_TRAITS,
   'scope-lens': SAFE_ITEM_TRAITS,
@@ -261,7 +291,7 @@ const ITEM_ARCHETYPE_TRAITS: Record<ItemArchetype, ItemOptimizationTraits> = {
 
 /**
  * Compile any item directly from Dex metadata + generic family rules.
- * Covers 166/166 (100%) of all Pokémon Champions items — and automatically supports
+ * Covers 178/178 (100%) of all Pokémon Champions items — and automatically supports
  * newly added Mega Stones in future Champions Regulations with zero code changes!
  */
 export function compileItemSpec(dex: Battle['dex'], itemIdRaw: string): CompiledItemSpec {
@@ -280,11 +310,12 @@ export function compileItemSpec(dex: Battle['dex'], itemIdRaw: string): Compiled
   const raw: any = dex.items.get(id);
   const removable = !raw?.megaStone && !raw?.zMove && !raw?.onDrive && !raw?.onPlate && !raw?.onMemory;
 
-  // 1. Data-driven Mega Stones (all 81+ current & future Champions Mega Stones automatically!)
+  // 1. Data-driven Mega Stones (all 80+ current & future Champions Mega Stones automatically!)
   if (raw?.megaStone) {
-    // In @pkmn/sim 0.11.0, megaStone can be a string (e.g. 'Gyarados-Mega') or an object map {Species: MegaSpecies}.
+    // In @pkmn/sim 0.11.2, megaStone can be a string (e.g. 'Gyarados-Mega') or an object map {Species: MegaSpecies}.
     let megaSpeciesId: string | undefined;
     let megaEvolves: string | undefined;
+    let megaStoneMap: Record<string, string> | undefined;
     if (typeof raw.megaStone === 'string') {
       megaSpeciesId = toID(raw.megaStone);
       megaEvolves = raw.megaEvolves ? toID(raw.megaEvolves) : undefined;
@@ -293,6 +324,10 @@ export function compileItemSpec(dex: Battle['dex'], itemIdRaw: string): Compiled
       if (entries.length > 0) {
         megaEvolves = toID(entries[0][0]);
         megaSpeciesId = toID(entries[0][1] as string);
+        megaStoneMap = {};
+        for (const [baseName, megaName] of entries) {
+          megaStoneMap[toID(baseName)] = toID(megaName as string);
+        }
       }
     }
     return {
@@ -304,6 +339,7 @@ export function compileItemSpec(dex: Battle['dex'], itemIdRaw: string): Compiled
       optTraits: ITEM_ARCHETYPE_TRAITS['mega-stone'],
       megaSpeciesId,
       megaEvolves,
+      megaStoneMap,
     };
   }
 

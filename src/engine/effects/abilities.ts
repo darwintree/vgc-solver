@@ -24,8 +24,8 @@ export interface CompiledAbilitySpec {
   cloudNine?: boolean;          // Suppresses weather effects while active
   // Pinch abilities (1.5x Atk/SpA at <= 1/3 HP)
   pinchType?: string;
-  // Unconditional offensive type boost (Fire Mane 1.5x Fire)
-  offenseTypeBoost?: {type: string; mult: number};
+  // Unconditional offensive type boost (Fire Mane 1.5x Fire, Dragon's Maw 1.5x Dragon, Transistor 5325/4096 Electric)
+  offenseTypeBoost?: {type: string; mult: number; den?: number};
   // Normal -> X type converter + 1.2x BP (Dragonize, Pixilate, Aerilate, Refrigerate)
   ateType?: string;
   // Sound -> Water (Liquid Voice)
@@ -208,6 +208,14 @@ export interface CompiledAbilitySpec {
   hungerSwitch?: boolean;       // Morpeko toggles Full Belly <-> Hangry at residual
   gulpMissile?: boolean;        // Cramorant Surf/Dive catches prey & counters on hit
   imposter?: boolean;           // Switch-in transforms into opposing active Pokemon
+  toxicBoost?: boolean;         // Champions 2x (Gen 9 1.5x) physical BP while poisoned
+  waterCompaction?: boolean;    // Water damaging hit -> +2 Def
+  download?: boolean;           // Switch-in +1 Atk or SpA based on foes' Def vs SpD
+  slowStart?: boolean;          // Halves Atk & Spe for 5 turns after entry
+  colorChange?: boolean;        // Changes type to damaging move's type after hit
+  costar?: boolean;             // Switch-in copies active ally's boosts & crit volatiles
+  commander?: boolean;          // Tatsugiri enters Dondozo's mouth (+2 all stats, traps both)
+  curesBurnOnStart?: boolean;   // Water Veil cures burn on entry/gain
   noOpInBattle?: boolean;       // Abilities with no competitive battle effect (Illuminate, Pickup, etc.)
 }
 
@@ -452,6 +460,18 @@ const ABILITY_SPECS: Record<string, AbilityEffectFields & {featureBits?: number}
   hungerswitch: {hungerSwitch: true},
   gulpmissile: {gulpMissile: true},
   imposter: {imposter: true},
+  // Champions v1.3.0 (Reg M-D) newly legal abilities
+  specialorder: {embodyAspectStat: 'spa'},
+  waterveil: {statusImmune: 'brn', curesBurnOnStart: true},
+  dragonsmaw: {offenseTypeBoost: {type: 'Dragon', mult: 1.5}},
+  transistor: {offenseTypeBoost: {type: 'Electric', mult: 5325, den: 4096}},
+  toxicboost: {toxicBoost: true},
+  watercompaction: {waterCompaction: true},
+  download: {download: true},
+  slowstart: {slowStart: true},
+  colorchange: {colorChange: true},
+  costar: {costar: true},
+  commander: {commander: true},
   keeneye: {noOpInBattle: true},
   runaway: {noOpInBattle: true},
   illuminate: {noOpInBattle: true},
@@ -668,6 +688,14 @@ const ABILITY_FLAG_CLASS: Record<keyof AbilityEffectFields, AbilityFlagRole> = {
   hungerSwitch: 'safe',
   gulpMissile: 'hp-half',
   imposter: 'mutates-abilities-and-boosts',
+  toxicBoost: 'safe',
+  waterCompaction: 'safe',
+  download: 'reads-boosts',
+  slowStart: 'safe',
+  colorChange: 'safe',
+  costar: 'reads-boosts',
+  commander: 'reads-boosts',
+  curesBurnOnStart: 'safe',
   noOpInBattle: 'safe',
 };
 

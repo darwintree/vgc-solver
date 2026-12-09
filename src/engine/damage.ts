@@ -93,6 +93,9 @@ export function rawEffectiveSpeed(
     if (ab.quickFeet && p.status !== '') {
       spe = pokeRound(ctx, spe, 1.5);
     }
+    if (ab.slowStart && p.slowStartTurns > 0) {
+      spe = pokeRound(ctx, spe, 0.5);
+    }
   }
 
   if (isItemEffectActive(state, sp, p)) {
@@ -275,7 +278,7 @@ export class DamageBatchCache {
       : (state.sides[defSide].lightScreenTurns > 0 || state.sides[defSide].auroraVeilTurns > 0);
 
     const dynamicSuffix =
-      (move.specialKind === 'hp-scaled-bp' || move.specialKind === 'brine' || move.specialKind === 'flail' || move.specialKind === 'hard-press'
+      (move.specialKind === 'hp-scaled-bp' || move.specialKind === 'brine' || move.specialKind === 'flail' || move.specialKind === 'hard-press' || move.specialKind === 'crush-grip'
         ? `:${atkPoke.hp}:${defPoke.hp}` : '') +
       (move.specialKind === 'stored-power' ? `:${atkPoke.boosts.join(',')}` : '') +
       (move.specialKind === 'rage-fist' ? `:rf${atkPoke.timesAttacked}` : '') +
@@ -301,6 +304,7 @@ export class DamageBatchCache {
       (atkPoke.damagedThisTurn > 0 ? ':at' : '') +
       (atkPoke.statLoweredThisTurn ? ':sl' : '') +
       (atkPoke.lastMoveFailed ? ':lf' : '') +
+      (atkPoke.slowStartTurns > 0 ? ':ss' : '') +
       (atkPoke.formeId ? `:af${atkPoke.formeId}` : '') +
       (defPoke.formeId ? `:df${defPoke.formeId}` : '') +
       (atkPoke.abilityOverride !== null ? `:aa${atkPoke.abilityOverride}` : '') +
@@ -472,6 +476,8 @@ export function computeDamageRolls(
     basePower = ratio <= 1 ? 200 : ratio <= 4 ? 150 : ratio <= 9 ? 100 : ratio <= 16 ? 80 : ratio <= 32 ? 40 : 20;
   } else if (move.specialKind === 'hard-press') {
     basePower = Math.max(1, Math.floor(Math.floor((100 * (100 * Math.floor(defPoke.hp * 4096 / defStatic.maxhp)) + 2048 - 1) / 4096) / 100));
+  } else if (move.specialKind === 'crush-grip') {
+    basePower = Math.max(1, Math.floor(Math.floor((120 * (100 * Math.floor(defPoke.hp * 4096 / defStatic.maxhp)) + 2048 - 1) / 4096) / 100));
   } else if (move.specialKind === 'last-respects') {
     const fainted = state.sides[atkSide].pokemon.filter(p => p.fainted).length;
     basePower = 50 + 50 * fainted;
@@ -536,6 +542,9 @@ export function computeDamageRolls(
     if (atkAb.megaLauncher && move.pulse) basePower = pokeRound(ctx, basePower, 1.5);
     if (atkAb.reckless && (move.recoil || move.specialKind === 'crash-recoil')) basePower = pokeRound(ctx, basePower, 4915, 4096);
     if (atkAb.punkRock && move.sound) basePower = pokeRound(ctx, basePower, 5325, 4096);
+    if (atkAb.toxicBoost && effectiveCategory === 'Physical' && (atkPoke.status === 'psn' || atkPoke.status === 'tox')) {
+      basePower = pokeRound(ctx, basePower, ctx.ruleset.toxicBoostMultiplier);
+    }
     if (atkAb.analytic && opts.analyticBoost) basePower = pokeRound(ctx, basePower, 5325, 4096);
     if (atkAb.rivalry && atkStatic.gender && defStatic.gender) {
       basePower = pokeRound(ctx, basePower, atkStatic.gender === defStatic.gender ? 1.25 : 0.75);
@@ -612,27 +621,37 @@ export function computeDamageRolls(
   let attack = applyBoostToStat(rawAtkBase, atkBoost);
   let defense = applyBoostToStat(rawDefBase, defBoost);
 
-  // ModifyAtk / ModifySpA (Abilities & Items)
+  // ModifyAtk / ModifySpA (Abilities, Volatiles & Items)
   if (atkAbActive) {
     if (opts.pinchActive && hasPinchBoost(atkAb, moveType)) {
       attack = pokeRound(ctx, attack, 1.5);
     }
     if (atkAb.offenseTypeBoost && atkAb.offenseTypeBoost.type === moveType) {
-      attack = pokeRound(ctx, attack, atkAb.offenseTypeBoost.mult);
+      attack = pokeRound(ctx, attack, atkAb.offenseTypeBoost.mult, atkAb.offenseTypeBoost.den ?? 1);
     }
-    if (atkAb.hugePower && isPhys) attack = pokeRound(ctx, attack, 2);
-    if (atkAb.guts && isPhys && atkPoke.status !== '') attack = pokeRound(ctx, attack, 1.5);
-    if (atkAb.hustle && isPhys) attack = pokeRound(ctx, attack, 1.5);
+    if (atkAb.hugePower && isPhys && !useDefForAtk) attack = pokeRound(ctx, attack, 2);
+    if (atkAb.slowStart && isPhys && !useDefForAtk && atkPoke.slowStartTurns > 0) attack = pokeRound(ctx, attack, 0.5);
+    if (atkAb.guts && isPhys && !useDefForAtk && atkPoke.status !== '') attack = pokeRound(ctx, attack, 1.5);
+    if (atkAb.hustle && isPhys && !useDefForAtk) attack = pokeRound(ctx, attack, 1.5);
     if (atkAb.waterBubble && moveType === 'Water') attack = pokeRound(ctx, attack, 2);
     if (atkAb.solarPower && !isPhys && weather === 'sun') attack = pokeRound(ctx, attack, 1.5);
     if (atkAb.stakeout && defPoke.switchedInThisTurn) attack = pokeRound(ctx, attack, 2);
     if (atkAb.plusMinus && !isPhys && countActiveSideAbility(ctx, state, atkSide, atkIdx, a => !!a.plusMinus) > 0) {
       attack = pokeRound(ctx, attack, 1.5);
     }
-    if (atkPoke.flashFireActive && moveType === 'Fire') attack = pokeRound(ctx, attack, 1.5);
   }
-  if (isItemEffectActive(state, atkStatic, atkPoke) && atkItemSpec.archetype === 'light-ball' && activeSpeciesId(atkStatic, atkPoke) === 'pikachu') {
-    attack = pokeRound(ctx, attack, 2);
+  // Flash Fire is a volatile (persists after Mega Evo / ability change in Champions Dec 2026)
+  if (atkPoke.flashFireActive && moveType === 'Fire') {
+    attack = pokeRound(ctx, attack, 1.5);
+  }
+  if (isItemEffectActive(state, atkStatic, atkPoke)) {
+    if (atkItemSpec.archetype === 'light-ball' && activeSpeciesId(atkStatic, atkPoke) === 'pikachu') {
+      attack = pokeRound(ctx, attack, 2);
+    } else if (atkItemSpec.archetype === 'choice-band' && isPhys && !useDefForAtk) {
+      attack = pokeRound(ctx, attack, 1.5);
+    } else if (atkItemSpec.archetype === 'choice-specs' && !isPhys && !useDefForAtk) {
+      attack = pokeRound(ctx, attack, 1.5);
+    }
   }
   if (defAbActive) {
     if (defAb.thickFat && (moveType === 'Fire' || moveType === 'Ice')) attack = pokeRound(ctx, attack, 0.5);
@@ -642,6 +661,9 @@ export function computeDamageRolls(
     if (defAb.furCoat && targetPhysDef) defense = pokeRound(ctx, defense, 2);
     if (defAb.marvelScale && targetPhysDef && defPoke.status !== '') defense = pokeRound(ctx, defense, 1.5);
     if (defAb.grassPelt && targetPhysDef && state.field.terrain === 'grassy') defense = pokeRound(ctx, defense, 1.5);
+  }
+  if (!targetPhysDef && isItemEffectActive(state, defStatic, defPoke) && defItemSpec.archetype === 'assault-vest') {
+    defense = pokeRound(ctx, defense, 1.5);
   }
 
   // Weather defense boosts: Sandstorm 1.5x Rock SpD, Snow 1.5x Ice Def
