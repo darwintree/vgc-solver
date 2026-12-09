@@ -19,7 +19,7 @@ export interface PrunerWeightTensorEntry {
 }
 
 export interface PrunerWeightManifest {
-  format: 'vgc-pruner-v1';
+  format: 'vgc-pruner-v1' | 'vgc-pruner-v2';
   schemaVersion: number;
   entityCount: number;
   entityDim: number;
@@ -29,6 +29,7 @@ export interface PrunerWeightManifest {
   hiddenDim: number;
   numHeads: number;
   ffnDim: number;
+  hasSignalHead?: boolean;
   hasPruneHead: boolean;
   pruneHiddenDim: number;
   weightsFile: string;
@@ -42,6 +43,7 @@ export interface PruningSignalsAndScores {
 
 export interface PruningBackend extends ActionPruningModel {
   readonly kind: 'float32' | 'onnx';
+  readonly hasSignalHead: boolean;
   readonly hasPruneHead: boolean;
   readonly manifest: PrunerWeightManifest;
   predictSignalsAndScores(features: ExtractedFeatures): PruningSignalsAndScores;
@@ -57,8 +59,8 @@ interface ParsedPrunerTensors {
   entityInvStd: Float32Array;
   actionMean: Float32Array;
   actionInvStd: Float32Array;
-  signalMean: Float32Array;
-  signalStd: Float32Array;
+  signalMean: Float32Array | null;
+  signalStd: Float32Array | null;
   eInW: Float32Array;
   eInB: Float32Array;
   ln1G: Float32Array;
@@ -93,8 +95,8 @@ interface ParsedPrunerTensors {
   aH1B: Float32Array;
   lnA2G: Float32Array;
   lnA2B: Float32Array;
-  sigW: Float32Array;
-  sigB: Float32Array;
+  sigW: Float32Array | null;
+  sigB: Float32Array | null;
   p1W: Float32Array | null;
   p1B: Float32Array | null;
   p2W: Float32Array | null;
@@ -302,7 +304,7 @@ function readTensorFloat32LE(
 ): Float32Array {
   const entry = manifest.tensors[name];
   if (!entry || typeof entry !== 'object') {
-    throw new Error(`Missing required tensor "${name}" in vgc-pruner-v1 manifest`);
+    throw new Error(`Missing required tensor "${name}" in ${manifest.format} manifest`);
   }
   if (!shapesEqual(entry.shape, expectedShape)) {
     throw new Error(
@@ -345,9 +347,16 @@ function validateAndParseWeights(
   if (!manifest || typeof manifest !== 'object') {
     throw new Error('Invalid manifest: expected object');
   }
-  if (manifest.format !== 'vgc-pruner-v1') {
-    throw new Error(`Unsupported manifest format "${String((manifest as any).format)}": expected "vgc-pruner-v1"`);
+  if (manifest.format !== 'vgc-pruner-v1' && manifest.format !== 'vgc-pruner-v2') {
+    throw new Error(
+      `Unsupported manifest format "${String((manifest as any).format)}": expected "vgc-pruner-v1" or "vgc-pruner-v2"`
+    );
   }
+  const isV2 = manifest.format === 'vgc-pruner-v2';
+  const hasSignalHead = isV2
+    ? (manifest.hasSignalHead ?? false)
+    : (manifest.hasSignalHead ?? true);
+
   if (manifest.schemaVersion !== FEATURE_SCHEMA_VERSION) {
     throw new Error(
       `Schema version mismatch: expected ${FEATURE_SCHEMA_VERSION}, got ${manifest.schemaVersion}`
@@ -362,11 +371,29 @@ function validateAndParseWeights(
   if (manifest.actionDim !== ACTION_FEATURE_DIM) {
     throw new Error(`actionDim mismatch: expected ${ACTION_FEATURE_DIM}, got ${manifest.actionDim}`);
   }
-  if (manifest.signalDim !== PROXY_SIGNAL_DIM) {
-    throw new Error(`signalDim mismatch: expected ${PROXY_SIGNAL_DIM}, got ${manifest.signalDim}`);
-  }
-  if (!Array.isArray(manifest.signalNames) || manifest.signalNames.length !== manifest.signalDim) {
-    throw new Error(`signalNames must be an array of length ${manifest.signalDim}`);
+  if (isV2) {
+    if (hasSignalHead) {
+      throw new Error('vgc-pruner-v2 manifest must have hasSignalHead=false');
+    }
+    if (manifest.signalDim !== 0) {
+      throw new Error(`vgc-pruner-v2 signalDim mismatch: expected 0, got ${manifest.signalDim}`);
+    }
+    if (!Array.isArray(manifest.signalNames) || manifest.signalNames.length !== 0) {
+      throw new Error('vgc-pruner-v2 signalNames must be an empty array');
+    }
+    if (manifest.hasPruneHead !== true) {
+      throw new Error('vgc-pruner-v2 manifest requires hasPruneHead=true');
+    }
+  } else {
+    if (!hasSignalHead) {
+      throw new Error('vgc-pruner-v1 manifest requires hasSignalHead=true');
+    }
+    if (manifest.signalDim !== PROXY_SIGNAL_DIM) {
+      throw new Error(`signalDim mismatch: expected ${PROXY_SIGNAL_DIM}, got ${manifest.signalDim}`);
+    }
+    if (!Array.isArray(manifest.signalNames) || manifest.signalNames.length !== manifest.signalDim) {
+      throw new Error(`signalNames must be an array of length ${manifest.signalDim}`);
+    }
   }
 
   const D = manifest.hiddenDim;
@@ -412,8 +439,8 @@ function validateAndParseWeights(
   const entityStdRaw = read('entity_std', [E]);
   const actionMean = read('action_mean', [A]);
   const actionStdRaw = read('action_std', [A]);
-  const signalMean = read('signal_mean', [S]);
-  const signalStd = read('signal_std', [S]);
+  const signalMean = hasSignalHead ? read('signal_mean', [S]) : null;
+  const signalStd = hasSignalHead ? read('signal_std', [S]) : null;
 
   const entityInvStd = new Float32Array(E);
   for (let i = 0; i < E; i++) {
@@ -423,6 +450,8 @@ function validateAndParseWeights(
   for (let i = 0; i < A; i++) {
     actionInvStd[i] = 1 / (actionStdRaw[i] >= STD_MIN ? actionStdRaw[i] : STD_MIN);
   }
+
+  const pInDim = hasSignalHead ? D + S : D;
 
   return {
     entityMean,
@@ -465,9 +494,9 @@ function validateAndParseWeights(
     aH1B: read('a_h1_b', [D]),
     lnA2G: read('ln_a2_g', [D]),
     lnA2B: read('ln_a2_b', [D]),
-    sigW: read('sig_w', [S, D]),
-    sigB: read('sig_b', [S]),
-    p1W: manifest.hasPruneHead ? read('p1_w', [P, D + S]) : null,
+    sigW: hasSignalHead ? read('sig_w', [S, D]) : null,
+    sigB: hasSignalHead ? read('sig_b', [S]) : null,
+    p1W: manifest.hasPruneHead ? read('p1_w', [P, pInDim]) : null,
     p1B: manifest.hasPruneHead ? read('p1_b', [P]) : null,
     p2W: manifest.hasPruneHead ? read('p2_w', [1, P]) : null,
     p2B: manifest.hasPruneHead ? read('p2_b', [1]) : null,
@@ -554,6 +583,7 @@ export class Float32PrunerBackend implements PruningBackend {
   readonly entityFeatureDim: number;
   readonly actionFeatureDim: number;
   readonly signalDim: number;
+  readonly hasSignalHead: boolean;
   readonly hasPruneHead: boolean;
   readonly manifest: PrunerWeightManifest;
 
@@ -574,6 +604,7 @@ export class Float32PrunerBackend implements PruningBackend {
   private readonly dStride: number;
   private readonly fStride: number;
   private readonly poolStride: number;
+  private readonly pInDim: number;
   private readonly pInStride: number;
 
   // Weight & bias byte offsets
@@ -661,6 +692,9 @@ export class Float32PrunerBackend implements PruningBackend {
     this.entityFeatureDim = manifest.entityDim;
     this.actionFeatureDim = manifest.actionDim;
     this.signalDim = manifest.signalDim;
+    this.hasSignalHead = manifest.format === 'vgc-pruner-v2'
+      ? (manifest.hasSignalHead ?? false)
+      : (manifest.hasSignalHead ?? true);
     this.hasPruneHead = manifest.hasPruneHead;
 
     const E = this.entityFeatureDim;
@@ -683,7 +717,8 @@ export class Float32PrunerBackend implements PruningBackend {
     this.dStride = pad4(D);
     this.fStride = pad4(F);
     this.poolStride = pad4(3 * D);
-    this.pInStride = pad4(D + S);
+    this.pInDim = this.hasSignalHead ? D + S : D;
+    this.pInStride = pad4(this.pInDim);
     const pStride = pad4(P);
 
     // Plan packed 16-byte-aligned arena layout
@@ -718,8 +753,8 @@ export class Float32PrunerBackend implements PruningBackend {
     this.aInBPtr = alloc(D);
     this.aH1WPtr = alloc(D * this.dStride);
     this.aH1BPtr = alloc(D);
-    this.sigWPtr = alloc(S * this.dStride);
-    this.sigBPtr = alloc(S);
+    this.sigWPtr = this.hasSignalHead ? alloc(S * this.dStride) : 0;
+    this.sigBPtr = this.hasSignalHead ? alloc(S) : 0;
     this.p1WPtr = manifest.hasPruneHead ? alloc(P * this.pInStride) : 0;
     this.p1BPtr = manifest.hasPruneHead ? alloc(P) : 0;
     this.p2WPtr = manifest.hasPruneHead ? alloc(1 * pStride) : 0;
@@ -752,11 +787,11 @@ export class Float32PrunerBackend implements PruningBackend {
     this.a2Idx = this.a2Ptr >> 2;
     this.a3Ptr = alloc(this.dStride);
     this.a3Idx = this.a3Ptr >> 2;
-    this.predNormPtr = alloc(S);
+    this.predNormPtr = this.hasSignalHead ? alloc(S) : 0;
     this.predNormIdx = this.predNormPtr >> 2;
-    this.pInPtr = alloc(this.pInStride);
+    this.pInPtr = this.hasSignalHead && manifest.hasPruneHead ? alloc(this.pInStride) : 0;
     this.pInIdx = this.pInPtr >> 2;
-    this.pOutPtr = alloc(pStride);
+    this.pOutPtr = manifest.hasPruneHead ? alloc(pStride) : 0;
     this.pOutIdx = this.pOutPtr >> 2;
 
     this.simd = tryCreateSimdKernel(cursor);
@@ -804,10 +839,12 @@ export class Float32PrunerBackend implements PruningBackend {
     copyVec(weights.aInB, this.aInBPtr);
     copyMat(weights.aH1W, this.aH1WPtr, D, D, this.dStride);
     copyVec(weights.aH1B, this.aH1BPtr);
-    copyMat(weights.sigW, this.sigWPtr, S, D, this.dStride);
-    copyVec(weights.sigB, this.sigBPtr);
+    if (this.hasSignalHead && weights.sigW && weights.sigB) {
+      copyMat(weights.sigW, this.sigWPtr, S, D, this.dStride);
+      copyVec(weights.sigB, this.sigBPtr);
+    }
     if (manifest.hasPruneHead && weights.p1W && weights.p1B && weights.p2W && weights.p2B) {
-      copyMat(weights.p1W, this.p1WPtr, P, D + S, this.pInStride);
+      copyMat(weights.p1W, this.p1WPtr, P, this.pInDim, this.pInStride);
       copyVec(weights.p1B, this.p1BPtr);
       copyMat(weights.p2W, this.p2WPtr, 1, P, pStride);
       copyVec(weights.p2B, this.p2BPtr);
@@ -1119,29 +1156,41 @@ export class Float32PrunerBackend implements PruningBackend {
         buf[a3Idx + d] = (buf[a2Idx + d] - mean2) * invStd2 * lnA2G[d] + lnA2B[d];
       }
 
-      // pred_norm = a3 @ sig_w^T + sig_b; signals[i] = pred_norm * signal_std + signal_mean
-      if (simdMatvec) {
-        simdMatvec(this.a3Ptr, this.sigWPtr, this.sigBPtr, this.predNormPtr, dStrideBytes, S);
-      } else {
-        jsMatVec4Row(buf, a3Idx, w.sigW, w.sigB, buf, predNormIdx, D, D, S);
-      }
-
-      const sigOff = i * S;
-      for (let s = 0; s < S; s++) {
-        const pn = buf[predNormIdx + s];
-        const outSig = pn * sStd[s] + sMean[s];
-        signals[sigOff + s] = Number.isFinite(outSig) ? outSig : 0;
-      }
-
-      // Optional prune head: p_in = concat(a3, pred_norm); p_h = SiLU(p1(p_in)); score = p2(p_h)[0]
-      if (pruneScores && w.p1W && w.p1B && w.p2W && w.p2B) {
-        for (let d = 0; d < D; d++) buf[pInIdx + d] = buf[a3Idx + d];
-        for (let s = 0; s < S; s++) buf[pInIdx + D + s] = buf[predNormIdx + s];
-
+      // Optional v1 signal head: pred_norm = a3 @ sig_w^T + sig_b; signals[i] = pred_norm * signal_std + signal_mean
+      if (this.hasSignalHead && w.sigW && w.sigB && sMean && sStd) {
         if (simdMatvec) {
-          simdMatvec(this.pInPtr, this.p1WPtr, this.p1BPtr, this.pOutPtr, pInStrideBytes, P);
+          simdMatvec(this.a3Ptr, this.sigWPtr, this.sigBPtr, this.predNormPtr, dStrideBytes, S);
         } else {
-          jsMatVec4Row(buf, pInIdx, w.p1W, w.p1B, buf, pOutIdx, D + S, D + S, P);
+          jsMatVec4Row(buf, a3Idx, w.sigW, w.sigB, buf, predNormIdx, D, D, S);
+        }
+
+        const sigOff = i * S;
+        for (let s = 0; s < S; s++) {
+          const pn = buf[predNormIdx + s];
+          const outSig = pn * sStd[s] + sMean[s];
+          signals[sigOff + s] = Number.isFinite(outSig) ? outSig : 0;
+        }
+      }
+
+      // Prune head:
+      // - v1: p_in = concat(a3, pred_norm); p_h = SiLU(p1(p_in)); score = p2(p_h)[0]
+      // - v2: p_h = SiLU(p1(a3)); score = p2(p_h)[0]
+      if (pruneScores && w.p1W && w.p1B && w.p2W && w.p2B) {
+        if (this.hasSignalHead) {
+          for (let d = 0; d < D; d++) buf[pInIdx + d] = buf[a3Idx + d];
+          for (let s = 0; s < S; s++) buf[pInIdx + D + s] = buf[predNormIdx + s];
+
+          if (simdMatvec) {
+            simdMatvec(this.pInPtr, this.p1WPtr, this.p1BPtr, this.pOutPtr, pInStrideBytes, P);
+          } else {
+            jsMatVec4Row(buf, pInIdx, w.p1W, w.p1B, buf, pOutIdx, D + S, D + S, P);
+          }
+        } else {
+          if (simdMatvec) {
+            simdMatvec(this.a3Ptr, this.p1WPtr, this.p1BPtr, this.pOutPtr, dStrideBytes, P);
+          } else {
+            jsMatVec4Row(buf, a3Idx, w.p1W, w.p1B, buf, pOutIdx, D, D, P);
+          }
         }
 
         let score = w.p2B[0];
