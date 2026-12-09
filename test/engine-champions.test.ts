@@ -757,12 +757,18 @@ test('Wave 3 remaining formes, abilities, and special moves (Gulp Missile, Forec
   bPt.makeChoices('move 2', 'move 1'); // Lock-On
   assertChampionsParity(bPt, 'move 3', 'move 1', 'Lock-On guarantees 100% accuracy on Zap Cannon');
 
-  // 7. Last Resort fails before other moves used, succeeds after all other moves used
+  // 7. Last Resort is disabled in Champions until all other moves are used, then succeeds
   const bLr = createChampionsModBattle(
     [champSet({species: 'Snorlax', ability: 'Thick Fat', nature: 'Adamant', sp: {atk: 32}, moves: ['Amnesia', 'Last Resort']})],
     [champSet({species: 'Hippowdon', ability: 'Sand Force', nature: 'Impish', sp: {hp: 32, def: 32}, moves: ['Slack Off']})]
   );
-  assertChampionsParity(bLr, 'move 2', 'move 1', 'Last Resort fails when other moves unused');
+  {
+    const {compileContextFromBattle, stateFromBattle, legalSlotActions} = require('../src/engine');
+    const lrCtx = compileContextFromBattle(bLr);
+    const lrState = stateFromBattle(lrCtx, bLr);
+    const lrActs = legalSlotActions(lrCtx, lrState, 0, 0);
+    assert.equal(lrActs.some((a: any) => a.kind === 'move' && a.moveIndex === 1), false, 'Last Resort disabled before other moves used');
+  }
   bLr.makeChoices('move 1', 'move 1');
   assertChampionsParity(bLr, 'move 2', 'move 1', 'Last Resort succeeds after all other moves used');
 
@@ -803,6 +809,153 @@ test('Wave 3 remaining formes, abilities, and special moves (Gulp Missile, Forec
   assertChampionsParity(bRb, 'move 1', 'move 1', 'Revival Blessing pauses for fainted teammate selection');
   bRb.makeChoices('move 1', 'move 1');
   assertChampionsParity(bRb, 'switch 2', '', 'Revival Blessing revives fainted teammate to 50% HP');
+});
+
+test('Champions v1.3.0 / Dec 2026 items (Choice Band, Choice Specs, Assault Vest, Flame/Toxic Orb, Weakness Policy, Adrenaline Orb, Mirror Herb) match @pkmn/mods/champions', () => {
+  // 1. Choice Band + Assault Vest (damage & status move disable)
+  const bCbAv = createChampionsModBattle(
+    [champSet({species: 'Garchomp', item: 'Choice Band', ability: 'Rough Skin', nature: 'Jolly', sp: {atk: 32, spe: 32}, moves: ['Earthquake', 'Dragon Claw']})],
+    [champSet({species: 'Heatran', item: 'Assault Vest', ability: 'Flash Fire', nature: 'Modest', sp: {hp: 32, spd: 32}, moves: ['Earth Power', 'Protect', 'Harden']})]
+  );
+  {
+    const {compileContextFromBattle, stateFromBattle, legalSlotActions} = require('../src/engine');
+    const avCtx = compileContextFromBattle(bCbAv);
+    const avState = stateFromBattle(avCtx, bCbAv);
+    const p2Acts = legalSlotActions(avCtx, avState, 1, 0);
+    assert.equal(p2Acts.some((a: any) => a.kind === 'move' && a.moveIndex === 1), false, 'Assault Vest disables Protect');
+  }
+  assertChampionsParity(bCbAv, 'move 2', 'move 1', 'Choice Band Dragon Claw vs Assault Vest Heatran');
+
+  // 2. Choice Specs vs Assault Vest
+  const bCs = createChampionsModBattle(
+    [champSet({species: 'Latios', item: 'Choice Specs', ability: 'Levitate', nature: 'Timid', sp: {spa: 32, spe: 32}, moves: ['Luster Purge', 'Dragon Pulse']})],
+    [champSet({species: 'Heatran', item: 'Assault Vest', ability: 'Flash Fire', nature: 'Modest', sp: {hp: 32, spd: 32}, moves: ['Flash Cannon']})]
+  );
+  assertChampionsParity(bCs, 'move 2', 'move 1', 'Choice Specs Dragon Pulse vs Assault Vest Heatran');
+
+  // 3. Flame Orb & Toxic Orb activation at residual (even under Safeguard) + Champions 2x Toxic Boost
+  const bOrbs = createChampionsModBattle(
+    [champSet({species: 'Zangoose', item: 'Toxic Orb', ability: 'Toxic Boost', nature: 'Jolly', sp: {atk: 32, spe: 32}, moves: ['Safeguard', 'Facade', 'Harden']})],
+    [champSet({species: 'Ursaring', item: 'Flame Orb', ability: 'Guts', nature: 'Adamant', sp: {hp: 32, atk: 32}, moves: ['Protect', 'Facade', 'Harden']})]
+  );
+  assertChampionsParity(bOrbs, 'move 1', 'move 1', 'Toxic Orb + Flame Orb end-of-turn activation');
+  bOrbs.makeChoices('move 1', 'move 1');
+  assertChampionsParity(bOrbs, 'move 2', 'move 3', 'Champions 2x Toxic Boost Facade');
+  assertChampionsParity(bOrbs, 'move 3', 'move 2', 'Flame Orb Guts Facade');
+
+  // 4. Weakness Policy on super-effective hit
+  const bWp = createChampionsModBattle(
+    [champSet({species: 'Metagross', item: 'Weakness Policy', ability: 'Clear Body', nature: 'Adamant', sp: {hp: 32, atk: 32}, moves: ['Bullet Punch', 'Harden']})],
+    [champSet({species: 'Garchomp', ability: 'Rough Skin', nature: 'Jolly', sp: {spe: 32}, moves: ['Bulldoze']})]
+  );
+  assertChampionsParity(bWp, 'move 2', 'move 1', 'Weakness Policy +2 Atk/SpA after super-effective Bulldoze');
+
+  // 5. Adrenaline Orb triggered by Intimidate (including through Clear Body)
+  const bAo = createChampionsModBattle(
+    [champSet({species: 'Metagross', item: 'Adrenaline Orb', ability: 'Clear Body', nature: 'Adamant', sp: {hp: 32}, moves: ['Bullet Punch', 'Harden']})],
+    [
+      champSet({species: 'Chansey', ability: 'Natural Cure', nature: 'Bold', moves: ['Soft-Boiled']}),
+      champSet({species: 'Gyarados', ability: 'Intimidate', nature: 'Jolly', moves: ['Protect']}),
+    ]
+  );
+  assertChampionsParity(bAo, 'move 2', 'switch 2', 'Adrenaline Orb triggers on Intimidate with Clear Body');
+
+  // 6. Mirror Herb copies multi-stat Dragon Dance boost after move
+  const bMh = createChampionsModBattle(
+    [champSet({species: 'Gyarados', ability: 'Moxie', nature: 'Jolly', sp: {spe: 32}, moves: ['Dragon Dance']})],
+    [champSet({species: 'Archaludon', item: 'Mirror Herb', ability: 'Stamina', nature: 'Bold', sp: {hp: 32}, moves: ['Iron Defense']})]
+  );
+  assertChampionsParity(bMh, 'move 1', 'move 1', 'Mirror Herb copies opposing Dragon Dance Atk+Spe boosts');
+});
+
+test('Champions v1.3.0 / Dec 2026 abilities, Megas, moves & balance patch (Flash Fire Mega, Stalwart Sub, Special Order, Water Compaction, Transistor, Dragon\'s Maw, Download, Slow Start, Color Change, Costar, Commander + Order Up, Crush Grip, Conversion/2, Doodle, Magma Storm, Thunder Cage, Rock Slide) match @pkmn/mods/champions', () => {
+  // 1. Champions Dec 2026: Flash Fire persists after Mega Evolution (Houndoom -> Solar Power)
+  const bFf = createChampionsModBattle(
+    [champSet({species: 'Houndoom', item: 'Houndoominite', ability: 'Flash Fire', nature: 'Timid', sp: {spa: 32, spe: 32}, moves: ['Flamethrower', 'Protect']})],
+    [champSet({species: 'Heatran', ability: 'Flame Body', nature: 'Modest', sp: {hp: 32, spd: 32}, moves: ['Flamethrower', 'Harden']})]
+  );
+  bFf.p1.active[0].addVolatile('flashfire');
+  assertChampionsParity(bFf, 'move 1 mega', 'move 2', 'Champions permanent Flash Fire boost persists after Mega Evolution');
+
+  // 2. Champions Dec 2026: Stalwart bypasses Substitute
+  const bStal = createChampionsModBattle(
+    [champSet({species: 'Archaludon', ability: 'Stalwart', nature: 'Modest', sp: {spa: 32}, moves: ['Flash Cannon']})],
+    [champSet({species: 'Garchomp', ability: 'Rough Skin', nature: 'Jolly', sp: {spe: 32}, moves: ['Substitute']})]
+  );
+  assertChampionsParity(bStal, 'move 1', 'move 1', 'Champions Stalwart Flash Cannon bypasses Substitute');
+
+  // 3. Champions Dec 2026: Rock Slide (95% acc, 20% flinch) + Frost Breath (100% acc)
+  const bPatchMoves = createChampionsModBattle(
+    [champSet({species: 'Garchomp', ability: 'Rough Skin', nature: 'Jolly', sp: {atk: 32, spe: 32}, moves: ['Rock Slide', 'Harden']})],
+    [champSet({species: 'Cryogonal', ability: 'Levitate', nature: 'Timid', sp: {hp: 32, spa: 32}, moves: ['Frost Breath', 'Harden']})]
+  );
+  assertChampionsParity(bPatchMoves, 'move 1', 'move 2', 'Champions Dec 2026 Rock Slide (95% acc, 20% flinch)');
+  assertChampionsParity(bPatchMoves, 'move 2', 'move 1', 'Champions Dec 2026 Frost Breath (100% acc)');
+
+  // 4. Mega Heatran (Water Compaction + Magma Storm) & Mega Tatsugiri-Droopy (Special Order, multi-forme Mega Stone)
+  const bNewMegas = createChampionsModBattle(
+    [champSet({species: 'Heatran', item: 'Heatranite', ability: 'Flash Fire', nature: 'Modest', sp: {hp: 32, spa: 32}, moves: ['Magma Storm', 'Harden']})],
+    [champSet({species: 'Tatsugiri-Droopy', item: 'Tatsugirinite', ability: 'Storm Drain', nature: 'Timid', sp: {spa: 32, spe: 32}, moves: ['Water Gun', 'Harden']})]
+  );
+  assertChampionsParity(bNewMegas, 'move 2 mega', 'move 1 mega', 'Mega Heatran Water Compaction vs Mega Tatsugiri-Droopy Special Order');
+  assertChampionsParity(bNewMegas, 'move 1 mega', 'move 2 mega', 'Mega Heatran Magma Storm partial-trap');
+
+  // 5. Transistor + Thunder Cage vs Dragon's Maw + Dragon Energy
+  const bRegis = createChampionsModBattle(
+    [champSet({species: 'Regieleki', ability: 'Transistor', nature: 'Timid', sp: {spa: 32, spe: 32}, moves: ['Thunder Cage', 'Harden']})],
+    [champSet({species: 'Regidrago', ability: "Dragon's Maw", nature: 'Modest', sp: {hp: 32, spa: 32}, moves: ['Dragon Energy', 'Harden']})]
+  );
+  assertChampionsParity(bRegis, 'move 1', 'move 2', 'Transistor Thunder Cage');
+  assertChampionsParity(bRegis, 'move 2', 'move 1', "Dragon's Maw Dragon Energy");
+
+  // 6. Slow Start + Crush Grip vs Download + Conversion + Conversion 2
+  const bRegiPz = createChampionsModBattle(
+    [champSet({species: 'Regigigas', ability: 'Slow Start', nature: 'Adamant', sp: {hp: 32, atk: 32}, moves: ['Crush Grip', 'Harden']})],
+    [champSet({species: 'Porygon-Z', ability: 'Download', nature: 'Timid', sp: {spa: 32, spe: 32}, moves: ['Ice Beam', 'Conversion', 'Conversion 2']})]
+  );
+  assertChampionsParity(bRegiPz, 'move 1', 'move 2', 'Slow Start Crush Grip vs Conversion');
+  bRegiPz.makeChoices('move 1', 'move 1');
+  assertChampionsParity(bRegiPz, 'move 2', 'move 3', 'Conversion 2 uniform branching over Normal-resisting/immune types');
+
+  // 7. Color Change (Kecleon) + Water Veil (Dondozo)
+  const bCcWv = createChampionsModBattle(
+    [champSet({species: 'Kecleon', ability: 'Color Change', nature: 'Adamant', sp: {hp: 32, atk: 32}, moves: ['Will-O-Wisp', 'Shadow Sneak']})],
+    [champSet({species: 'Dondozo', ability: 'Water Veil', nature: 'Impish', sp: {hp: 32, def: 32}, moves: ['Liquidation']})]
+  );
+  assertChampionsParity(bCcWv, 'move 1', 'move 1', 'Water Veil blocks Will-O-Wisp and Color Change shifts Kecleon to Water');
+
+  // 8. Doubles Commander + Order Up + Champions commanding-Tatsugiri redirection & spread exclusion
+  const bCmd = createChampionsModBattle(
+    [
+      champSet({species: 'Dondozo', ability: 'Unaware', nature: 'Adamant', sp: {hp: 32, atk: 32}, moves: ['Order Up', 'Harden']}),
+      champSet({species: 'Tatsugiri-Droopy', ability: 'Commander', nature: 'Timid', moves: ['Harden']}),
+    ],
+    [
+      champSet({species: 'Garchomp', ability: 'Rough Skin', nature: 'Jolly', sp: {atk: 32, spe: 32}, moves: ['Dragon Claw', 'Harden']}),
+      champSet({species: 'Heatran', ability: 'Flash Fire', nature: 'Modest', sp: {spa: 32}, moves: ['Dazzling Gleam', 'Harden']}),
+    ],
+    {doubles: true}
+  );
+  assertChampionsParity(bCmd, 'move 1 +1', 'move 2, move 2', 'Champions Commander: Order Up boosts Def with Droopy Tatsugiri');
+  assertChampionsParity(bCmd, 'move 2', 'move 1 +2, move 2', 'Champions Commander: single-target attack aimed at commanding Tatsugiri redirects to Dondozo');
+  assertChampionsParity(bCmd, 'move 2', 'move 2, move 1', 'Champions Commander: spread move excludes commanding Tatsugiri (no 0.75x spread drop)');
+
+  // 9. Doubles Costar (switch-in copies ally boosts) + Doodle (copies foe ability onto self & ally)
+  const bCosDood = createChampionsModBattle(
+    [
+      champSet({species: 'Grafaiai', ability: 'Prankster', nature: 'Jolly', sp: {spe: 32}, moves: ['Doodle', 'Swords Dance']}),
+      champSet({species: 'Garchomp', ability: 'Rough Skin', nature: 'Jolly', moves: ['Swords Dance']}),
+      champSet({species: 'Flamigo', ability: 'Costar', nature: 'Jolly', moves: ['Protect']}),
+    ],
+    [
+      champSet({species: 'Archaludon', ability: 'Stamina', nature: 'Bold', sp: {hp: 32}, moves: ['Iron Defense']}),
+      champSet({species: 'Chansey', ability: 'Natural Cure', nature: 'Bold', moves: ['Soft-Boiled']}),
+    ],
+    {doubles: true}
+  );
+  assertChampionsParity(bCosDood, 'move 1 +1, move 1', 'move 1, move 1', 'Doodle copies Stamina onto Grafaiai and Garchomp');
+  bCosDood.makeChoices('move 2, move 1', 'move 1, move 1');
+  assertChampionsParity(bCosDood, 'switch 3, move 1', 'move 1, move 1', 'Costar Flamigo copies ally Garchomp Swords Dance boosts on switch-in');
 });
 
 

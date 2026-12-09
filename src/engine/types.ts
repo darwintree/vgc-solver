@@ -222,7 +222,12 @@ export type MoveSpecialKind =
   | 'swallow'
   | 'teatime'
   | 'transform'
-  | 'worry-seed';
+  | 'worry-seed'
+  | 'crush-grip'
+  | 'conversion'
+  | 'conversion2'
+  | 'doodle'
+  | 'order-up';
 
 /**
  * Bitmask tracking which optional/historical fields are actually read by moves,
@@ -541,6 +546,12 @@ export interface PokemonState {
   invulnerable: '' | 'fly' | 'dig' | 'dive' | 'shadow';
   lastMoveIdx: number;             // -1 if none, -2 if struggle
   lastMoveId: string;              // ID of last executed move (for Instruct / Copycat)
+  lastMoveUsedType: string;        // resolved type of last executed move (for Conversion 2)
+  slowStartTurns: number;          // 0 if inactive; 1..5 while Slow Start active
+  commanding: boolean;             // Tatsugiri inside Dondozo's mouth (Commander)
+  commanded: boolean;              // Dondozo boosted/trapped by Commander
+  commandedSourceIdx: number;      // party index of commanding Tatsugiri on same side (-1 if none)
+  mirrorHerbPending?: Partial<Record<BoostStat, number>>; // transient per-action Mirror Herb boost buffer
   activeTurns: number;             // tracks turn-1 Fake Out / First Impression eligibility
   movedThisTurn: boolean;          // transient within a turn
   switchedInThisTurn: boolean;     // transient within a turn

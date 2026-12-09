@@ -258,6 +258,12 @@ export function clonePokemon(p: PokemonState): PokemonState {
     invulnerable: p.invulnerable,
     lastMoveIdx: p.lastMoveIdx,
     lastMoveId: p.lastMoveId,
+    lastMoveUsedType: p.lastMoveUsedType,
+    slowStartTurns: p.slowStartTurns,
+    commanding: p.commanding,
+    commanded: p.commanded,
+    commandedSourceIdx: p.commandedSourceIdx,
+    mirrorHerbPending: p.mirrorHerbPending ? {...p.mirrorHerbPending} : undefined,
     activeTurns: p.activeTurns,
     movedThisTurn: p.movedThisTurn,
     switchedInThisTurn: p.switchedInThisTurn,
@@ -633,6 +639,13 @@ export function stateFromBattle(ctx: StaticBattleContext, battle: Battle): Dynam
         invulnerable: '',
         lastMoveIdx,
         lastMoveId: p.lastMove?.id ? toID(p.lastMove.id) : '',
+        lastMoveUsedType: (p as any).lastMoveUsed?.type || '',
+        slowStartTurns: curAbilityId === 'slowstart' && !gastroAcid ? ((p.abilityState as any)?.counter || 0) : 0,
+        commanding: !!p.volatiles?.commanding,
+        commanded: !!p.volatiles?.commanded,
+        commandedSourceIdx: p.volatiles?.commanded?.source
+          ? rawSide.pokemon.indexOf(p.volatiles.commanded.source)
+          : -1,
         activeTurns: p.activeTurns || 0,
         movedThisTurn: false,
         switchedInThisTurn: false,
@@ -929,9 +942,13 @@ export function canonicalStateKey(
       if (trackChoice && p.choiceLockedMoveIdx >= 0) out += `/CL${p.choiceLockedMoveIdx}`;
       if (trackSideLastMoveIdx && p.lastMoveIdx !== -1) out += `/LM${p.lastMoveIdx}`;
       if (trackLastMoveId && p.lastMoveId) out += `/LMI:${p.lastMoveId}`;
+      if (trackLastMoveId && p.lastMoveUsedType) out += `/LMT:${p.lastMoveUsedType}`;
       if (trackLastMoveFailed && p.lastMoveFailed) out += `/LF`;
       if (trackTimesAttacked && p.timesAttacked > 0) out += `/TA${p.timesAttacked}`;
       if (trackRecharge && p.mustRecharge) out += `/RC`;
+      if (p.slowStartTurns > 0) out += `/SS${p.slowStartTurns}`;
+      if (p.commanding) out += `/CMG`;
+      if (p.commanded) out += `/CMD${p.commandedSourceIdx}`;
       if (p.confusionTurns > 0) out += `/CF${p.confusionTurns}`;
       if (p.attractSide >= 0) out += `/AT${p.attractSide}.${p.attractSlot}`;
       if (p.magnetRiseTurns > 0) out += `/MR${p.magnetRiseTurns}`;
@@ -1151,7 +1168,7 @@ export function legalSlotActions(
     return legalBenchSwitches(side).map(benchIndex => ({kind: 'switch', slot, benchIndex}));
   }
 
-  if (pokeIdx < 0 || side.pokemon[pokeIdx].fainted) {
+  if (pokeIdx < 0 || side.pokemon[pokeIdx].fainted || side.pokemon[pokeIdx].commanding) {
     return [{kind: 'pass', slot}];
   }
 
@@ -1196,6 +1213,8 @@ export function legalSlotActions(
 
   const canMega = canSlotMegaEvolve(ctx, state, sideIdx, slot);
   const megaOptions: (false | true)[] = canMega ? [false, true] : [false];
+  const hasAssaultVest = isItemEffectActive(state, staticPoke, poke) &&
+    activeItemSpec(ctx, staticPoke, poke).archetype === 'assault-vest';
 
   const aliveOppSlots: number[] = [];
   if (ctx.activeCount > 1) {
@@ -1220,7 +1239,20 @@ export function legalSlotActions(
     const move = moves[mi];
     if (imprisonedMoves && imprisonedMoves.has(move.id)) continue;
     if (poke.tauntTurns > 0 && move.category === 'Status') continue;
+    if (hasAssaultVest && move.category === 'Status' && move.id !== 'mefirst') continue;
     if (poke.throatChopTurns > 0 && move.sound) continue;
+    if (ctx.ruleset.lastResortDisablesInSelection && move.specialKind === 'last-resort') {
+      let disabled = moves.length < 2;
+      if (!disabled) {
+        for (let oi = 0; oi < moves.length; oi++) {
+          if (moves[oi].id !== 'lastresort' && (poke.usedMovesMask & (1 << oi)) === 0) {
+            disabled = true;
+            break;
+          }
+        }
+      }
+      if (disabled) continue;
+    }
     usableMoves++;
 
     for (const mega of megaOptions) {
@@ -1316,14 +1348,14 @@ export function legalSlotActions(
   const octolockTrapped = poke.octolockSide !== -1 && poke.octolockSlot >= 0 &&
     state.sides[poke.octolockSide].active[poke.octolockSlot] >= 0 &&
     !state.sides[poke.octolockSide].pokemon[state.sides[poke.octolockSide].active[poke.octolockSlot]].fainted;
-  const isTrapped = !isGhost && !hasShedShell && (
+  const isTrapped = (!hasShedShell && poke.commanded) || (!isGhost && !hasShedShell && (
     poke.trapped ||
     poke.ingrain ||
     poke.partialTrapTurns > 0 ||
     state.field.fairyLockTurns > 0 ||
     octolockTrapped ||
     shadowTagged
-  );
+  ));
   if (!isTrapped) {
     for (const benchIndex of legalBenchSwitches(side)) {
       actions.push({kind: 'switch', slot, benchIndex});
@@ -1365,9 +1397,17 @@ export function parseShowdownCommand(
   const parts = command.split(',').map(s => s.trim()).filter(Boolean);
   const oppSideIdx: 0 | 1 = sideIdx === 0 ? 1 : 0;
   const actions: SlotAction[] = [];
+  const compactParts = parts.length < ctx.activeCount && state.phase.kind === 'turn';
+  let partCursor = 0;
 
   for (let slot = 0; slot < ctx.activeCount; slot++) {
-    const part = parts[slot] ?? 'pass';
+    const slotPokeIdx = state.sides[sideIdx].active[slot];
+    const slotPoke = slotPokeIdx >= 0 ? state.sides[sideIdx].pokemon[slotPokeIdx] : null;
+    if (compactParts && (!slotPoke || slotPoke.fainted || slotPoke.commanding)) {
+      actions.push({kind: 'pass', slot});
+      continue;
+    }
+    const part = parts[compactParts ? partCursor++ : slot] ?? 'pass';
     if (part === 'pass') {
       actions.push({kind: 'pass', slot});
       continue;

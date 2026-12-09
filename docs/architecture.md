@@ -24,7 +24,7 @@
 
 ## 当前求解模型
 
-使用 `@pkmn/sim@0.11.0`（及 `@pkmn/mods@0.11.0` 中的官方 `champions` 规则模组）作为战斗规则真值引擎，并在每个回合求解零和矩阵博弈：
+使用 `@pkmn/sim@0.11.2`（及 `@pkmn/mods@0.11.2` 中的官方 `champions` 规则模组）作为战斗规则真值引擎，并在每个回合求解零和矩阵博弈：
 
 \[
 Q_s(a,b)=\sum_{s'}P(s'\mid s,a,b)V(s'),\qquad V(s)=\operatorname{val}(Q_s).

@@ -25,6 +25,16 @@ export interface RulesetConfig {
   protectBypassMultiplier: number;
   /** Healer end-of-turn cure probability (0.5 in Champions, 0.3 in mainline Gen 9). */
   healerChance: number;
+  /** Champions Dec 2026: Flash Fire boost persists even after Mega Evolution / ability change. */
+  flashFirePersistsOnAbilityChange: boolean;
+  /** Champions Dec 2026: Stalwart moves also bypass Substitutes. */
+  stalwartBypassesSub: boolean;
+  /** Champions Dec 2026: Toxic Boost grants 2x physical power (1.5x in mainline Gen 9 / Reg M-B). */
+  toxicBoostMultiplier: number;
+  /** Champions Dec 2026: Last Resort is disabled during move selection until all other moves have been used. */
+  lastResortDisablesInSelection: boolean;
+  /** Champions Dec 2026: Moves targeting a commanding Tatsugiri redirect to Dondozo and spread moves exclude it. */
+  commanderRedirectsAttacks: boolean;
 }
 
 export const CHAMPIONS_RULESET: RulesetConfig = Object.freeze({
@@ -40,6 +50,20 @@ export const CHAMPIONS_RULESET: RulesetConfig = Object.freeze({
   megaEvolutionEnabled: true,
   protectBypassMultiplier: 0.25,
   healerChance: 0.5,
+  flashFirePersistsOnAbilityChange: true,
+  stalwartBypassesSub: true,
+  toxicBoostMultiplier: 2,
+  lastResortDisablesInSelection: true,
+  commanderRedirectsAttacks: true,
+});
+
+export const CHAMPIONS_REGMB_RULESET: RulesetConfig = Object.freeze({
+  ...CHAMPIONS_RULESET,
+  flashFirePersistsOnAbilityChange: false,
+  stalwartBypassesSub: false,
+  toxicBoostMultiplier: 1.5,
+  lastResortDisablesInSelection: false,
+  commanderRedirectsAttacks: false,
 });
 
 export const GEN9_RULESET: RulesetConfig = Object.freeze({
@@ -56,6 +80,11 @@ export const GEN9_RULESET: RulesetConfig = Object.freeze({
   megaEvolutionEnabled: false,
   protectBypassMultiplier: 1,
   healerChance: 0.3,
+  flashFirePersistsOnAbilityChange: false,
+  stalwartBypassesSub: false,
+  toxicBoostMultiplier: 1.5,
+  lastResortDisablesInSelection: false,
+  commanderRedirectsAttacks: false,
 });
 
 let cachedChampionsDex: Battle['dex'] | null = null;
@@ -84,8 +113,11 @@ export function registerChampionsFormats(): void {
 /** Detect the active RulesetConfig directly from a `@pkmn/sim` Battle instance. */
 export function detectRulesetFromBattle(battle: Battle): RulesetConfig {
   const mod = battle.dex?.currentMod;
-  if (mod === 'champions' || mod === 'championsregmb') {
+  if (mod === 'champions') {
     return CHAMPIONS_RULESET;
+  }
+  if (mod === 'championsregmb') {
+    return CHAMPIONS_REGMB_RULESET;
   }
   const hasMega = battle.sides.some(side =>
     side.pokemon.some(p => !!p.canMegaEvo)

@@ -297,6 +297,15 @@ const SPECIAL_MOVE_KINDS: Record<string, {kind: MoveSpecialKind; featureBits?: n
   transform: {kind: 'transform'},
   revivalblessing: {kind: 'revival-blessing'},
 
+  // Champions v1.3.0 (Reg M-D) newly legal moves
+  magmastorm: {kind: 'partial-trap'},
+  thundercage: {kind: 'partial-trap'},
+  crushgrip: {kind: 'crush-grip'},
+  conversion: {kind: 'conversion'},
+  conversion2: {kind: 'conversion2', featureBits: FeatureBit.LAST_MOVE_ID},
+  doodle: {kind: 'doodle'},
+  orderup: {kind: 'order-up'},
+
   // Pure-data / explicitly listed standard moves
   scaleshot: {kind: 'standard'},
   hyperbeam: {kind: 'standard', featureBits: FeatureBit.RECHARGE},
@@ -808,6 +817,11 @@ const MOVE_KIND_TRAITS: Record<MoveSpecialKind, MoveKindTraitDecl> = {
   teatime: {hpMonotone: 'safe', canMutateBerry: true},
   transform: {hpMonotone: 'unsafe-both', readsGlobalBoosts: true},
   'worry-seed': {hpMonotone: 'unsafe-both'},
+  'crush-grip': {hpMonotone: 'unsafe-target'},
+  conversion: SAFE_MOVE_KIND,
+  conversion2: SAFE_MOVE_KIND,
+  doodle: {hpMonotone: 'unsafe-both'},
+  'order-up': SAFE_MOVE_KIND,
 };
 
 const UNSAFE_MOVE_TRAITS: MoveOptimizationTraits = {

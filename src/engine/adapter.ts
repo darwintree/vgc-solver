@@ -1174,6 +1174,8 @@ function createDoublesActionScorer(
     const stab = atkTypes.includes(moveType) ? (atkAbActive && atkAb.adaptability ? 2.0 : 1.5) : 1.0;
     let mod = stab;
     if (atkItem?.archetype === 'life-orb') mod *= 1.3;
+    else if (atkItem?.archetype === 'choice-band' && isPhys) mod *= 1.5;
+    else if (atkItem?.archetype === 'choice-specs' && !isPhys) mod *= 1.5;
     else if (atkItem?.archetype === 'type-boost' && atkItem.affectedType === moveType) mod *= 1.2;
     else if (atkItem?.archetype === 'muscle-band' && isPhys) mod *= 1.1;
     else if (atkItem?.archetype === 'wise-glasses' && !isPhys) mod *= 1.1;
