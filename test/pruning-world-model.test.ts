@@ -34,6 +34,7 @@ import {
   pickMatchupReplacementAction,
   runPhase1Evaluation,
   sampleTrainingStates,
+  type ActionPruningModel,
   type ExtractedFeatures,
   type PrunerWeightManifest,
 } from '../src/pruning';
@@ -647,30 +648,34 @@ test('vgc-pruner-v2 evaluator integration (--head both skips MultiView) + 150-ac
       /hasSignalHead=false/
     );
 
-    // Passing --head both cleanly evaluates NeuralWorldModel(PruneHead) without crashing
+    // Passing --head both cleanly evaluates NeuralWorldModel(Raw) AND NeuralWorldModel(DivCap3) side-by-side
     const report = runPhase1Evaluation({
       limit: 1,
       skipEndgames: true,
       skipProxy: true,
       modelPath: manifestPath,
       head: 'both',
-      kValues: [5, 8, 12],
+      kValues: [5, 8, 12, 16, 24],
     });
     assert.deepEqual(
       report.replayResults.map(r => r.name),
-      ['HeuristicBaseline', 'NeuralWorldModel(PruneHead)', 'RandomBaseline']
+      ['HeuristicBaseline', 'NeuralWorldModel(Raw)', 'NeuralWorldModel(DivCap3)', 'RandomBaseline']
     );
     const formatted = formatPhase1Report(report);
-    assert.ok(formatted.includes('NeuralWorldModel(PruneHead)'));
+    assert.ok(formatted.includes('NeuralWorldModel(Raw)'));
+    assert.ok(formatted.includes('NeuralWorldModel(DivCap3)'));
+    assert.ok(formatted.includes('@12') && formatted.includes('@16') && formatted.includes('@24'));
 
-    // CLI smoke test with --head both
+    // CLI smoke test with --head both and custom --slot-cap
     const cliRes = spawnSync(
       process.execPath,
-      [EVAL_SCRIPT_PATH, '--limit', '1', '--skip-endgames', '--skip-proxy', '--model', manifestPath, '--head', 'both'],
+      [EVAL_SCRIPT_PATH, '--limit', '1', '--skip-endgames', '--skip-proxy', '--model', manifestPath, '--head', 'both', '--slot-cap', '2'],
       {encoding: 'utf8'}
     );
     assert.equal(cliRes.status, 0, `CLI eval failed: ${cliRes.stderr}\n${cliRes.stdout}`);
-    assert.match(cliRes.stdout, /NeuralWorldModel\(PruneHead\)/);
+    assert.match(cliRes.stdout, /NeuralWorldModel\(Raw\)/);
+    assert.match(cliRes.stdout, /NeuralWorldModel\(DivCap2\)/);
+    assert.match(cliRes.stdout, /@12.*@16.*@24/);
 
     // Latency micro-benchmark: 150 actions (D=96, H=4, F=192, P=64)
     const actionCount = 150;
@@ -726,24 +731,132 @@ test('export-world-dataset.mjs CLI smoke test emits valid binary files and meta.
     assert.match(res.stdout, /states\/s/);
 
     const meta = JSON.parse(fs.readFileSync(path.join(tmpDir, 'meta.json'), 'utf8'));
+    assert.equal(meta.schemaVersion, FEATURE_SCHEMA_VERSION);
     assert.equal(meta.numStates, 4);
     assert.equal(meta.entityCount, 9);
-    assert.equal(meta.entityDim, 143);
-    assert.equal(meta.actionDim, 175);
+    assert.equal(meta.entityDim, ENTITY_FEATURE_DIM);
+    assert.equal(meta.actionDim, ACTION_FEATURE_DIM);
     assert.equal(meta.worldEntityCount, 9);
     assert.equal(meta.worldEntityDim, 16);
     assert.equal(meta.worldMonFieldNames.length, 16);
     assert.equal(meta.worldGlobalFieldNames.length, 16);
+    assert.equal(meta.opponentModel, null);
 
     const entBytes = fs.statSync(path.join(tmpDir, 'entities.f32')).size;
     const actBytes = fs.statSync(path.join(tmpDir, 'actions.f32')).size;
     const wtBytes = fs.statSync(path.join(tmpDir, 'world_targets.f32')).size;
     const offBytes = fs.statSync(path.join(tmpDir, 'offsets.i32')).size;
 
-    assert.equal(entBytes, meta.numStates * 9 * 143 * 4);
-    assert.equal(actBytes, meta.totalActions * 175 * 4);
+    assert.equal(entBytes, meta.numStates * 9 * ENTITY_FEATURE_DIM * 4);
+    assert.equal(actBytes, meta.totalActions * ACTION_FEATURE_DIM * 4);
     assert.equal(wtBytes, meta.totalActions * 9 * 16 * 4);
     assert.equal(offBytes, (meta.numStates + 1) * 4);
+  } finally {
+    fs.rmSync(tmpDir, {recursive: true, force: true});
+  }
+});
+
+test('symmetric opponentModel pool selection preserves category diversity floor and runs cleanly in computeObjectiveEntityMatrix', () => {
+  const {ctx, state} = makeBattleFixture(
+    [
+      {species: 'Incineroar', ability: 'Intimidate', moves: ['Fake Out', 'Flare Blitz', 'Protect']},
+      {species: 'Pelipper', ability: 'Drizzle', moves: ['Hurricane', 'Tailwind', 'Protect']},
+      {species: 'Garchomp', ability: 'Rough Skin', moves: ['Earthquake', 'Protect']},
+      {species: 'Clefable', ability: 'Magic Guard', moves: ['Moonblast', 'Follow Me']},
+    ],
+    [
+      {species: 'Tyranitar', ability: 'Sand Stream', moves: ['Rock Slide', 'Crunch', 'Protect']},
+      {species: 'Gardevoir', ability: 'Trace', moves: ['Moonblast', 'Trick Room', 'Protect']},
+      {species: 'Gastrodon', ability: 'Storm Drain', moves: ['Earth Power', 'Protect']},
+      {species: 'Talonflame', ability: 'Gale Wings', moves: ['Brave Bird', 'Tailwind']},
+    ]
+  );
+
+  // Pathological opponentModel: gives +10 to actions whose slot0 is moveIndex 0 (Rock Slide) and slot1 is moveIndex 0 (Moonblast),
+  // and -50 to all Protect/Switch/Support actions, testing that the mandatory category diversity floor saves them.
+  const biasedOppModel: ActionPruningModel = {
+    schemaVersion: FEATURE_SCHEMA_VERSION,
+    entityFeatureDim: ENTITY_FEATURE_DIM,
+    actionFeatureDim: ACTION_FEATURE_DIM,
+    signalDim: 0,
+    predict(features: ExtractedFeatures) {
+      assert.equal(features.schemaVersion, FEATURE_SCHEMA_VERSION);
+      assert.equal(features.entityFeatureDim, ENTITY_FEATURE_DIM);
+      assert.equal(features.actionFeatureDim, ACTION_FEATURE_DIM);
+      const scores = new Float32Array(features.actionCount);
+      for (let i = 0; i < features.actionCount; i++) {
+        const s0IsMove = features.actions[i * ACTION_FEATURE_DIM + 0];
+        const s0IsSwitch = features.actions[i * ACTION_FEATURE_DIM + 1];
+        const s1IsSwitch = features.actions[i * ACTION_FEATURE_DIM + 85 + 1];
+        scores[i] = (s0IsMove === 1 && s0IsSwitch === 0 && s1IsSwitch === 0) ? 4.0 - i * 0.05 : -50.0;
+      }
+      return {scores};
+    },
+  };
+
+  const pool = buildStratifiedCounterPool(ctx, state, 1, 10, biasedOppModel);
+  assert.equal(pool.length, 10);
+
+  const cats = new Set(pool.map(e => e.category));
+  assert.ok(cats.has('attackSpread'), 'Missing attackSpread in model-guided pool');
+  assert.ok(cats.has('protectAttack'), 'Missing protectAttack in model-guided pool');
+  assert.ok(cats.has('speedCtrlSupport'), 'Missing speedCtrlSupport in model-guided pool');
+  assert.ok(cats.has('switch'), 'Missing switch in model-guided pool');
+
+  let totalWeight = 0;
+  const catWeights: Record<string, number> = {
+    attackSpread: 0,
+    protectAttack: 0,
+    speedCtrlSupport: 0,
+    switch: 0,
+  };
+  for (const e of pool) {
+    assert.ok(Number.isFinite(e.weight) && e.weight > 0);
+    totalWeight += e.weight;
+    catWeights[e.category] += e.weight;
+  }
+  assert.ok(Math.abs(totalWeight - 1) < 1e-6, `Expected weights to sum to 1, got ${totalWeight}`);
+  for (const cat of ['attackSpread', 'protectAttack', 'speedCtrlSupport', 'switch'] as const) {
+    assert.ok(catWeights[cat] >= 0.049, `Expected ${cat} diversity floor weight >= 0.049, got ${catWeights[cat]}`);
+  }
+
+  const legal = legalSideActions(ctx, state, 0);
+  const wmA = computeObjectiveEntityMatrix(ctx, state, 0, legal, {
+    counterPoolSize: 10,
+    seed: 123,
+    opponentModel: biasedOppModel,
+  });
+  const wmB = computeObjectiveEntityMatrix(ctx, state, 0, legal, {
+    counterPoolSize: 10,
+    seed: 123,
+    opponentModel: biasedOppModel,
+  });
+  assert.equal(wmA.counterPoolSize, 10);
+  assert.deepEqual(wmA.matrix, wmB.matrix);
+  for (let i = 0; i < wmA.matrix.length; i++) {
+    assert.ok(Number.isFinite(wmA.matrix[i]), `Non-finite matrix[${i}]`);
+  }
+
+  // Also test export-world-dataset.mjs --opp-model CLI smoke test with synthetic v2 model
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vgc-world-opp-'));
+  try {
+    const bundle = buildSyntheticV2ModelBundle({D: 16, H: 2, F: 32, P: 8, seed: 55});
+    const modelPath = path.join(tmpDir, 'opp_model.json');
+    const outDir = path.join(tmpDir, 'ds');
+    fs.writeFileSync(modelPath, JSON.stringify(bundle.manifest));
+    fs.writeFileSync(path.join(tmpDir, 'model.bin'), bundle.bin);
+
+    const res = spawnSync(
+      process.execPath,
+      [EXPORT_WORLD_SCRIPT_PATH, '--split', 'train', '--states', '3', '--seed', '11', '--opp-model', modelPath, '--out', outDir],
+      {encoding: 'utf8'}
+    );
+    assert.equal(res.status, 0, `export-world-dataset --opp-model failed: ${res.stderr}\n${res.stdout}`);
+    const meta = JSON.parse(fs.readFileSync(path.join(outDir, 'meta.json'), 'utf8'));
+    assert.equal(meta.opponentModel, 'opp_model.json');
+    assert.equal(meta.schemaVersion, FEATURE_SCHEMA_VERSION);
+    assert.equal(meta.entityDim, ENTITY_FEATURE_DIM);
+    assert.equal(meta.actionDim, ACTION_FEATURE_DIM);
   } finally {
     fs.rmSync(tmpDir, {recursive: true, force: true});
   }

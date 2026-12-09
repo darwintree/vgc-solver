@@ -16,6 +16,7 @@ const {
   WORLD_GLOBAL_FIELD_NAMES,
   WORLD_MON_FIELD_NAMES,
   computeObjectiveEntityMatrix,
+  createPruningBackend,
   extractBattleFeatures,
   sampleTrainingStates,
 } = require('../dist/src/pruning/index.js');
@@ -32,6 +33,7 @@ function usage() {
     '  --seed S                Deterministic integer seed (default: 1)',
     '  --format regmd|regmc    Champions VGC ruleset format (default: regmd)',
     '  --counter-pool N        Opponent counter-pool size per state (default: 10)',
+    '  --opp-model <model.json> Optional Float32PrunerBackend manifest for symmetric opponent pool',
     '  --out <dir>             Output directory (required)',
     '  --help, -h              Show this help message',
   ].join('\n');
@@ -44,6 +46,7 @@ export function parseArgs(argv) {
     seed: 1,
     format: 'regmd',
     counterPoolSize: 10,
+    oppModel: '',
     outDir: '',
     help: false,
   };
@@ -106,6 +109,9 @@ export function parseArgs(argv) {
         opts.counterPoolSize = cp;
         break;
       }
+      case 'opp-model':
+        opts.oppModel = val;
+        break;
       case 'out':
         opts.outDir = val;
         break;
@@ -147,6 +153,10 @@ function assertAllFinite(arr, label, stateIndex) {
 export function exportWorldDataset(options) {
   const outDir = path.resolve(options.outDir);
   fs.mkdirSync(outDir, {recursive: true});
+
+  const opponentModel = options.oppModel
+    ? createPruningBackend({kind: 'float32', modelPath: path.resolve(options.oppModel)})
+    : undefined;
 
   const tStart = performance.now();
   const sampled = sampleTrainingStates({
@@ -201,6 +211,7 @@ export function exportWorldDataset(options) {
       const worldRes = computeObjectiveEntityMatrix(s.ctx, s.state, s.sideIdx, legalActions, {
         counterPoolSize: options.counterPoolSize,
         seed: stateSeed,
+        opponentModel,
       });
       if (
         worldRes.numActions !== numActions ||
@@ -249,6 +260,7 @@ export function exportWorldDataset(options) {
     seed: options.seed,
     format: options.format,
     counterPoolSize: options.counterPoolSize,
+    opponentModel: options.oppModel ? path.basename(options.oppModel) : null,
     numStates,
     totalActions,
     elapsedMs: Number(elapsedMs.toFixed(2)),

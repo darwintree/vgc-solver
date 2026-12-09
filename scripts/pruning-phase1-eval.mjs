@@ -14,6 +14,7 @@ function parseArgs(argv) {
     modelPath: undefined,
     backendKind: 'float32',
     head: 'both',
+    slotCap: 3,
     json: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -44,6 +45,12 @@ function parseArgs(argv) {
         throw new Error(`Invalid --head "${h}": expected multiview, learned, or both`);
       }
       opts.head = h;
+    } else if (a === '--slot-cap' && val !== undefined) {
+      const sc = Number(takeVal());
+      if (!Number.isInteger(sc) || sc <= 0) {
+        throw new Error(`Invalid --slot-cap "${sc}": expected a positive integer`);
+      }
+      opts.slotCap = sc;
     } else if (a === '--skip-endgames') opts.skipEndgames = true;
     else if (a === '--skip-proxy') opts.skipProxy = true;
     else if (a === '--json') opts.json = true;

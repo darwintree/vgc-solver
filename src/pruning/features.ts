@@ -32,7 +32,7 @@ import type {
   StatusId,
 } from '../engine/types';
 
-export const FEATURE_SCHEMA_VERSION = 1;
+export const FEATURE_SCHEMA_VERSION = 2;
 export const ENTITY_COUNT = 9;
 export const POKEMON_TYPES = [
   'Normal',
@@ -160,6 +160,19 @@ export const ENTITY_FEATURE_NAMES = [
   'kitHasSpeedControl',
   'kitHasRedirection',
   'kitHasSetupOrRecovery',
+  // Symmetric full-team matchup features (12; tokens 0..7 only)
+  'offDmgVsOppActive0',
+  'offDmgVsOppActive1',
+  'offOhkoThreatOppActive',
+  'incDmgFromOppActive0',
+  'incDmgFromOppActive1',
+  'incCombinedActiveThreat',
+  'incPriorityThreatFromOppActive',
+  'outspeedsOppActiveFrac',
+  'offMaxDmgVsOppBench',
+  'offMeanDmgVsOppBench',
+  'incMaxDmgFromOppBench',
+  'outspeedsOppTeamFrac',
   // Global field features (token 8 only; 45)
   'fieldWeatherSun',
   'fieldWeatherRain',
@@ -295,6 +308,11 @@ export const SLOT_ACTION_FEATURE_NAMES = [
   'mfSubstitute',
   'mfFieldOrStatReset',
   'mfMultiHitOrFixedOrOhko',
+  // Bench-switch & slot-threat awareness features (4)
+  'foeBenchMinDmgFrac',
+  'foeBenchHasImmunityOrAbsorb',
+  'slotIncomingThreatFrac',
+  'swBestBenchThreatReduction',
 ] as const;
 
 export const JOINT_SYNERGY_FEATURE_NAMES = [
@@ -319,12 +337,13 @@ export const ACTION_FEATURE_NAMES = [
   ...JOINT_SYNERGY_FEATURE_NAMES.map(n => `joint_${n}`),
 ] as const;
 
-export const ENTITY_FEATURE_DIM = ENTITY_FEATURE_NAMES.length; // 143
-export const SLOT_ACTION_FEATURE_DIM = SLOT_ACTION_FEATURE_NAMES.length; // 81
+export const ENTITY_FEATURE_DIM = ENTITY_FEATURE_NAMES.length; // 155
+export const SLOT_ACTION_FEATURE_DIM = SLOT_ACTION_FEATURE_NAMES.length; // 85
 export const JOINT_SYNERGY_FEATURE_DIM = JOINT_SYNERGY_FEATURE_NAMES.length; // 13
-export const ACTION_FEATURE_DIM = 2 * SLOT_ACTION_FEATURE_DIM + JOINT_SYNERGY_FEATURE_DIM; // 175
+export const ACTION_FEATURE_DIM = 2 * SLOT_ACTION_FEATURE_DIM + JOINT_SYNERGY_FEATURE_DIM; // 183
 
-const FIELD_OFFSET = 98; // First 98 dims on tokens 0..7 are Pokemon features; last 45 dims are field features.
+const MATCHUP_OFFSET = 98; // 12 symmetric matchup features on tokens 0..7.
+const FIELD_OFFSET = 110; // First 110 dims on tokens 0..7 are Pokemon features; last 45 dims are field features.
 
 export const PROXY_SIGNAL_NAMES = [
   'deltaAlive',
@@ -899,22 +918,50 @@ function encodeFieldToken(
   out[o++] = clamp01(ctx.activeCount / 2);
 }
 
-interface FoeSlotSnapshot {
-  readonly slot: number;
+interface MonSnapshot {
+  readonly sideIdx: 0 | 1;
   readonly pokeIdx: number;
+  readonly orderIdx: number;
+  readonly activeSlot: number; // 0, 1, or -1 for bench
   readonly hp: number;
   readonly maxhp: number;
+  readonly alive: boolean;
   readonly speed: number;
   readonly types: readonly string[];
   readonly grounded: boolean;
   readonly ab: CompiledAbilitySpec;
   readonly abActive: boolean;
   readonly itemSpec: CompiledItemSpec | null;
+  readonly moves: readonly StaticMoveData[];
+  readonly atFullHp: boolean;
+  readonly hasSashAtFullHp: boolean;
+  readonly hasSturdyAtFullHp: boolean;
   readonly hasSashOrSturdy: boolean;
   readonly hasDisguise: boolean;
   readonly hasIceFace: boolean;
   readonly poke: PokemonState;
   readonly sp: StaticPokemonData;
+}
+
+interface SideMatchupView {
+  readonly mons: MonSnapshot[];
+  readonly activeSlots: Array<MonSnapshot | null>;
+  readonly benchMons: MonSnapshot[];
+  readonly aliveMons: MonSnapshot[];
+  readonly aliveActiveCount: number;
+  readonly byPokeIdx: Map<number, MonSnapshot>;
+}
+
+interface TeamMatchupContext {
+  readonly own: SideMatchupView;
+  readonly foe: SideMatchupView;
+  /** Row-major [ownOrderIdx * 4 + foeOrderIdx] */
+  readonly ownToFoeDmg: Float64Array;
+  readonly ownToFoePrio: Float64Array;
+  /** Row-major [foeOrderIdx * 4 + ownOrderIdx] */
+  readonly foeToOwnDmg: Float64Array;
+  readonly foeToOwnPrio: Float64Array;
+  readonly ownIncCombinedThreatByPokeIdx: Float64Array;
 }
 
 interface SlotEvalResult {
@@ -956,12 +1003,55 @@ function createMegaViewState(
   };
 }
 
+function isDamagingMoveImmuneToTarget(
+  state: DynamicState,
+  atkAb: CompiledAbilitySpec,
+  atkAbActive: boolean,
+  def: MonSnapshot,
+  move: StaticMoveData,
+  moveType: string,
+  effPrio: number,
+  terrain: string
+): boolean {
+  const moldBreaker = atkAbActive && !!atkAb.moldBreaker;
+  const fAbActive = def.abActive && !moldBreaker;
+
+  if (effPrio > 0 && terrain === 'psychic' && def.grounded) return true;
+  if (effPrio > 0 && fAbActive && def.ab.priorityBlock) return true;
+
+  if (fAbActive) {
+    if (move.sound && def.ab.soundproof) return true;
+    if (move.bullet && def.ab.bulletproof) return true;
+    if (moveType === 'Fire' && def.ab.flashFire) return true;
+    if (moveType === 'Water' && def.ab.drySkin) return true;
+    if (def.ab.immuneType === moveType) {
+      if (moveType !== 'Ground' || !def.grounded || def.ab.immuneHealQuarter) {
+        return true;
+      }
+    }
+    if (moveType === 'Ground' && def.ab.eelevate && !def.grounded) return true;
+    if (move.specialKind === 'self-ko' && def.ab.damp) return true;
+  }
+
+  if (
+    moveType === 'Ground' &&
+    !def.grounded &&
+    state.field.gravityTurns === 0 &&
+    (def.itemSpec?.archetype === 'air-balloon' || def.poke.magnetRiseTurns > 0)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 function evaluateAbilityItemImmunity(
+  state: DynamicState,
   move: StaticMoveData,
   moveType: string,
   atkAb: CompiledAbilitySpec,
   atkAbActive: boolean,
-  foe: FoeSlotSnapshot,
+  foe: MonSnapshot,
   effPrio: number,
   terrain: string
 ): {immune: boolean; absorbOrPunish: boolean} {
@@ -995,10 +1085,12 @@ function evaluateAbilityItemImmunity(
     const triggersTypeAbility = move.category !== 'Status' || (moveType === 'Electric' && move.statusInflict === 'par');
     if (triggersTypeAbility) {
       if (foe.ab.immuneType === moveType) {
-        immune = true;
-        if (foe.ab.immuneHealQuarter || foe.ab.immuneBoostStat) absorbOrPunish = true;
+        if (moveType !== 'Ground' || !foe.grounded || foe.ab.immuneHealQuarter) {
+          immune = true;
+          if (foe.ab.immuneHealQuarter || foe.ab.immuneBoostStat) absorbOrPunish = true;
+        }
       }
-      if (moveType === 'Ground' && foe.ab.eelevate) immune = true;
+      if (moveType === 'Ground' && foe.ab.eelevate && !foe.grounded) immune = true;
       if (moveType === 'Fire' && foe.ab.flashFire) {
         immune = true;
         absorbOrPunish = true;
@@ -1008,6 +1100,16 @@ function evaluateAbilityItemImmunity(
         absorbOrPunish = true;
       }
     }
+  }
+
+  if (
+    move.category !== 'Status' &&
+    moveType === 'Ground' &&
+    !foe.grounded &&
+    state.field.gravityTurns === 0 &&
+    (foe.itemSpec?.archetype === 'air-balloon' || foe.poke.magnetRiseTurns > 0)
+  ) {
+    immune = true;
   }
 
   if (!immune && move.category !== 'Status') {
@@ -1039,7 +1141,7 @@ function isStatusMoveLikelyBlockedOnFoe(
   ctx: StaticBattleContext,
   state: DynamicState,
   move: StaticMoveData,
-  foe: FoeSlotSnapshot,
+  foe: MonSnapshot,
   oppSide: 0 | 1,
   atkAb: CompiledAbilitySpec,
   atkAbActive: boolean
@@ -1076,13 +1178,126 @@ function isStatusMoveLikelyBlockedOnFoe(
   return false;
 }
 
+function computeEffectiveAccuracy(
+  move: StaticMoveData,
+  atkAb: CompiledAbilitySpec,
+  atkAbActive: boolean,
+  weather: string
+): number {
+  if (atkAbActive && atkAb.noGuard) return 1.0;
+  if (move.accuracy === true) return 1.0;
+  let rawAcc = move.accuracy;
+  const sk = move.specialKind;
+  if (sk === 'weather-acc-rain' && weather === 'rain') rawAcc = 100;
+  else if (sk === 'weather-acc-rain' && weather === 'sun') rawAcc = 50;
+  else if (sk === 'weather-acc-snow' && weather === 'snow') rawAcc = 100;
+  if (atkAbActive && atkAb.compoundEyes) rawAcc *= 1.3;
+  if (atkAbActive && atkAb.hustle && move.category === 'Physical') rawAcc *= 0.8;
+  return clamp01(rawAcc / 100);
+}
+
+function computeEffectiveHitCount(
+  move: StaticMoveData,
+  atkAb: CompiledAbilitySpec,
+  atkAbActive: boolean
+): number {
+  if (!move.multihit) return 1;
+  if (atkAbActive && atkAb.skillLink) {
+    return Array.isArray(move.multihit) ? move.multihit[1] : move.multihit;
+  }
+  if (Array.isArray(move.multihit)) {
+    return move.multihit[0] === 2 && move.multihit[1] === 5
+      ? 3.1
+      : (move.multihit[0] + move.multihit[1]) / 2;
+  }
+  return move.multihit;
+}
+
+function estimateSingleDamagingMoveVsSnapshot(
+  ctx: StaticBattleContext,
+  state: DynamicState,
+  atkSide: 0 | 1,
+  atkIdx: number,
+  atkSp: StaticPokemonData,
+  atkPoke: PokemonState,
+  atkAb: CompiledAbilitySpec,
+  atkAbActive: boolean,
+  atkHp: number,
+  def: MonSnapshot,
+  move: StaticMoveData,
+  moveType: string,
+  effPrio: number,
+  acc: number,
+  hitCount: number,
+  isSpreadContext: boolean,
+  terrain: string
+): {dmgFrac: number; immune: boolean} {
+  if (!def.alive || move.category === 'Status') {
+    return {dmgFrac: 0, immune: false};
+  }
+  const sk = move.specialKind;
+  const scrappy = atkAbActive && !!atkAb.scrappy;
+  const typeEff = typeEffectiveness(ctx, moveType, def.types, scrappy, sk);
+  const groundedFlyingOverride = moveType === 'Ground' && def.grounded && def.types.includes('Flying');
+  if (typeEff.immune && !groundedFlyingOverride) {
+    return {dmgFrac: 0, immune: true};
+  }
+  if (isDamagingMoveImmuneToTarget(state, atkAb, atkAbActive, def, move, moveType, effPrio, terrain)) {
+    return {dmgFrac: 0, immune: true};
+  }
+  if (acc <= 0) return {dmgFrac: 0, immune: false};
+  if ((sk === 'fake-out' || sk === 'flinch-only-turn1') && atkPoke.activeTurns > 0) {
+    return {dmgFrac: 0, immune: false};
+  }
+  if (sk === 'counter' || sk === 'mirror-coat' || sk === 'metal-burst') {
+    return {dmgFrac: 0, immune: false};
+  }
+  if (sk === 'half-hp' || sk === 'final-gambit' || sk === 'endeavor' || sk === 'ohko') {
+    const rawDmg = sk === 'half-hp'
+      ? Math.max(1, Math.floor(def.hp / 2))
+      : sk === 'final-gambit'
+        ? Math.max(1, atkHp)
+        : sk === 'endeavor'
+          ? Math.max(0, def.hp - atkHp)
+          : def.hp;
+    return {dmgFrac: clamp((rawDmg * acc) / Math.max(1, def.hp), 0, 1.5), immune: false};
+  }
+
+  const defAbActive = def.abActive && !(atkAbActive && atkAb.moldBreaker);
+  const critGuaranteed =
+    (move.critRatio >= 4 || (atkAbActive && !!atkAb.merciless && (def.poke.status === 'psn' || def.poke.status === 'tox'))) &&
+    !(defAbActive && def.ab.battleArmor);
+  const resistBerryActive =
+    def.itemSpec?.archetype === 'resist-berry' &&
+    def.itemSpec.affectedType === moveType &&
+    (moveType === 'Normal' || typeEff.mod > 0);
+  const opts: DamageRollOptions = {
+    isCrit: critGuaranteed,
+    isSpread: isSpreadContext,
+    pinchActive: atkHp * 3 <= atkSp.maxhp,
+    multiscaleActive: def.atFullHp,
+    bypassProtect: false,
+    resistBerryActive,
+    teraShellActive: defAbActive && !!def.ab.teraShell && def.atFullHp,
+  };
+  const rolls = computeDamageRolls(ctx, state, atkSide, atkIdx, def.sideIdx, def.pokeIdx, move, opts);
+  if (rolls.immune || rolls.rolls.length === 0) {
+    return {dmgFrac: 0, immune: rolls.immune};
+  }
+  let sumDmg = 0;
+  for (let r = 0; r < rolls.rolls.length; r++) {
+    sumDmg += rolls.rolls[r] * hitCount;
+  }
+  const meanDmg = sumDmg / rolls.rolls.length;
+  return {dmgFrac: clamp((meanDmg * acc) / Math.max(1, def.hp), 0, 1.5), immune: false};
+}
+
 function evaluateSlotAction(
   ctx: StaticBattleContext,
   state: DynamicState,
   sideIdx: 0 | 1,
   act: SlotAction,
-  foeSlots: readonly (FoeSlotSnapshot | null)[],
-  aliveFoeCount: number
+  matchup: TeamMatchupContext
 ): SlotEvalResult {
   const vec = new Float32Array(SLOT_ACTION_FEATURE_DIM);
   const oppSide: 0 | 1 = sideIdx === 0 ? 1 : 0;
@@ -1090,6 +1305,15 @@ function evaluateSlotAction(
   const oppSideState = state.sides[oppSide];
   const terrain = state.field.terrain;
   const weather = effectiveFieldWeather(ctx, state);
+  const foeSlots = matchup.foe.activeSlots;
+  const foeBench = matchup.foe.benchMons;
+  const aliveFoeCount = matchup.foe.aliveActiveCount;
+
+  const activeMonIdx = act.slot >= 0 && act.slot < mySide.active.length ? mySide.active[act.slot] : -1;
+  const activeIncThreat =
+    activeMonIdx >= 0 && activeMonIdx < mySide.pokemon.length && !mySide.pokemon[activeMonIdx].fainted
+      ? matchup.ownIncCombinedThreatByPokeIdx[activeMonIdx] ?? 0
+      : 0;
 
   if (act.kind === 'pass') {
     vec[2] = 1; // isPass
@@ -1211,6 +1435,13 @@ function evaluateSlotAction(
     vec[o++] = curNegative;
     vec[o++] = isRevive ? 1 : 0;
 
+    // Bench-switch & slot-threat awareness features (offset 81..84)
+    const switchInThreat = matchup.ownIncCombinedThreatByPokeIdx[act.benchIndex] ?? 0;
+    vec[81] = 0; // foeBenchMinDmgFrac
+    vec[82] = 0; // foeBenchHasImmunityOrAbsorb
+    vec[83] = activeIncThreat; // slotIncomingThreatFrac
+    vec[84] = clamp(activeIncThreat - switchInThreat, -1, 1); // swBestBenchThreatReduction
+
     return {
       vec,
       kind: 'switch',
@@ -1325,17 +1556,7 @@ function evaluateSlotAction(
   vec[8] = targetsSelfOrField ? 1 : 0;
 
   // Move accuracy & effective base power
-  let acc = 1.0;
-  if (move.accuracy !== true) {
-    let rawAcc = move.accuracy;
-    if (sk === 'weather-acc-rain' && weather === 'rain') rawAcc = 100;
-    else if (sk === 'weather-acc-rain' && weather === 'sun') rawAcc = 50;
-    else if (sk === 'weather-acc-snow' && weather === 'snow') rawAcc = 100;
-    if (atkAbActive && atkAb.compoundEyes) rawAcc *= 1.3;
-    if (atkAbActive && atkAb.hustle && move.category === 'Physical') rawAcc *= 0.8;
-    acc = clamp01(rawAcc / 100);
-  }
-  if (atkAbActive && atkAb.noGuard) acc = 1.0;
+  const acc = computeEffectiveAccuracy(move, atkAb, atkAbActive, weather);
 
   let effBp = move.basePower;
   if (sk === 'last-respects') {
@@ -1362,11 +1583,7 @@ function evaluateSlotAction(
   } else if (sk === 'weight-target') {
     effBp = 80;
   }
-  const hitCount = move.multihit
-    ? (atkAbActive && atkAb.skillLink
-        ? (Array.isArray(move.multihit) ? move.multihit[1] : move.multihit)
-        : (Array.isArray(move.multihit) ? (move.multihit[0] === 2 && move.multihit[1] === 5 ? 3.1 : (move.multihit[0] + move.multihit[1]) / 2) : move.multihit))
-    : 1;
+  const hitCount = computeEffectiveHitCount(move, atkAb, atkAbActive);
   effBp *= hitCount;
   if (move.category === 'Status') effBp = 0;
 
@@ -1397,7 +1614,7 @@ function evaluateSlotAction(
   vec[mo++] = (move.category !== 'Status' && atkTypes.includes(moveType)) ? 1 : 0;
 
   // Real-time engine turn expectations (18) — starts at offset 35
-  const targetFoeList: FoeSlotSnapshot[] = [];
+  const targetFoeList: MonSnapshot[] = [];
   if (targetsFoe0 && foeSlots[0]) targetFoeList.push(foeSlots[0]);
   if (targetsFoe1 && foeSlots[1]) targetFoeList.push(foeSlots[1]);
 
@@ -1421,7 +1638,7 @@ function evaluateSlotAction(
   for (let ti = 0; ti < targetFoeList.length; ti++) {
     const f = targetFoeList[ti];
     if (effPrio > 0 || myEffectiveSpeed > f.speed) movesBeforeAny = 1;
-    const immCheck = evaluateAbilityItemImmunity(move, moveType, atkAb, atkAbActive, f, effPrio, terrain);
+    const immCheck = evaluateAbilityItemImmunity(evalState, move, moveType, atkAb, atkAbActive, f, effPrio, terrain);
     if (immCheck.absorbOrPunish) absorbOrPunishAny = 1;
 
     if (move.category === 'Status') {
@@ -1456,7 +1673,7 @@ function evaluateSlotAction(
       const koP = (rawDmg >= f.hp && !blocksOhko) ? acc : 0;
       if (rawDmg >= f.hp && blocksOhko) sashBlockedAny = 1;
       maxDmgFrac = Math.max(maxDmgFrac, dmgFrac);
-      if (f.slot === 0) {
+      if (f.activeSlot === 0) {
         expDmg0 = dmgFrac;
         ohko0 = koP;
       } else {
@@ -1506,7 +1723,7 @@ function evaluateSlotAction(
     const dmgFrac = clamp((meanDmg * acc) / foeHp, 0, 1.5);
     const koProb = clamp01((koHits / rolls.rolls.length) * acc);
     maxDmgFrac = Math.max(maxDmgFrac, dmgFrac);
-    if (f.slot === 0) {
+    if (f.activeSlot === 0) {
       expDmg0 = dmgFrac;
       ohko0 = koProb;
     } else {
@@ -1630,6 +1847,48 @@ function evaluateSlotAction(
   vec[mfo++] = mfFieldOrStatReset;
   vec[mfo++] = mfMultiHitOrFixedOrOhko;
 
+  // Bench-switch & slot-threat awareness features (4) — offset 81..84
+  let foeBenchMinDmgFrac = maxDmgFrac;
+  let foeBenchHasImmunityOrAbsorb = 0;
+  if (move.category !== 'Status' && (targetsFoe0 || targetsFoe1) && foeBench.length > 0) {
+    const atkHp = expectedHp(poke);
+    const isSpreadContext = isSpread && (aliveFoeCount > 1 || (isAllAdjacent && allyAlive));
+    let minBenchDmg = Infinity;
+    for (let bi = 0; bi < foeBench.length; bi++) {
+      const fb = foeBench[bi];
+      const res = estimateSingleDamagingMoveVsSnapshot(
+        ctx,
+        evalState,
+        sideIdx,
+        pokeIdx,
+        sp,
+        poke,
+        atkAb,
+        atkAbActive,
+        atkHp,
+        fb,
+        move,
+        moveType,
+        effPrio,
+        acc,
+        hitCount,
+        isSpreadContext,
+        terrain
+      );
+      if (res.immune) {
+        foeBenchHasImmunityOrAbsorb = 1;
+      }
+      if (res.dmgFrac < minBenchDmg) {
+        minBenchDmg = res.dmgFrac;
+      }
+    }
+    foeBenchMinDmgFrac = Number.isFinite(minBenchDmg) ? clamp(minBenchDmg, 0, 1.5) : maxDmgFrac;
+  }
+  vec[mfo++] = foeBenchMinDmgFrac;
+  vec[mfo++] = foeBenchHasImmunityOrAbsorb;
+  vec[mfo++] = activeIncThreat;
+  vec[mfo++] = 0; // swBestBenchThreatReduction (0 for moves)
+
   const targetsAllyDirectDamaging =
     act.targetSide === sideIdx &&
     act.targetSlot !== act.slot &&
@@ -1659,54 +1918,279 @@ function evaluateSlotAction(
   };
 }
 
-function buildFoeSnapshots(
+function buildSideMatchupView(
   ctx: StaticBattleContext,
   state: DynamicState,
-  oppSide: 0 | 1
-): {foeSlots: Array<FoeSlotSnapshot | null>; aliveFoeCount: number} {
-  const foeSide = state.sides[oppSide];
-  const foeSlots: Array<FoeSlotSnapshot | null> = [];
-  let aliveFoeCount = 0;
-  for (let sl = 0; sl < ctx.activeCount; sl++) {
-    const fIdx = foeSide.active[sl];
-    if (fIdx < 0 || fIdx >= foeSide.pokemon.length) {
-      foeSlots.push(null);
-      continue;
-    }
-    const fp = foeSide.pokemon[fIdx];
-    const fHp = expectedHp(fp);
-    if (fp.fainted || fHp <= 0) {
-      foeSlots.push(null);
-      continue;
-    }
-    const fSp = ctx.sides[oppSide].team[fIdx];
-    const fAb = activeAbilitySpec(fSp, fp);
-    const fAbActive = fp.abilityActive && !fp.gastroAcid;
-    const fItemSpec = isItemEffectActive(state, fSp, fp) ? activeItemSpec(ctx, fSp, fp) : null;
-    const atFullHp = !fp.hpDist && fp.hp === fSp.maxhp;
-    const hasSashOrSturdy = atFullHp && (fItemSpec?.archetype === 'focus-sash' || (fAbActive && !!fAb.sturdy));
-    const hasDisguise = fAbActive && !!fAb.disguise && !fp.disguiseBusted;
-    const hasIceFace = fAbActive && !!fAb.iceFace && !fp.formeId;
-    foeSlots.push({
-      slot: sl,
-      pokeIdx: fIdx,
-      hp: Math.max(1, fHp),
-      maxhp: Math.max(1, fSp.maxhp),
-      speed: effectiveSpeed(ctx, state, oppSide, fIdx),
-      types: activeTypes(fSp, fp),
-      grounded: isGrounded(fSp, fp, state),
-      ab: fAb,
-      abActive: fAbActive,
-      itemSpec: fItemSpec,
-      hasSashOrSturdy,
+  sideIdx: 0 | 1,
+  order: readonly number[]
+): SideMatchupView {
+  const side = state.sides[sideIdx];
+  const team = ctx.sides[sideIdx].team;
+  const mons: MonSnapshot[] = [];
+  const byPokeIdx = new Map<number, MonSnapshot>();
+  const benchMons: MonSnapshot[] = [];
+  const aliveMons: MonSnapshot[] = [];
+
+  for (let i = 0; i < order.length && i < 4; i++) {
+    const pokeIdx = order[i];
+    const p = side.pokemon[pokeIdx];
+    const sp = team[pokeIdx];
+    const rawHp = expectedHp(p);
+    const alive = !p.fainted && rawHp > 0;
+    const activeSlot = side.active.indexOf(pokeIdx);
+    const ab = activeAbilitySpec(sp, p);
+    const abActive = p.abilityActive && !p.gastroAcid;
+    const itemSpec = isItemEffectActive(state, sp, p) ? activeItemSpec(ctx, sp, p) : null;
+    const atFullHp = !p.hpDist && p.hp === sp.maxhp;
+    const hasSashAtFullHp = atFullHp && itemSpec?.archetype === 'focus-sash';
+    const hasSturdyAtFullHp = atFullHp && abActive && !!ab.sturdy;
+    const hasDisguise = abActive && !!ab.disguise && !p.disguiseBusted;
+    const hasIceFace = abActive && !!ab.iceFace && !p.formeId;
+    const snap: MonSnapshot = {
+      sideIdx,
+      pokeIdx,
+      orderIdx: i,
+      activeSlot,
+      hp: Math.max(1, rawHp),
+      maxhp: Math.max(1, sp.maxhp),
+      alive,
+      speed: alive ? effectiveSpeed(ctx, state, sideIdx, pokeIdx) : 0,
+      types: activeTypes(sp, p),
+      grounded: isGrounded(sp, p, state),
+      ab,
+      abActive,
+      itemSpec,
+      moves: activeMoves(sp, p),
+      atFullHp,
+      hasSashAtFullHp,
+      hasSturdyAtFullHp,
+      hasSashOrSturdy: hasSashAtFullHp || hasSturdyAtFullHp,
       hasDisguise,
       hasIceFace,
-      poke: fp,
-      sp: fSp,
-    });
-    aliveFoeCount++;
+      poke: p,
+      sp,
+    };
+    mons.push(snap);
+    byPokeIdx.set(pokeIdx, snap);
+    if (alive) {
+      aliveMons.push(snap);
+      if (activeSlot < 0) benchMons.push(snap);
+    }
   }
-  return {foeSlots, aliveFoeCount};
+
+  const activeSlots: Array<MonSnapshot | null> = [];
+  let aliveActiveCount = 0;
+  for (let sl = 0; sl < ctx.activeCount; sl++) {
+    const idx = side.active[sl];
+    const snap = idx >= 0 ? byPokeIdx.get(idx) ?? null : null;
+    if (snap && snap.alive) {
+      activeSlots.push(snap);
+      aliveActiveCount++;
+    } else {
+      activeSlots.push(null);
+    }
+  }
+
+  return {mons, activeSlots, benchMons, aliveMons, aliveActiveCount, byPokeIdx};
+}
+
+function computePairMaxAndPriorityDamage(
+  ctx: StaticBattleContext,
+  state: DynamicState,
+  atk: MonSnapshot,
+  def: MonSnapshot,
+  aliveDefActiveCount: number,
+  aliveAtkPartner: boolean,
+  weather: string,
+  terrain: string
+): {maxDmg: number; maxPrioDmg: number} {
+  if (!atk.alive || !def.alive) return {maxDmg: 0, maxPrioDmg: 0};
+  const p = atk.poke;
+  const moves = atk.moves;
+  let maxDmg = 0;
+  let maxPrioDmg = 0;
+
+  for (let mi = 0; mi < moves.length; mi++) {
+    if ((p.pp[mi] ?? 0) <= 0) continue;
+    if (p.choiceLockedMoveIdx >= 0 && p.choiceLockedMoveIdx !== mi) continue;
+    if (p.encoreTurns > 0 && p.encoreMoveIdx >= 0 && p.encoreMoveIdx !== mi) continue;
+    if (p.disabledTurns > 0 && p.disabledMoveIdx === mi) continue;
+
+    const mv = moves[mi];
+    if (mv.category === 'Status') continue;
+
+    const {type: moveType} = resolveMoveType(ctx, state, atk.sideIdx, atk.pokeIdx, mv);
+    let effPrio = mv.priority;
+    if (atk.abActive && atk.ab.galeWings && moveType === 'Flying' && expectedHp(p) >= atk.maxhp) {
+      effPrio += 1;
+    }
+    if (mv.specialKind === 'grassy-glide' && terrain === 'grassy' && atk.grounded) {
+      effPrio += 1;
+    }
+
+    const isSpreadMove = mv.target === 'allAdjacentFoes' || mv.target === 'allAdjacent';
+    const isSpreadContext = isSpreadMove && (aliveDefActiveCount > 1 || (mv.target === 'allAdjacent' && aliveAtkPartner));
+    const acc = computeEffectiveAccuracy(mv, atk.ab, atk.abActive, weather);
+    const hitCount = computeEffectiveHitCount(mv, atk.ab, atk.abActive);
+    const {dmgFrac} = estimateSingleDamagingMoveVsSnapshot(
+      ctx,
+      state,
+      atk.sideIdx,
+      atk.pokeIdx,
+      atk.sp,
+      p,
+      atk.ab,
+      atk.abActive,
+      expectedHp(p),
+      def,
+      mv,
+      moveType,
+      effPrio,
+      acc,
+      hitCount,
+      isSpreadContext,
+      terrain
+    );
+    if (dmgFrac > maxDmg) maxDmg = dmgFrac;
+    if (effPrio > 0 && dmgFrac > maxPrioDmg) maxPrioDmg = dmgFrac;
+  }
+
+  return {maxDmg, maxPrioDmg};
+}
+
+function encodeMonMatchupFeatures(
+  out: Float32Array,
+  offset: number,
+  mon: MonSnapshot,
+  oppView: SideMatchupView,
+  offDmgMat: Float64Array,
+  incDmgMat: Float64Array,
+  incPrioMat: Float64Array
+): number {
+  let o = offset;
+  if (!mon.alive) {
+    // Already zero-initialized in Float32Array
+    return 0;
+  }
+
+  const mIdx = mon.orderIdx;
+  const opp0 = oppView.activeSlots[0] ?? null;
+  const opp1 = oppView.activeSlots[1] ?? null;
+  const offDmg0 = opp0 ? offDmgMat[mIdx * 4 + opp0.orderIdx] : 0;
+  const offDmg1 = opp1 ? offDmgMat[mIdx * 4 + opp1.orderIdx] : 0;
+
+  const moldBreaker = mon.abActive && !!mon.ab.moldBreaker;
+  const capFor = (t: MonSnapshot | null): number => {
+    if (!t) return 1;
+    const blocked = t.hasSashAtFullHp || (!moldBreaker && (t.hasSturdyAtFullHp || t.hasDisguise));
+    return blocked ? 0.85 : 1;
+  };
+  const ohkoThreat = Math.max(
+    opp0 ? Math.min(capFor(opp0), clamp01(offDmg0)) : 0,
+    opp1 ? Math.min(capFor(opp1), clamp01(offDmg1)) : 0
+  );
+
+  const incDmg0 = opp0 ? incDmgMat[opp0.orderIdx * 4 + mIdx] : 0;
+  const incDmg1 = opp1 ? incDmgMat[opp1.orderIdx * 4 + mIdx] : 0;
+  const incCombined = clamp(incDmg0 + incDmg1, 0, 2.0) / 2.0;
+  const incPrio = Math.max(
+    opp0 ? incPrioMat[opp0.orderIdx * 4 + mIdx] : 0,
+    opp1 ? incPrioMat[opp1.orderIdx * 4 + mIdx] : 0
+  );
+
+  let outspedActive = 0;
+  let activeCount = 0;
+  for (let sl = 0; sl < oppView.activeSlots.length; sl++) {
+    const opp = oppView.activeSlots[sl];
+    if (!opp) continue;
+    activeCount++;
+    if (mon.speed > opp.speed) outspedActive++;
+  }
+  const outspeedsOppActiveFrac = activeCount > 0 ? outspedActive / activeCount : 0;
+
+  let offBenchMax = 0;
+  let offBenchSum = 0;
+  let incBenchMax = 0;
+  const benchLen = oppView.benchMons.length;
+  for (let bi = 0; bi < benchLen; bi++) {
+    const ob = oppView.benchMons[bi];
+    const od = offDmgMat[mIdx * 4 + ob.orderIdx];
+    const id = incDmgMat[ob.orderIdx * 4 + mIdx];
+    if (od > offBenchMax) offBenchMax = od;
+    offBenchSum += od;
+    if (id > incBenchMax) incBenchMax = id;
+  }
+  const offBenchMean = benchLen > 0 ? offBenchSum / benchLen : 0;
+
+  let outspedTeam = 0;
+  const aliveLen = oppView.aliveMons.length;
+  for (let ai = 0; ai < aliveLen; ai++) {
+    if (mon.speed > oppView.aliveMons[ai].speed) outspedTeam++;
+  }
+  const outspeedsOppTeamFrac = aliveLen > 0 ? outspedTeam / aliveLen : 0;
+
+  out[o++] = offDmg0;
+  out[o++] = offDmg1;
+  out[o++] = ohkoThreat;
+  out[o++] = incDmg0;
+  out[o++] = incDmg1;
+  out[o++] = incCombined;
+  out[o++] = incPrio;
+  out[o++] = outspeedsOppActiveFrac;
+  out[o++] = offBenchMax;
+  out[o++] = offBenchMean;
+  out[o++] = incBenchMax;
+  out[o++] = outspeedsOppTeamFrac;
+
+  return incCombined;
+}
+
+function buildTeamMatchupContext(
+  ctx: StaticBattleContext,
+  state: DynamicState,
+  sideIdx: 0 | 1,
+  oppSide: 0 | 1,
+  ownOrder: readonly number[],
+  foeOrder: readonly number[]
+): TeamMatchupContext {
+  const own = buildSideMatchupView(ctx, state, sideIdx, ownOrder);
+  const foe = buildSideMatchupView(ctx, state, oppSide, foeOrder);
+  const ownToFoeDmg = new Float64Array(16);
+  const ownToFoePrio = new Float64Array(16);
+  const foeToOwnDmg = new Float64Array(16);
+  const foeToOwnPrio = new Float64Array(16);
+  const weather = effectiveFieldWeather(ctx, state);
+  const terrain = state.field.terrain;
+  const ownPartnerAlive = own.aliveActiveCount > 1;
+  const foePartnerAlive = foe.aliveActiveCount > 1;
+
+  for (let i = 0; i < own.mons.length; i++) {
+    const om = own.mons[i];
+    for (let j = 0; j < foe.mons.length; j++) {
+      const fm = foe.mons[j];
+      const o2f = computePairMaxAndPriorityDamage(
+        ctx, state, om, fm, foe.aliveActiveCount, ownPartnerAlive, weather, terrain
+      );
+      ownToFoeDmg[i * 4 + j] = o2f.maxDmg;
+      ownToFoePrio[i * 4 + j] = o2f.maxPrioDmg;
+
+      const f2o = computePairMaxAndPriorityDamage(
+        ctx, state, fm, om, own.aliveActiveCount, foePartnerAlive, weather, terrain
+      );
+      foeToOwnDmg[j * 4 + i] = f2o.maxDmg;
+      foeToOwnPrio[j * 4 + i] = f2o.maxPrioDmg;
+    }
+  }
+
+  return {
+    own,
+    foe,
+    ownToFoeDmg,
+    ownToFoePrio,
+    foeToOwnDmg,
+    foeToOwnPrio,
+    ownIncCombinedThreatByPokeIdx: new Float64Array(state.sides[sideIdx].pokemon.length),
+  };
 }
 
 function isAllyVulnerableToSpread(
@@ -1756,26 +2240,45 @@ export function extractBattleFeatures(
   const oppSide: 0 | 1 = sideIdx === 0 ? 1 : 0;
   const entities = new Float32Array(ENTITY_COUNT * ENTITY_FEATURE_DIM);
 
-  // Tokens 0..3: Own side Pokemon (active slots first, then bench)
   const ownOrder = orderedTeamIndices(state, sideIdx);
-  for (let i = 0; i < ownOrder.length && i < 4; i++) {
-    const pokeIdx = ownOrder[i];
-    const activeSlot = state.sides[sideIdx].active.indexOf(pokeIdx);
+  const foeOrder = orderedTeamIndices(state, oppSide);
+  const matchup = buildTeamMatchupContext(ctx, state, sideIdx, oppSide, ownOrder, foeOrder);
+
+  // Tokens 0..3: Own side Pokemon (active slots first, then bench)
+  for (let i = 0; i < matchup.own.mons.length; i++) {
+    const mon = matchup.own.mons[i];
     const off = i * ENTITY_FEATURE_DIM;
-    encodePokemonToken(entities, off, ctx, state, sideIdx, pokeIdx, activeSlot);
+    encodePokemonToken(entities, off, ctx, state, sideIdx, mon.pokeIdx, mon.activeSlot);
     entities[off + 1] = 1; // isOwn
     entities[off + 2] = 0; // isFoe
+    const incCombined = encodeMonMatchupFeatures(
+      entities,
+      off + MATCHUP_OFFSET,
+      mon,
+      matchup.foe,
+      matchup.ownToFoeDmg,
+      matchup.foeToOwnDmg,
+      matchup.foeToOwnPrio
+    );
+    matchup.ownIncCombinedThreatByPokeIdx[mon.pokeIdx] = incCombined;
   }
 
   // Tokens 4..7: Opponent side Pokemon (active slots first, then bench)
-  const foeOrder = orderedTeamIndices(state, oppSide);
-  for (let i = 0; i < foeOrder.length && i < 4; i++) {
-    const pokeIdx = foeOrder[i];
-    const activeSlot = state.sides[oppSide].active.indexOf(pokeIdx);
+  for (let i = 0; i < matchup.foe.mons.length; i++) {
+    const mon = matchup.foe.mons[i];
     const off = (4 + i) * ENTITY_FEATURE_DIM;
-    encodePokemonToken(entities, off, ctx, state, oppSide, pokeIdx, activeSlot);
+    encodePokemonToken(entities, off, ctx, state, oppSide, mon.pokeIdx, mon.activeSlot);
     entities[off + 1] = 0; // isOwn
     entities[off + 2] = 1; // isFoe
+    encodeMonMatchupFeatures(
+      entities,
+      off + MATCHUP_OFFSET,
+      mon,
+      matchup.own,
+      matchup.foeToOwnDmg,
+      matchup.ownToFoeDmg,
+      matchup.ownToFoePrio
+    );
   }
 
   // Token 8: Global field token
@@ -1795,13 +2298,13 @@ export function extractBattleFeatures(
     };
   }
 
-  const {foeSlots, aliveFoeCount} = buildFoeSnapshots(ctx, state, oppSide);
+  const aliveFoeCount = matchup.foe.aliveActiveCount;
   const slotEvalCache = new Map<string, SlotEvalResult>();
   const getSlotEval = (act: SlotAction): SlotEvalResult => {
     const k = slotActionCacheKey(act);
     let cached = slotEvalCache.get(k);
     if (!cached) {
-      cached = evaluateSlotAction(ctx, state, sideIdx, act, foeSlots, aliveFoeCount);
+      cached = evaluateSlotAction(ctx, state, sideIdx, act, matchup);
       slotEvalCache.set(k, cached);
     }
     return cached;

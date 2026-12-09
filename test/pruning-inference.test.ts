@@ -18,10 +18,12 @@ import {
   extractReplayTurnStates,
   formatPhase1Report,
   loadFloat32PrunerFromFile,
+  rerankWithSlotDiversity,
   runPhase1Evaluation,
   type ExtractedFeatures,
   type PrunerWeightManifest,
 } from '../src/pruning';
+import type {SideAction} from '../src/engine/types';
 
 const EVAL_SCRIPT_PATH = path.resolve(__dirname, '../../scripts/pruning-phase1-eval.mjs');
 
@@ -555,4 +557,78 @@ test('latency micro-benchmark: 150-action Tier-1 (D=96, H=4, F=192, P=32) state 
   );
   assert.ok(p50Ms < 1.5, `Expected p50 < 1.5ms on 150 actions, got ${p50Ms.toFixed(3)}ms`);
   assert.ok(meanMs < 1.5, `Expected mean < 1.5ms on 150 actions, got ${meanMs.toFixed(3)}ms`);
+});
+
+test('rerankWithSlotDiversity breaks single-slot flooding and leaves <=16 or 1-slot turns untouched', () => {
+  const mkMove = (slot: number, moveIndex: number, targetSlot = 0): SideAction[number] => ({
+    kind: 'move',
+    slot,
+    moveIndex,
+    targetSide: 1,
+    targetSlot,
+  });
+
+  // 1. Small endgame (<= 16 actions) -> untouched even if flooded
+  const small16: SideAction[] = [];
+  for (let i = 0; i < 8; i++) {
+    small16.push([mkMove(0, 0, 0), mkMove(1, i % 4, Math.floor(i / 4))]);
+  }
+  for (let i = 0; i < 8; i++) {
+    small16.push([mkMove(0, 1, 0), mkMove(1, i % 4, Math.floor(i / 4))]);
+  }
+  assert.equal(small16.length, 16);
+  const resSmall = rerankWithSlotDiversity(small16, {maxPerSlot: 3, topWindow: 24});
+  assert.deepEqual(resSmall, small16);
+
+  // 2. 1-slot turn (> 16 singles actions or doubles with slot 1 always pass) -> untouched
+  const oneSlotSingles: SideAction[] = Array.from({length: 20}, (_, i) => [mkMove(0, i, 0)]);
+  assert.deepEqual(rerankWithSlotDiversity(oneSlotSingles), oneSlotSingles);
+  const oneSlotDoublesPass: SideAction[] = Array.from({length: 20}, (_, i) => [
+    mkMove(0, i, 0),
+    {kind: 'pass', slot: 1},
+  ]);
+  assert.deepEqual(rerankWithSlotDiversity(oneSlotDoublesPass), oneSlotDoublesPass);
+
+  // 3. 2-slot flooding: top 8 all share slot0 moveIndex=0, followed by slot0 moveIndex=1..8 across 8 rotated distinct slot1 targets
+  const flooded: SideAction[] = [];
+  for (let j = 0; j < 8; j++) {
+    flooded.push([mkMove(0, 0, 0), mkMove(1, j % 4, Math.floor(j / 4))]);
+  }
+  for (let s0 = 1; s0 <= 8; s0++) {
+    for (let k = 0; k < 8; k++) {
+      const j = (k + s0) % 8;
+      flooded.push([mkMove(0, s0, 0), mkMove(1, j % 4, Math.floor(j / 4))]);
+    }
+  }
+  assert.equal(flooded.length, 72);
+
+  const reranked = rerankWithSlotDiversity(flooded, {maxPerSlot: 3, topWindow: 24});
+  assert.equal(reranked.length, flooded.length);
+
+  // Top 3 original flooded items stay at positions 0..2
+  assert.deepEqual(reranked.slice(0, 3), flooded.slice(0, 3));
+
+  // Within top 24, no individual slot0 or slot1 action appears more than 3 times
+  const counts0 = new Map<string, number>();
+  const counts1 = new Map<string, number>();
+  for (let i = 0; i < 24; i++) {
+    const a0 = reranked[i][0] as {moveIndex: number; targetSlot: number};
+    const a1 = reranked[i][1] as {moveIndex: number; targetSlot: number};
+    const k0 = `${a0.moveIndex}:${a0.targetSlot}`;
+    const k1 = `${a1.moveIndex}:${a1.targetSlot}`;
+    counts0.set(k0, (counts0.get(k0) ?? 0) + 1);
+    counts1.set(k1, (counts1.get(k1) ?? 0) + 1);
+    assert.ok(counts0.get(k0)! <= 3, `slot0 ${k0} exceeded maxPerSlot in topWindow`);
+    assert.ok(counts1.get(k1)! <= 3, `slot1 ${k1} exceeded maxPerSlot in topWindow`);
+  }
+
+  // Diverse slot0 actions (moveIndex 1, 2, 3...) were pulled into top 24
+  const distinctSlot0Top24 = new Set(reranked.slice(0, 24).map(sa => (sa[0] as {moveIndex: number}).moveIndex));
+  assert.ok(distinctSlot0Top24.size >= 4, `Expected >=4 distinct slot0 moves in top24, got ${distinctSlot0Top24.size}`);
+
+  // Deferred flooded items (indices 3..7 of flooded) appear after topWindow in original score order
+  const deferredSlot0Zero = reranked
+    .slice(24)
+    .filter(sa => sa[0].kind === 'move' && sa[0].moveIndex === 0);
+  assert.deepEqual(deferredSlot0Zero, flooded.slice(3, 8));
 });
