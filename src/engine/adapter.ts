@@ -4,8 +4,10 @@ import type {
   JointMonoPpSignature,
   MonotoneBoxOutcome,
   MonotoneSignature,
+  NodeOrderingPrior,
   ProtectContractionInfo,
 } from '../bounded-solver';
+import {GpuDoublesRolloutOracle} from '../gpu/doubles-rollout-gpu';
 import type {Action, Outcome} from '../types';
 import {canRunInEngine, compileContextFromBattle} from './context';
 import {
@@ -57,6 +59,26 @@ export interface EngineAdapterOptions {
   hpOutputMode?: HpOutputMode;
   /** Enable sound progressive tail deferral cursor for BoundedSolver (default true). */
   progressive?: boolean;
+  /** Enable opt-in Apple Metal GPU rollout + approximate Nash lossless ordering prior (default false). */
+  gpuOrderingPrior?: boolean;
+  /** GPU rollout samples per matrix cell when gpuOrderingPrior is enabled (default 4). */
+  gpuRolloutsPerCell?: number;
+  /** GPU rollout horizon in turns when gpuOrderingPrior is enabled (default 5). */
+  gpuHorizonTurns?: number;
+  /** GPU PCFR+ iterations when gpuOrderingPrior is enabled (default 64). */
+  gpuPcfrIterations?: number;
+}
+
+let sharedGpuDoublesOracle: GpuDoublesRolloutOracle | null | undefined;
+
+function getSharedGpuDoublesOracle(): GpuDoublesRolloutOracle | null {
+  if (sharedGpuDoublesOracle !== undefined) return sharedGpuDoublesOracle;
+  try {
+    sharedGpuDoublesOracle = new GpuDoublesRolloutOracle();
+  } catch {
+    sharedGpuDoublesOracle = null;
+  }
+  return sharedGpuDoublesOracle;
 }
 
 function allStaticAbilities(sp: StaticPokemonData): CompiledAbilitySpec[] {
@@ -2380,6 +2402,40 @@ export function createEngineBoundedAdapter(
       }
     : undefined;
 
+  const gpuOracle = options.gpuOrderingPrior ? getSharedGpuDoublesOracle() : null;
+  const gpuRolloutsPerCell = options.gpuRolloutsPerCell ?? 4;
+  const gpuHorizonTurns = options.gpuHorizonTurns ?? 5;
+  const gpuPcfrIterations = options.gpuPcfrIterations ?? 64;
+
+  const getOrderingPrior = gpuOracle
+    ? (
+        state: DynamicState,
+        actions1: readonly any[],
+        actions2: readonly any[],
+      ): NodeOrderingPrior | null => {
+        const m = actions1.length;
+        const n = actions2.length;
+        if (m < 2 || n < 2 || m > 256 || n > 256 || state.phase.kind !== 'turn') return null;
+        const sa1: SideAction[] = new Array(m);
+        for (let i = 0; i < m; i++) {
+          const sa = actions1[i]?.sideAction;
+          if (!sa) return null;
+          sa1[i] = sa;
+        }
+        const sa2: SideAction[] = new Array(n);
+        for (let j = 0; j < n; j++) {
+          const sa = actions2[j]?.sideAction;
+          if (!sa) return null;
+          sa2[j] = sa;
+        }
+        return gpuOracle.computeOrderingPrior(ctx, state, sa1, sa2, {
+          rolloutsPerCell: gpuRolloutsPerCell,
+          horizonTurns: gpuHorizonTurns,
+          pcfrIterations: gpuPcfrIterations,
+        });
+      }
+    : undefined;
+
   const adapter: BoundedAdapter = {
     snapshotBattle(battleOrState: Battle | DynamicState): DynamicState {
       return isDynamicState(battleOrState) ? battleOrState : stateFromBattle(ctx, battleOrState);
@@ -2395,6 +2451,7 @@ export function createEngineBoundedAdapter(
     ppSignature,
     jointMonoPpSignature,
     protectContractionInfo,
+    ...(getOrderingPrior ? {getOrderingPrior} : {}),
     terminalUtility(state: DynamicState): number | null {
       return terminalUtilityFromState(state);
     },

@@ -20,6 +20,7 @@ function parseArgs(argv) {
     filter: '',
     includeForfeit: false,
     profile: false,
+    gpuPrior: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -30,6 +31,7 @@ function parseArgs(argv) {
     else if (a === '--filter' && argv[i + 1]) opts.filter = argv[++i];
     else if (a === '--include-forfeit') opts.includeForfeit = true;
     else if (a === '--profile') opts.profile = true;
+    else if (a === '--gpu-prior') opts.gpuPrior = true;
   }
   return opts;
 }
@@ -476,7 +478,7 @@ function main() {
     if (opts.limit > 0 && cases.length >= opts.limit) break;
   }
 
-  console.log(`VGC <=3v3 Endgame Benchmark | rem=${opts.rem} | maxSearchMs=${opts.maxMs} | tol=${opts.tol} | cases=${cases.length}`);
+  console.log(`VGC <=3v3 Endgame Benchmark | rem=${opts.rem} | maxSearchMs=${opts.maxMs} | tol=${opts.tol} | gpuPrior=${opts.gpuPrior} | cases=${cases.length}`);
   console.log('─'.repeat(118));
   console.log(
     'ID'.padEnd(12),
@@ -497,6 +499,8 @@ function main() {
 
   let convergedCount = 0;
   let totalSearchMs = 0;
+  let totalGpuCalls = 0;
+  let totalGpuMs = 0;
   const byShape = new Map();
 
   for (const c of cases) {
@@ -509,6 +513,7 @@ function main() {
       engine: 'compact',
       tolerance: opts.tol,
       maxSearchMs: opts.maxMs,
+      gpuOrderingPrior: opts.gpuPrior,
     });
     const t0 = performance.now();
     const res = solver.solve(c.battle);
@@ -516,6 +521,8 @@ function main() {
 
     if (res.converged) convergedCount++;
     totalSearchMs += res.stats.searchMs;
+    totalGpuCalls += res.stats.gpuPriorCalls || 0;
+    totalGpuMs += res.stats.gpuPriorMs || 0;
     const width = res.upperBound - res.lowerBound;
     const sStat = byShape.get(c.shape) || {total: 0, conv: 0, sumWidth: 0, sumMs: 0};
     sStat.total++;
@@ -570,14 +577,15 @@ function main() {
         }
         if (exp > 0) colBest.push({j, name: root.actions2[j].name, exp, minU, maxU});
       }
-      console.log(`   DIAG: rootExp=${expRoot}/${m * n} tight=${tightRoot} win=${winRoot} loss=${lossRoot} equivFill=${res.stats.equivCellsFilled || 0} protCont=${res.stats.protectContractions || 0} ppHits=${res.stats.ppCacheHits} monoUpd=${res.stats.monotoneUpdates} ppUpd=${res.stats.ppBoundUpdates} boxSplits=${res.stats.boxSplits} matSolves=${res.stats.matrixSolves}`);
+      console.log(`   DIAG: rootExp=${expRoot}/${m * n} tight=${tightRoot} win=${winRoot} loss=${lossRoot} equivFill=${res.stats.equivCellsFilled || 0} protCont=${res.stats.protectContractions || 0} ppHits=${res.stats.ppCacheHits} monoUpd=${res.stats.monotoneUpdates} ppUpd=${res.stats.ppBoundUpdates} boxSplits=${res.stats.boxSplits} matSolves=${res.stats.matrixSolves} gpuCalls=${res.stats.gpuPriorCalls || 0} gpuMs=${(res.stats.gpuPriorMs || 0).toFixed(1)}`);
       console.log('   Rows:', rowBest.sort((a, b) => b.exp - a.exp).slice(0, 4).map(r => `[${r.i}]${r.name}(e=${r.exp},L=${r.minL.toFixed(2)}..${r.maxL.toFixed(2)},U=${r.minU.toFixed(2)}..${r.maxU.toFixed(2)})`).join(' | '));
       console.log('   Cols:', colBest.sort((a, b) => b.exp - a.exp).slice(0, 4).map(r => `[${r.j}]${r.name}(e=${r.exp},U=${r.minU.toFixed(2)}..${r.maxU.toFixed(2)})`).join(' | '));
     }
   }
 
   console.log('─'.repeat(118));
-  console.log(`Summary: ${convergedCount}/${cases.length} converged | totalSearchMs=${(totalSearchMs / 1000).toFixed(2)}s`);
+  const gpuNote = opts.gpuPrior ? ` | gpuPrior=${totalGpuCalls} calls (${totalGpuMs.toFixed(1)}ms)` : '';
+  console.log(`Summary: ${convergedCount}/${cases.length} converged | totalSearchMs=${(totalSearchMs / 1000).toFixed(2)}s${gpuNote}`);
   for (const [shape, s] of [...byShape.entries()].sort()) {
     console.log(`  ${shape}: ${s.conv}/${s.total} converged | avgWidth=${(s.sumWidth / s.total).toFixed(4)} | avgSearchMs=${(s.sumMs / s.total).toFixed(1)}ms`);
   }
