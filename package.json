@@ -6,6 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "build": "tsc",
+    "build:native": "node scripts/build-native.mjs",
     "build:metal": "node scripts/build-metal.mjs",
     "bench:gpu": "npm run build && npm run build:metal && node scripts/bench-gpu-poc.mjs",
     "typecheck": "tsc --noEmit",

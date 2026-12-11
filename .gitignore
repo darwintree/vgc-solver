@@ -2,6 +2,7 @@ node_modules/
 npm-debug.log*
 .git-root/
 dist/
+native/vgc-core/target/
 .pruning-cache/
 ml/.venv/
 ml/__pycache__/
