@@ -10,6 +10,7 @@
 - 修改求解器或转移层前，读 [架构与边界](docs/architecture.md)，再沿实际调用路径检查相关实现。
 - 新增或修改 fixture 时，读 [测试局面](docs/cases.md)，确认 HP、招式、原生 PP 和伤害条件。
 - 修改有界搜索时，读 [区间语义与算法](docs/optimization-techniques/bounded-search.md)，区分 exact 合同与 bounded 证书。
+- 做博弈论推演、行动剪枝或 Double-Oracle 正确性论证前，读 [博弈论与有界证明引理库](docs/game-theory-lemmas.md)（引理 `L1`–`L8`）。
 - 做性能工作时，读 [benchmark 指南](docs/benchmarking.md)，按其中口径复现；已知未收敛局面也记录在那里。
 - 了解已采用的优化时，读 [优化技术](docs/optimization-techniques/README.md)，再查对应实现；查实验结果与历史取舍时，读 [优化记录](docs/optimization-records/README.md)。历史 trace 的目标、截止时间和代理分工不是当前任务指令。
 

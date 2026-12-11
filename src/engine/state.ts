@@ -988,10 +988,97 @@ export function canonicalStateKey(
   return out;
 }
 
+// Reusable flat scratch buffers for zero-Map HP distribution normalization.
+const HP_SCRATCH_CAP = 1024;
+const hpScratchProb = new Float64Array(HP_SCRATCH_CAP);
+const hpScratchIdx = new Int32Array(HP_SCRATCH_CAP);
+
 export function setNormalizedHpDist(p: PokemonState, entries: HpEntry[]): void {
-  const byHp = new Map<number, number>();
+  const len = entries.length;
+  if (len === 0) {
+    p.hp = 0;
+    p.hpDist = null;
+    p.fainted = true;
+    return;
+  }
+  if (len === 1) {
+    const e0 = entries[0];
+    if (e0.prob <= EPS) {
+      p.hp = 0;
+      p.hpDist = null;
+      p.fainted = true;
+      return;
+    }
+    const hp = e0.hp < 0 ? 0 : e0.hp;
+    p.hp = hp;
+    p.hpDist = null;
+    p.fainted = hp <= 0;
+    return;
+  }
+
+  // Fast path when all HP values are non-negative integers < HP_SCRATCH_CAP (true for all Pokémon HP).
   let total = 0;
-  for (const e of entries) {
+  let count = 0;
+  let overflow = false;
+  for (let i = 0; i < len; i++) {
+    const e = entries[i];
+    if (e.prob <= EPS) continue;
+    const clamped = e.hp < 0 ? 0 : e.hp;
+    if (clamped >= HP_SCRATCH_CAP || (clamped | 0) !== clamped) {
+      overflow = true;
+      break;
+    }
+    if (hpScratchProb[clamped] === 0) {
+      hpScratchIdx[count++] = clamped;
+    }
+    hpScratchProb[clamped] += e.prob;
+    total += e.prob;
+  }
+
+  if (!overflow) {
+    if (count === 0 || total <= EPS) {
+      for (let i = 0; i < count; i++) hpScratchProb[hpScratchIdx[i]] = 0;
+      p.hp = 0;
+      p.hpDist = null;
+      p.fainted = true;
+      return;
+    }
+    if (count === 1) {
+      const hp = hpScratchIdx[0];
+      hpScratchProb[hp] = 0;
+      p.hp = hp;
+      p.hpDist = null;
+      p.fainted = hp <= 0;
+      return;
+    }
+    // Insertion sort small count (typically 2..16 unique HP values)
+    for (let i = 1; i < count; i++) {
+      const key = hpScratchIdx[i];
+      let j = i - 1;
+      while (j >= 0 && hpScratchIdx[j] > key) {
+        hpScratchIdx[j + 1] = hpScratchIdx[j];
+        j--;
+      }
+      hpScratchIdx[j + 1] = key;
+    }
+    const dist = new Array<HpEntry>(count);
+    for (let i = 0; i < count; i++) {
+      const hp = hpScratchIdx[i];
+      dist[i] = {hp, prob: hpScratchProb[hp] / total};
+      hpScratchProb[hp] = 0;
+    }
+    p.hp = dist[0].hp;
+    p.hpDist = dist;
+    p.fainted = false;
+    return;
+  }
+
+  // Clear partial scratch entries before falling back to Map for unusual HP >= 1024
+  for (let i = 0; i < count; i++) hpScratchProb[hpScratchIdx[i]] = 0;
+  const byHp = new Map<number, number>();
+  total = 0;
+  for (let i = 0; i < len; i++) {
+    const e = entries[i];
     if (e.prob <= EPS) continue;
     const clamped = e.hp < 0 ? 0 : e.hp;
     byHp.set(clamped, (byHp.get(clamped) ?? 0) + e.prob);
@@ -1010,7 +1097,8 @@ export function setNormalizedHpDist(p: PokemonState, entries: HpEntry[]): void {
     p.fainted = p.hp <= 0;
     return;
   }
-  const dist: HpEntry[] = sorted.map(([hp, prob]) => ({hp, prob: prob / total}));
+  const invTotal = 1 / total;
+  const dist: HpEntry[] = sorted.map(([hp, prob]) => ({hp, prob: prob * invTotal}));
   p.hp = dist[0].hp;
   p.hpDist = dist;
   p.fainted = false;

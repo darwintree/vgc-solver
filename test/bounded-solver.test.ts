@@ -791,3 +791,66 @@ test('finite-horizon ppSignature reuses bounds when differing PP exceeds proof h
   assert.ok(result.stats.ppBoundUpdates > 0);
 });
 
+test('getOrderingPrior accelerates large-matrix frontier discovery and stays lossless under adversarial priors', () => {
+  const m = 16;
+  const n = 16;
+  const winRow = 15;
+  const actions1 = Array.from({length: m}, (_, i) => `r${i}`);
+  const actions2 = Array.from({length: n}, (_, j) => `c${j}`);
+  // Row 15 wins (+1) against every column; every other row loses (-1) against column 15 and +0.2 otherwise.
+  const payoffOf = (i: number, j: number) => (i === winRow ? 1 : j === 15 ? -1 : 0.2);
+
+  const makeAdapter = (priorMode: 'none' | 'accurate' | 'adversarial'): any => ({
+    snapshotBattle: (s: string) => s,
+    restoreBattle: (s: string) => s,
+    stateKey: (s: string) => s,
+    terminalUtility: () => null,
+    legalActions: (_s: string, side: number) => (side === 0 ? actions1 : actions2),
+    enumerateTurn(_s: string, p1: string, p2: string) {
+      const i = Number(p1.slice(1));
+      const j = Number(p2.slice(1));
+      return {outcomes: [{utility: payoffOf(i, j), probability: 1}], complete: true};
+    },
+    ...(priorMode === 'none'
+      ? {}
+      : {
+          getOrderingPrior: () => {
+            const payoff = new Float32Array(m * n);
+            const rowPrior = new Float32Array(m);
+            const colPrior = new Float32Array(n);
+            const p1Strategy = new Float32Array(m);
+            const p2Strategy = new Float32Array(n);
+            const sign = priorMode === 'accurate' ? 1 : -1;
+            for (let i = 0; i < m; i++) {
+              rowPrior[i] = sign * (i === winRow ? 1 : -0.5);
+              for (let j = 0; j < n; j++) {
+                payoff[i * n + j] = sign * payoffOf(i, j);
+              }
+            }
+            for (let j = 0; j < n; j++) {
+              colPrior[j] = sign * (j === 15 ? -0.5 : 0.5);
+            }
+            p1Strategy[priorMode === 'accurate' ? winRow : 0] = 1;
+            p2Strategy[priorMode === 'accurate' ? 15 : 0] = 1;
+            return {payoff, rowPrior, colPrior, p1Strategy, p2Strategy, value: sign * 0.95};
+          },
+        }),
+  });
+
+  const baseline = new BoundedSolver({adapter: makeAdapter('none'), tolerance: 0.01}).solve('root');
+  const guided = new BoundedSolver({adapter: makeAdapter('accurate'), tolerance: 0.01}).solve('root');
+  const adversarial = new BoundedSolver({adapter: makeAdapter('adversarial'), tolerance: 0.01}).solve('root');
+
+  for (const res of [baseline, guided, adversarial]) {
+    assert.equal(res.converged, true);
+    assert.ok(res.lowerBound <= 1 + 1e-9 && res.upperBound >= 1 - 1e-9, `bounds=[${res.lowerBound},${res.upperBound}]`);
+    assert.ok(Math.abs(res.value - 1) <= 0.01);
+  }
+  assert.equal(guided.stats.gpuPriorCalls, 1);
+  assert.equal(adversarial.stats.gpuPriorCalls, 1);
+  assert.ok(
+    guided.stats.expandedCells < baseline.stats.expandedCells,
+    `expected accurate prior to expand fewer cells (${guided.stats.expandedCells}) than baseline (${baseline.stats.expandedCells})`,
+  );
+  assert.equal(guided.stats.expandedCells, n, 'accurate prior should prove winning row 15 in exactly n cells');
+});

@@ -200,67 +200,130 @@ function mergeActiveBranches(
   }
   const kLen = activeList.length;
 
-  interface MergeItem {
+  // First bucket strictly by baseKey (everything except masked active HP).
+  // Singleton baseKey buckets skip all hpKeys allocation and marginal folding.
+  interface IndexedBranch {
     ab: ActiveBranch;
-    baseKey: string;
-    hpKeys: string[];
+    order: number;
   }
-
-  const exactMap = new Map<string, MergeItem>();
+  const byBase = new Map<string, IndexedBranch[]>();
   for (let i = 0; i < batch.length; i++) {
     const ab = batch[i];
     if (ab.probability <= EPS) continue;
     const baseKey = midTurnBranchKey(ctx, ab, activeMaskBits);
-    const hpKeys = new Array<string>(kLen);
-    let fullKey = baseKey;
-    if (ab.state.phase.kind !== 'ended') {
+    const list = byBase.get(baseKey);
+    if (list) list.push({ab, order: i});
+    else byBase.set(baseKey, [{ab, order: i}]);
+  }
+
+  interface MergeItem {
+    ab: ActiveBranch;
+    order: number;
+    hpKeys: string[];
+  }
+
+  const outIndexed: IndexedBranch[] = [];
+  let needsOrderSort = false;
+  for (const bucket of byBase.values()) {
+    if (bucket.length === 1) {
+      outIndexed.push(bucket[0]);
+      continue;
+    }
+    if (bucket[0].ab.state.phase.kind === 'ended' || kLen === 0) {
+      const first = bucket[0];
+      for (let i = 1; i < bucket.length; i++) {
+        first.ab.probability += bucket[i].ab.probability;
+      }
+      stats.merges += bucket.length - 1;
+      outIndexed.push(first);
+      continue;
+    }
+
+    // Exact dedup within this shared-baseKey bucket using only short HP keys.
+    const exactMap = new Map<string, MergeItem>();
+    for (let i = 0; i < bucket.length; i++) {
+      const {ab, order} = bucket[i];
+      const hpKeys = new Array<string>(kLen);
+      let fullHpKey = '';
       for (let k = 0; k < kLen; k++) {
         const hk = pokeHpKeyStr(ab.state, activeList[k].side, activeList[k].idx);
         hpKeys[k] = hk;
-        fullKey += '|' + hk;
+        fullHpKey = k === 0 ? hk : `${fullHpKey}|${hk}`;
       }
-    } else {
-      for (let k = 0; k < kLen; k++) hpKeys[k] = '';
+      const existing = exactMap.get(fullHpKey);
+      if (existing) {
+        existing.ab.probability += ab.probability;
+        stats.merges++;
+      } else {
+        exactMap.set(fullHpKey, {ab, order, hpKeys});
+      }
     }
-    const existing = exactMap.get(fullKey);
-    if (existing) {
-      existing.ab.probability += ab.probability;
-      stats.merges++;
-    } else {
-      exactMap.set(fullKey, {ab, baseKey, hpKeys});
-    }
-  }
 
-  let items = [...exactMap.values()];
-  if (items.length > 1 && kLen > 0) {
-    // Exact single-Pokemon marginal HP folding using precomputed baseKey + hpKeys.
+    let items = [...exactMap.values()];
+    if (items.length === 1) {
+      outIndexed.push({ab: items[0].ab, order: items[0].order});
+      continue;
+    }
+
+    // Fast path for 2-item bucket (common crit/miss/secondary pair): zero Map allocation.
+    if (items.length === 2) {
+      const a = items[0];
+      const b = items[1];
+      let diffK = -1;
+      let diffCount = 0;
+      for (let k = 0; k < kLen; k++) {
+        if (a.hpKeys[k] !== b.hpKeys[k]) {
+          diffK = k;
+          diffCount++;
+          if (diffCount > 1) break;
+        }
+      }
+      if (diffCount === 1) {
+        const {side, idx} = activeList[diffK];
+        const pa = a.ab.state.sides[side].pokemon[idx];
+        const pb = b.ab.state.sides[side].pokemon[idx];
+        if (pa && pb && !pa.fainted && !pb.fainted && pa.hp > 0 && pb.hp > 0) {
+          const totalProb = a.ab.probability + b.ab.probability;
+          const ea = getHpEntries(pa);
+          const eb = getHpEntries(pb);
+          const combined = new Array<HpEntry>(ea.length + eb.length);
+          let w = 0;
+          const wa = a.ab.probability / totalProb;
+          const wb = b.ab.probability / totalProb;
+          for (let j = 0; j < ea.length; j++) combined[w++] = {hp: ea[j].hp, prob: ea[j].prob * wa};
+          for (let j = 0; j < eb.length; j++) combined[w++] = {hp: eb[j].hp, prob: eb[j].prob * wb};
+          a.ab.probability = totalProb;
+          setNormalizedHpDist(pa, combined);
+          stats.merges++;
+          outIndexed.push({ab: a.ab, order: a.order});
+          continue;
+        }
+      }
+      needsOrderSort = true;
+      outIndexed.push({ab: a.ab, order: a.order}, {ab: b.ab, order: b.order});
+      continue;
+    }
+
+    // General >= 3 items within the same baseKey bucket: marginal HP folding without repeating baseKey.
     for (let k = 0; k < kLen && items.length > 1; k++) {
       const {side, idx} = activeList[k];
       const groups = new Map<string, MergeItem[]>();
       const passthrough: MergeItem[] = [];
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
-        if (it.ab.state.phase.kind === 'ended') {
-          passthrough.push(it);
-          continue;
-        }
         const p = it.ab.state.sides[side].pokemon[idx];
         if (!p || p.fainted || p.hp <= 0) {
           passthrough.push(it);
           continue;
         }
-        let gk = it.baseKey;
+        let gk = '';
         for (let j = 0; j < kLen; j++) {
-          gk += '|';
-          gk += j === k ? '*' : it.hpKeys[j];
+          if (j === k) continue;
+          gk = gk.length === 0 ? it.hpKeys[j] : `${gk}|${it.hpKeys[j]}`;
         }
-        let g = groups.get(gk);
-        if (!g) {
-          g = [it];
-          groups.set(gk, g);
-        } else {
-          g.push(it);
-        }
+        const g = groups.get(gk);
+        if (!g) groups.set(gk, [it]);
+        else g.push(it);
       }
       if (groups.size + passthrough.length === items.length) continue;
       const next: MergeItem[] = passthrough;
@@ -270,22 +333,25 @@ function mergeActiveBranches(
           continue;
         }
         let totalProb = 0;
-        const hpMap = new Map<number, number>();
+        let totalEntries = 0;
+        for (let i = 0; i < g.length; i++) {
+          totalProb += g[i].ab.probability;
+          const p = g[i].ab.state.sides[side].pokemon[idx];
+          totalEntries += p.hpDist ? p.hpDist.length : 1;
+        }
+        const combined = new Array<HpEntry>(totalEntries);
+        let w = 0;
+        const invTotal = 1 / totalProb;
         for (let i = 0; i < g.length; i++) {
           const ab = g[i].ab;
-          totalProb += ab.probability;
+          const scale = ab.probability * invTotal;
           const entries = getHpEntries(ab.state.sides[side].pokemon[idx]);
           for (let j = 0; j < entries.length; j++) {
-            const e = entries[j];
-            hpMap.set(e.hp, (hpMap.get(e.hp) ?? 0) + ab.probability * e.prob);
+            combined[w++] = {hp: entries[j].hp, prob: entries[j].prob * scale};
           }
         }
         const target = g[0];
         target.ab.probability = totalProb;
-        const combined: HpEntry[] = [];
-        for (const [hp, w] of hpMap) {
-          combined.push({hp, prob: w / totalProb});
-        }
         const tp = target.ab.state.sides[side].pokemon[idx];
         setNormalizedHpDist(tp, combined);
         target.hpKeys[k] = tp.hpDist ? hpDistKey(tp.hpDist) : String(tp.hp);
@@ -294,10 +360,16 @@ function mergeActiveBranches(
       }
       items = next;
     }
+
+    if (items.length > 1) needsOrderSort = true;
+    for (let i = 0; i < items.length; i++) outIndexed.push({ab: items[i].ab, order: items[i].order});
   }
 
-  const out = new Array<ActiveBranch>(items.length);
-  for (let i = 0; i < items.length; i++) out[i] = items[i].ab;
+  if (needsOrderSort && outIndexed.length > 1) {
+    outIndexed.sort((a, b) => a.order - b.order);
+  }
+  const out = new Array<ActiveBranch>(outIndexed.length);
+  for (let i = 0; i < outIndexed.length; i++) out[i] = outIndexed[i].ab;
   if (out.length > stats.peakBranches) stats.peakBranches = out.length;
   return out;
 }
