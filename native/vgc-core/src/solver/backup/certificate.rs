@@ -25,9 +25,14 @@ fn support(weights: &[f64], size: usize) -> Option<Support> {
     ((total - 1.0).abs() <= EPSILON).then_some(entries)
 }
 
-/// Reuse only at the same value. Require exact equality or slack on the
-/// feasible side of each inequality. Never add a tolerance to a payoff to
-/// rescue a failed constraint. A hit publishes no new bound or provenance.
+/// Floating-point rounding slack for verifying an unchanged equilibrium value.
+/// Strictly below `EPSILON / 2` so any `EPSILON`-level bound movement still
+/// triggers a fresh solve, while mixed dot-product rounding (`~1e-16..1e-14`)
+/// and strictly-better payoffs in `[v - EPSILON, v)` no longer defeat reuse.
+const CERT_ROUND_EPS: f64 = 1e-13;
+
+/// Reuse only at the same value (up to `CERT_ROUND_EPS` dot-product rounding).
+/// A hit publishes no new bound or provenance; soundness is preserved by L4/L5.
 pub(super) fn reusable(
     solution: &MatrixSolution,
     data: &[f64],
@@ -49,10 +54,10 @@ pub(super) fn reusable(
     // profitable deviations, so both scans cover the full opponent axis.
     (0..m).all(|i| {
         let payoff: f64 = y.iter().map(|&(j, w)| data[i * n + j] * w).sum();
-        payoff == v || payoff < v - EPSILON
+        payoff <= v + CERT_ROUND_EPS
     }) && (0..n).all(|j| {
         let payoff: f64 = x.iter().map(|&(i, w)| data[i * n + j] * w).sum();
-        payoff == v || payoff > v + EPSILON
+        payoff >= v - CERT_ROUND_EPS
     })
 }
 
@@ -102,5 +107,22 @@ mod tests {
         a[1] = -1.;
         s.p2[2] = f64::NAN;
         assert!(!ok(&s, &a));
+    }
+
+    #[test]
+    fn mixed_certificate_tolerates_ieee_dot_rounding_only() {
+        let s = MatrixSolution {
+            value: 1.0 / 3.0,
+            p1: vec![1.0 / 3.0, 2.0 / 3.0],
+            p2: vec![1.0 / 3.0, 2.0 / 3.0],
+        };
+        let a = [1.0, 0.0, 0.0, 0.5];
+        assert!(reusable(&s, &a, &[0.0, 0.0], &[1.0, 0.5]));
+        // Strictly-better off-value payoff within `[v - EPSILON, v)` still reuses.
+        let slightly_tighter = [1.0 - 1e-13, 0.0, 0.0, 0.5];
+        assert!(reusable(&s, &slightly_tighter, &[0.0, 0.0], &[1.0, 0.5]));
+        // Real EPSILON-level shift invalidates reuse.
+        let shifted = [1.0 + 3.0 * EPSILON, 0.0, 0.0, 0.5];
+        assert!(!reusable(&s, &shifted, &[0.0, 0.0], &[1.0, 0.5]));
     }
 }

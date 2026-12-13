@@ -619,6 +619,28 @@ pub(super) fn solve_reduced_matrix(
         validate_equilibrium(payoff, rows, cols, &pure)?;
         return Ok(pure);
     }
+    if rows == 2 && cols == 2 {
+        let (a, b, c, d) = (payoff[0], payoff[1], payoff[2], payoff[3]);
+        let denom = (a - b) - (c - d);
+        if denom.abs() > PIVOT_EPS {
+            let p1_0 = (d - c) / denom;
+            let p1_1 = (a - b) / denom;
+            let p2_0 = (d - b) / denom;
+            let p2_1 = (a - c) / denom;
+            if p1_0 > 0.0 && p1_1 > 0.0 && p2_0 > 0.0 && p2_1 > 0.0 {
+                let s1 = p1_0 + p1_1;
+                let s2 = p2_0 + p2_1;
+                let result = MatrixSolution {
+                    value: (a * d - b * c) / denom,
+                    p1: vec![p1_0 / s1, p1_1 / s1],
+                    p2: vec![p2_0 / s2, p2_1 / s2],
+                };
+                if validate_equilibrium(payoff, 2, 2, &result).is_ok() {
+                    return Ok(result);
+                }
+            }
+        }
+    }
     let mut scale = 0.0_f64;
     let mut offset = f64::INFINITY;
     for &entry in payoff {
