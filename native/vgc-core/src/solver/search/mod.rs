@@ -263,7 +263,7 @@ impl SharedSolver {
                 continue;
             };
             if let Some(lock) = parent.matrix.get() {
-                let mut matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+                let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
                 matrix.mark_group_dirty(link.group_id);
             }
             parent.mark_dirty();
@@ -324,7 +324,7 @@ impl SharedSolver {
         let mut upper_solution = None;
         let (mut lower_matrix, mut upper_matrix) = (Vec::new(), Vec::new());
         if let Some(lock) = node.matrix.get() {
-            let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let matrix = lock.read().unwrap_or_else(|e| e.into_inner());
             lower_matrix = matrix.lower_matrix.clone();
             upper_matrix = matrix.upper_matrix.clone();
             lower_solution = matrix.lower_solution.clone();

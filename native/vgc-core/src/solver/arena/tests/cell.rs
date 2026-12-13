@@ -11,11 +11,11 @@ fn matrix_groups_and_equivalence_folding() {
     assert!(!created && same == g0);
 
     assert!(matrix.fold_equivalent_cell(g0, 1, 2));
-    assert!(matrix.group(g0).coords.contains(&CellCoord {
-        i: 1,
-        j: 2,
-        probes: 0
-    }));
+    assert!(matrix
+        .group(g0)
+        .coords
+        .iter()
+        .any(|c| c.i == 1 && c.j == 2 && c.probes.load(std::sync::atomic::Ordering::Relaxed) == 0));
     assert_eq!(matrix.populated_cell_count, 2);
     assert!(!matrix.fold_equivalent_cell(g0, 1, 2));
 

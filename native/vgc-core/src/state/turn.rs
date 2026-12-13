@@ -1,4 +1,4 @@
-use super::HpDist;
+use super::{HpDist, PersistentState};
 use crate::engine::damage::{DamageCacheKey, DamageRollResult};
 use crate::engine::invariance::ActionObservation;
 use rustc_hash::FxHashMap;
@@ -56,6 +56,9 @@ pub struct TurnScratch {
     /// Per-turn damage roll cache keyed by binary `DamageCacheKey` (zero string allocations).
     pub damage_cache: FxHashMap<DamageCacheKey, DamageRollResult>,
     pub branch_probs: Vec<f64>,
+    /// Reusable state buffers for zero-allocation mid-turn branch key comparison.
+    pub mid_turn_state: PersistentState,
+    pub mid_turn_state2: PersistentState,
 }
 
 impl Default for TurnScratch {
@@ -76,6 +79,8 @@ impl TurnScratch {
             hp_dense_idx: Vec::with_capacity(32),
             damage_cache: FxHashMap::default(),
             branch_probs: Vec::with_capacity(32),
+            mid_turn_state: PersistentState::default(),
+            mid_turn_state2: PersistentState::default(),
         }
     }
 

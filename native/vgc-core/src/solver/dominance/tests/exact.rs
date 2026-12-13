@@ -1,6 +1,6 @@
 //! Exact watcher cap, interned attachment and post-lock helper tests.
 
-use std::sync::Mutex;
+use std::sync::RwLock;
 
 use super::support::*;
 use crate::solver::arena::cell::BoundedOutcome;
@@ -13,7 +13,7 @@ fn parent_with(outcomes: Vec<BoundedOutcome>) -> (ChunkedArena, NodeId, u32) {
     let mut matrix = crate::solver::arena::cell::NodeMatrix::new(1, 1);
     let (gid, _) = matrix.get_or_create_group(0, 0);
     matrix.group_mut(gid).outcomes = Some(outcomes);
-    let _ = parent.matrix.set(Mutex::new(matrix));
+    let _ = parent.matrix.set(RwLock::new(matrix));
     (arena, NodeId(0), gid)
 }
 
@@ -40,7 +40,7 @@ fn apply_exact_wakes_attaches_child_and_parent_link() {
     let lazy = BoundedOutcome::concrete_lazy(0.5, snapshot.clone(), 0);
     {
         let lock = arena.get(parent).matrix.get().unwrap();
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         m.groups[gid as usize].outcomes = Some(vec![lazy]);
     }
     let index = crate::solver::dominance::DominanceIndex::new();
@@ -50,7 +50,7 @@ fn apply_exact_wakes_attaches_child_and_parent_link() {
     let mut dirty = Vec::new();
     assert_eq!(apply_exact_wakes(&arena, &wakes, &mut dirty), 1);
     let lock = arena.get(parent).matrix.get().unwrap();
-    let m = lock.lock().unwrap();
+    let m = lock.read().unwrap();
     let outcome = &m.groups[gid as usize].outcomes.as_ref().unwrap()[0];
     assert_eq!(outcome.child, Some(NodeId(1)));
     assert!(outcome.lazy_snapshot.is_none());
@@ -66,7 +66,7 @@ fn apply_lazy_wakes_clamps_lower_against_upper() {
     bo.lazy_upper = Some(0.25);
     {
         let lock = arena.get(parent).matrix.get().unwrap();
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         m.groups[gid as usize].outcomes = Some(vec![bo]);
     }
     let wake = LazyWakeEvent {
@@ -80,7 +80,7 @@ fn apply_lazy_wakes_clamps_lower_against_upper() {
     let mut dirty = Vec::new();
     assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 1);
     let lock = arena.get(parent).matrix.get().unwrap();
-    let m = lock.lock().unwrap();
+    let m = lock.read().unwrap();
     let outcome = &m.groups[gid as usize].outcomes.as_ref().unwrap()[0];
     assert_eq!(outcome.lazy_lower, Some(0.25));
     assert_eq!(outcome.lazy_lower_depth, 3);
@@ -108,7 +108,7 @@ fn lazy_kind1_respects_no_faint_request() {
     bo.lazy_lower = Some(0.0);
     {
         let lock = arena.get(parent).matrix.get().unwrap();
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         m.groups[gid as usize].outcomes = Some(vec![bo]);
     }
     let mut wake = event(1);
@@ -132,7 +132,7 @@ fn lazy_kind1_respects_no_drain_request() {
     bo.lazy_lower = Some(0.0);
     {
         let lock = arena.get(parent).matrix.get().unwrap();
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         m.groups[gid as usize].outcomes = Some(vec![bo]);
     }
     let mut dirty = Vec::new();
@@ -152,7 +152,7 @@ fn apply_exact_wakes_for_kind2_sets_upper_child() {
     bo.lazy_upper_snapshot = Some(std::sync::Arc::new(state(90, [16, 16, 16, 16])));
     {
         let lock = arena.get(parent).matrix.get().unwrap();
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         m.groups[gid as usize].outcomes = Some(vec![bo]);
     }
     let index = crate::solver::dominance::DominanceIndex::new();
@@ -173,7 +173,7 @@ fn apply_exact_wakes_for_kind2_sets_upper_child() {
     let mut dirty = Vec::new();
     assert_eq!(apply_exact_wakes(&arena, &wakes, &mut dirty), 1);
     let lock = arena.get(parent).matrix.get().unwrap();
-    let m = lock.lock().unwrap();
+    let m = lock.read().unwrap();
     let outcome = &m.groups[gid as usize].outcomes.as_ref().unwrap()[0];
     assert_eq!(outcome.upper_child, Some(NodeId(1)));
     assert!(outcome.lazy_upper_snapshot.is_none());

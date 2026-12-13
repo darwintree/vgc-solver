@@ -362,7 +362,64 @@ pub struct PersistentState {
     pub phase: BattlePhase,
 }
 
+impl SideState {
+    /// Copies `src` into `self` while reusing `self.pokemon`'s heap buffer.
+    #[inline]
+    pub fn copy_from(&mut self, src: &Self) {
+        let Self {
+            active_len,
+            active,
+            mega_used,
+            stealth_rock,
+            spikes,
+            toxic_spikes,
+            sticky_web,
+            tailwind_turns,
+            reflect_turns,
+            light_screen_turns,
+            aurora_veil_turns,
+            safeguard_turns,
+            wish_turns,
+            wish_hp,
+            healing_wish,
+            future_moves,
+            pokemon,
+        } = src;
+        self.active_len = *active_len;
+        self.active = *active;
+        self.mega_used = *mega_used;
+        self.stealth_rock = *stealth_rock;
+        self.spikes = *spikes;
+        self.toxic_spikes = *toxic_spikes;
+        self.sticky_web = *sticky_web;
+        self.tailwind_turns = *tailwind_turns;
+        self.reflect_turns = *reflect_turns;
+        self.light_screen_turns = *light_screen_turns;
+        self.aurora_veil_turns = *aurora_veil_turns;
+        self.safeguard_turns = *safeguard_turns;
+        self.wish_turns = *wish_turns;
+        self.wish_hp = *wish_hp;
+        self.healing_wish = *healing_wish;
+        self.future_moves = *future_moves;
+        self.pokemon.clone_from(pokemon);
+    }
+}
+
 impl PersistentState {
+    /// Copies `src` into `self` while reusing both sides' `pokemon` Vec buffers.
+    #[inline]
+    pub fn copy_from(&mut self, src: &Self) {
+        let Self {
+            field,
+            sides,
+            phase,
+        } = src;
+        self.field = *field;
+        self.sides[0].copy_from(&sides[0]);
+        self.sides[1].copy_from(&sides[1]);
+        self.phase.clone_from(phase);
+    }
+
     /// Zeroes all fields omitted by `canonicalStateKey` in `src/engine/state.ts`
     /// based on `ctx.feature_mask`, `ctx.track_spa_boost`, and `ctx.track_spd_boost`.
     pub fn canonicalize_in_place(&mut self, ctx: &StaticContext) {

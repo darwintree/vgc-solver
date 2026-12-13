@@ -180,6 +180,28 @@ pub(crate) fn terminal_or_concrete(
     }
 }
 
+/// Like `terminal_or_concrete`, but skips redundant canonicalization when the
+/// caller guarantees non-terminal `state` is already canonical (e.g. directly
+/// from `step_battle_dist` / `PpTemplateCache`).
+pub(crate) fn terminal_or_concrete_canonical(
+    prob: f64,
+    state: PersistentState,
+    faint_mask: u16,
+) -> SolverTransitionOutcome {
+    match terminal_utility(&state) {
+        Some(utility) => SolverTransitionOutcome::Terminal {
+            prob,
+            utility,
+            faint_mask,
+        },
+        None => SolverTransitionOutcome::Concrete {
+            prob,
+            state: Arc::new(state),
+            faint_mask,
+        },
+    }
+}
+
 pub(crate) fn make_box_or_singleton(
     ctx: &StaticContext,
     parent_fainted: u16,

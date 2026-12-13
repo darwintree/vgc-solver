@@ -42,7 +42,7 @@ fn root_with_actions(arena: &ChunkedArena, m: usize, n: usize, initialized: bool
     if initialized {
         node.publish_initialized();
         let matrix = NodeMatrix::new(m, n);
-        let _ = node.matrix.set(std::sync::Mutex::new(matrix));
+        let _ = node.matrix.set(std::sync::RwLock::new(matrix));
     }
     id
 }
@@ -74,7 +74,7 @@ fn unexpanded_best_cell_requests_expand() {
     {
         let node = arena.get(root);
         let matrix = node.matrix.get().unwrap();
-        let mut matrix = matrix.lock().unwrap();
+        let mut matrix = matrix.write().unwrap();
         set_cell(&mut matrix, 0, 0, -1.0, 1.0);
         set_cell(&mut matrix, 1, 1, -0.2, 0.2);
     }
@@ -115,12 +115,12 @@ fn expanded_cell_descends_to_child_and_releases_matrix_lock() {
         set_cell(&mut matrix, 0, 0, -1.0, 0.5);
         c.bound.update_lower(-1.0, 1, 0, false);
         c.bound.update_upper(0.5, 1, 0, false);
-        let _ = c.matrix.set(std::sync::Mutex::new(matrix));
+        let _ = c.matrix.set(std::sync::RwLock::new(matrix));
     }
     {
         let node = arena.get(root);
         let matrix = node.matrix.get().unwrap();
-        let mut matrix = matrix.lock().unwrap();
+        let mut matrix = matrix.write().unwrap();
         let (gid, _) = matrix.get_or_create_group(0, 0);
         let group = matrix.group_mut(gid);
         group.lower = -1.0;
@@ -156,7 +156,7 @@ fn cycle_guard_terminates_on_revisited_node() {
     {
         let node = arena.get(root);
         let matrix = node.matrix.get().unwrap();
-        let mut matrix = matrix.lock().unwrap();
+        let mut matrix = matrix.write().unwrap();
         let (gid, _) = matrix.get_or_create_group(0, 0);
         let group = matrix.group_mut(gid);
         group.lower = -1.0;
@@ -239,7 +239,7 @@ fn find_any_frontier_recovers_uninitialized_node() {
     {
         let node = arena.get(root);
         let matrix = node.matrix.get().unwrap();
-        let mut matrix = matrix.lock().unwrap();
+        let mut matrix = matrix.write().unwrap();
         let (gid, _) = matrix.get_or_create_group(0, 0);
         let group = matrix.group_mut(gid);
         group.lower = -1.0;
@@ -265,7 +265,7 @@ fn virtual_loss_avoids_expanding_cell() {
     {
         let node = arena.get(root);
         let matrix = node.matrix.get().unwrap();
-        let mut matrix = matrix.lock().unwrap();
+        let mut matrix = matrix.write().unwrap();
         set_cell(&mut matrix, 0, 0, -1.0, 1.0);
         set_cell(&mut matrix, 0, 1, -1.0, 1.0);
     }
@@ -293,7 +293,7 @@ fn virtual_loss_disabled_uses_deterministic_best_cell() {
     {
         let node = arena.get(root);
         let matrix = node.matrix.get().unwrap();
-        let mut matrix = matrix.lock().unwrap();
+        let mut matrix = matrix.write().unwrap();
         set_cell(&mut matrix, 0, 0, -1.0, 1.0);
         set_cell(&mut matrix, 0, 1, -1.0, 1.0);
     }
@@ -321,7 +321,7 @@ fn path_output_records_resolution_steps() {
     {
         let node = arena.get(root);
         let matrix = node.matrix.get().unwrap();
-        let mut matrix = matrix.lock().unwrap();
+        let mut matrix = matrix.write().unwrap();
         set_cell(&mut matrix, 0, 0, -1.0, 1.0);
     }
     let mut scratch = FrontierScratch::new();
@@ -405,8 +405,11 @@ fn opaque_probes_follow_the_generated_coordinate_and_guard_lazy_work() {
         Some(FrontierAction::ExpandCell { i: 0, j: 0, .. })
     ));
     {
-        let mut m = lock.lock().unwrap();
-        assert_eq!(m.row_opaque_probes[0], 0);
+        let mut m = lock.write().unwrap();
+        assert_eq!(
+            m.row_opaque_probes[0].load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
         let gid = m.get_or_create_group(0, 0).0;
         m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_lazy(1.0, state(42), 0)]);
     }
@@ -416,9 +419,20 @@ fn opaque_probes_follow_the_generated_coordinate_and_guard_lazy_work() {
         Some(FrontierAction::MaterializeLazy { .. })
     ));
     assert_eq!(path, vec![(root, 0, 0)]);
-    let m = lock.lock().unwrap();
-    assert_eq!((m.row_opaque_probes[0], m.col_opaque_probes[0]), (1, 1));
-    assert_eq!(m.group(0).coords[0].probes, 1);
+    let m = lock.read().unwrap();
+    assert_eq!(
+        (
+            m.row_opaque_probes[0].load(std::sync::atomic::Ordering::Relaxed),
+            m.col_opaque_probes[0].load(std::sync::atomic::Ordering::Relaxed)
+        ),
+        (1, 1)
+    );
+    assert_eq!(
+        m.group(0).coords[0]
+            .probes
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
 }
 
 #[test]
@@ -470,7 +484,7 @@ fn deep_opaque_path_probes_an_unexpanded_same_axis_sibling() {
         .map(|depth| root_with_actions(&arena, 1, if depth == 5 { 32 } else { 1 }, true))
         .collect::<Vec<_>>();
     for (depth, &id) in nodes.iter().enumerate() {
-        let mut m = arena.get(id).matrix.get().unwrap().lock().unwrap();
+        let mut m = arena.get(id).matrix.get().unwrap().write().unwrap();
         let gid = m.get_or_create_group(0, 0).0;
         m.group_mut(gid).outcomes = Some(vec![if depth == 5 {
             BoundedOutcome::concrete_lazy(1.0, state(42), 0)
@@ -487,9 +501,10 @@ fn deep_opaque_path_probes_an_unexpanded_same_axis_sibling() {
         .matrix
         .get()
         .unwrap()
-        .lock()
+        .read()
         .unwrap()
-        .local_visit_turn = 3;
+        .local_visit_turn
+        .store(3, std::sync::atomic::Ordering::Relaxed);
     let action = select_frontier_with_path(&arena, nodes[0], &cfg, &mut scratch, &mut path);
     assert!(
         matches!(action,Some(FrontierAction::ExpandCell {node,i:0,j:1,..}) if node == nodes[5])
@@ -499,14 +514,14 @@ fn deep_opaque_path_probes_an_unexpanded_same_axis_sibling() {
 
 #[test]
 fn local_direction_uses_certified_child_progress() {
-    let mut matrix = NodeMatrix::new(6, 6);
+    let matrix = NodeMatrix::new(6, 6);
     let mut bound = crate::solver::arena::BoundSnapshot::default_unbounded();
     bound.upper = 0.25;
-    let turns = [(); 4].map(|_| policy::local_direction(&mut matrix, bound, true));
+    let turns = [(); 4].map(|_| policy::local_direction(&matrix, bound, true));
     assert_eq!(turns, [false, false, false, true]);
     bound.lower = -0.5;
     bound.upper = 1.0;
-    assert!(policy::local_direction(&mut matrix, bound, false));
+    assert!(policy::local_direction(&matrix, bound, false));
 }
 
 #[test]
@@ -541,7 +556,7 @@ fn one_sided_auto_search_shares_work_between_pure_and_mixed_certificates() {
     let node = arena.get(id);
     node.bound.update_lower(0.0, 1, 0, false);
     {
-        let mut m = node.matrix.get().unwrap().lock().unwrap();
+        let mut m = node.matrix.get().unwrap().write().unwrap();
         // The first two rows mix to guarantee zero. The third has the
         // highest pure floor and a single response pinning it below zero.
         for i in 0..3 {
@@ -587,7 +602,7 @@ fn prior_orders_security_replies_rotates_and_breaks_joint_ties() {
     let root = root_with_actions(&arena, 6, 6, true);
     let node = arena.get(root);
     {
-        let mut matrix = node.matrix.get().unwrap().lock().unwrap();
+        let mut matrix = node.matrix.get().unwrap().write().unwrap();
         let mut cells = vec![0.9; 36];
         cells[matrix.idx(2, 1)] = -0.9;
         cells[matrix.idx(3, 4)] = 1.;
@@ -614,7 +629,7 @@ fn prior_orders_security_replies_rotates_and_breaks_joint_ties() {
     }
     assert_eq!(choose(SelectionPolicy::Security), (3, 4));
     assert_eq!(choose(SelectionPolicy::Joint), (2, 4));
-    let matrix = node.matrix.get().unwrap().lock().unwrap();
+    let matrix = node.matrix.get().unwrap().read().unwrap();
     assert_eq!(matrix.lower_matrix, vec![-1.; 36]);
     assert_eq!(matrix.upper_matrix, vec![1.; 36]);
 }

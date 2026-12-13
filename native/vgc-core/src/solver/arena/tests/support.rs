@@ -11,7 +11,7 @@ use crate::state::{FieldState, PersistentState, PokemonState, SideAction, SideSt
 
 pub(crate) use crate::engine::ActionObservation;
 pub(crate) use crate::solver::arena::cell::{
-    CellConcurrency, CellCoord, NodeMatrix, CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
+    CellConcurrency, NodeMatrix, CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
 };
 pub(crate) use crate::solver::arena::node::{ChunkedArena, ShardedTT};
 pub(crate) use crate::solver::arena::pp_cache::{PpTemplateCache, PpTemplateKey};

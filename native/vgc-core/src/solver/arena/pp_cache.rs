@@ -4,16 +4,16 @@
 //! instantiatePpState). Only PP is masked in the key, so cached transitions are
 //! replayed by adding the recorded per-Pokemon PP deltas.
 
-use std::hash::{Hash, Hasher};
 use std::sync::RwLock;
 
-use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 
 use crate::context::StaticContext;
 use crate::engine::{terminal_utility, ActionObservation, StepOutcome, StepResult};
 use crate::solver::signatures::canonical_masked_state;
-use crate::state::{BattlePhase, PersistentState, SideAction};
+use crate::state::{
+    fx_hash, shard_for_hash, BattlePhase, PersistentState, PreHashedBucketMap, SideAction,
+};
 
 /// Per-Pokemon PP deltas. None means "leave the template slot untouched".
 pub type PpDelta = Option<[i8; 4]>;
@@ -59,7 +59,7 @@ pub struct PpTemplateEntry {
 /// Sharded template store with a per-shard cap.
 #[derive(Debug)]
 pub struct PpTemplateCache {
-    shards: Box<[RwLock<FxHashMap<PpTemplateKey, PpTemplateEntry>>]>,
+    shards: Box<[RwLock<PreHashedBucketMap<PpTemplateKey, PpTemplateEntry>>]>,
 }
 
 impl PpTemplateCache {
@@ -68,16 +68,9 @@ impl PpTemplateCache {
 
     pub fn new() -> Self {
         let shards = (0..Self::NUM_SHARDS)
-            .map(|_| RwLock::new(FxHashMap::default()))
+            .map(|_| RwLock::new(PreHashedBucketMap::new()))
             .collect();
         Self { shards }
-    }
-
-    #[inline]
-    fn shard_index(key: &PpTemplateKey) -> usize {
-        let mut hasher = FxHasher::default();
-        key.hash(&mut hasher);
-        (hasher.finish() as usize) % Self::NUM_SHARDS
     }
 
     /// Replays a cached transition against in_state. Returns None when the key is
@@ -87,10 +80,11 @@ impl PpTemplateCache {
         key: &PpTemplateKey,
         in_state: &PersistentState,
     ) -> Option<StepResult> {
-        let shard = self.shards[Self::shard_index(key)]
+        let hash = fx_hash(key);
+        let shard = self.shards[shard_for_hash(hash, Self::NUM_SHARDS)]
             .read()
             .unwrap_or_else(|e| e.into_inner());
-        let entry = shard.get(key)?;
+        let entry = shard.get(hash, key)?;
         let mut outcomes = Vec::with_capacity(entry.entries.len());
         for cached in &entry.entries {
             let state = instantiate_state(&cached.state, in_state, &cached.dpp)?;
@@ -118,9 +112,10 @@ impl PpTemplateCache {
         let Some(entries) = build_entries(in_state, result) else {
             return;
         };
-        let shard = &self.shards[Self::shard_index(&key)];
+        let hash = fx_hash(&key);
+        let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
         let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = map.get(&key) {
+        if let Some(existing) = map.get(hash, &key) {
             if existing.complete && !complete {
                 return;
             }
@@ -129,6 +124,7 @@ impl PpTemplateCache {
             map.clear();
         }
         map.insert(
+            hash,
             key,
             PpTemplateEntry {
                 entries,
@@ -210,8 +206,9 @@ fn instantiate_state(
             };
             let pokemon = out.sides[s].pokemon.get_mut(i)?;
             let in_pp = &in_state.sides[s].pokemon.get(i)?.pp;
-            for ((dst, in_slot), d) in pokemon.pp.iter_mut().zip(in_pp).zip(delta.iter()) {
-                *dst = u8::try_from(*in_slot as i16 + *d as i16).ok()?;
+            let len = (pokemon.pp_len as usize).min(4);
+            for slot in 0..len {
+                pokemon.pp[slot] = u8::try_from(in_pp[slot] as i16 + delta[slot] as i16).ok()?;
             }
         }
     }

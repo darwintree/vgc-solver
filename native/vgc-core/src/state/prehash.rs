@@ -172,6 +172,12 @@ impl<K: Eq, V> PreHashedBucketMap<K, V> {
     }
 
     #[inline]
+    pub fn clear(&mut self) {
+        self.inner.clear();
+        self.count = 0;
+    }
+
+    #[inline]
     pub fn get_or_insert_with<Q, FK, FV>(
         &mut self,
         hash: u64,
@@ -288,5 +294,46 @@ mod tests {
         assert_eq!(map.get(h, "beta"), Some(&20));
         assert_eq!(map.remove(h, "beta"), Some(20));
         assert!(map.is_empty());
+
+        map.insert(h, "delta".to_string(), 9);
+        map.clear();
+        assert!(map.is_empty());
+        assert_eq!(map.get(h, "delta"), None);
+    }
+
+    #[test]
+    fn persistent_state_copy_from_reuses_buffers_and_matches_clone() {
+        let mut src = crate::state::PersistentState::default();
+        src.field.weather_turns = 4;
+        src.field.trick_room_turns = 3;
+        src.sides[0].tailwind_turns = 2;
+        src.sides[0].pokemon = vec![
+            crate::state::PokemonState {
+                hp: 111,
+                protect_streak: 2,
+                ..crate::state::PokemonState::default()
+            },
+            crate::state::PokemonState {
+                hp: 0,
+                fainted: true,
+                ..crate::state::PokemonState::default()
+            },
+        ];
+        src.sides[1].pokemon = vec![crate::state::PokemonState {
+            hp: 87,
+            ..crate::state::PokemonState::default()
+        }];
+
+        let mut dst = src.clone();
+        let ptr0 = dst.sides[0].pokemon.as_ptr();
+        let ptr1 = dst.sides[1].pokemon.as_ptr();
+        src.sides[0].pokemon[0].hp = 42;
+        src.sides[1].pokemon[0].hp = 19;
+        src.sides[1].reflect_turns = 5;
+
+        dst.copy_from(&src);
+        assert_eq!(dst, src);
+        assert_eq!(dst.sides[0].pokemon.as_ptr(), ptr0);
+        assert_eq!(dst.sides[1].pokemon.as_ptr(), ptr1);
     }
 }

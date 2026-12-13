@@ -151,7 +151,7 @@ fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
         let delta = new_lo - old_lo;
         matrix.row_lower_sum[i] += delta;
         if delta > 1e-4 {
-            matrix.row_stall_probes[i] = 0;
+            matrix.row_stall_probes[i].store(0, Ordering::Relaxed);
         }
     }
     if new_hi != old_hi {
@@ -165,7 +165,7 @@ fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
         let delta = new_hi - old_hi;
         matrix.col_upper_sum[j] += delta;
         if delta < -1e-4 {
-            matrix.col_stall_probes[j] = 0;
+            matrix.col_stall_probes[j].store(0, Ordering::Relaxed);
         }
     }
     if probes > 0
@@ -173,8 +173,8 @@ fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
         && old_hi >= DEFAULT_UPPER - EPSILON
         && (new_lo > DEFAULT_LOWER + EPSILON || new_hi < DEFAULT_UPPER - EPSILON)
     {
-        matrix.row_opaque_probes[i] -= probes as i32;
-        matrix.col_opaque_probes[j] -= probes as i32;
+        matrix.row_opaque_probes[i].fetch_sub(probes as i32, Ordering::Relaxed);
+        matrix.col_opaque_probes[j].fetch_sub(probes as i32, Ordering::Relaxed);
     }
     matrix.mark_row_dirty(i);
     matrix.mark_col_dirty(j);
@@ -196,7 +196,7 @@ fn recompute_dirty_axes(matrix: &mut NodeMatrix) {
             rof = rof.min(matrix.upper_matrix[idx]);
         }
         if rf > matrix.row_floor[i] + EPSILON {
-            matrix.row_stall_probes[i] = 0;
+            matrix.row_stall_probes[i].store(0, Ordering::Relaxed);
         }
         matrix.row_floor[i] = rf;
         matrix.row_opt_floor[i] = rof;
@@ -214,7 +214,7 @@ fn recompute_dirty_axes(matrix: &mut NodeMatrix) {
             coc = coc.max(matrix.lower_matrix[idx]);
         }
         if cc < matrix.col_ceil[j] - EPSILON {
-            matrix.col_stall_probes[j] = 0;
+            matrix.col_stall_probes[j].store(0, Ordering::Relaxed);
         }
         matrix.col_ceil[j] = cc;
         matrix.col_opt_ceil[j] = coc;
@@ -362,13 +362,13 @@ pub fn refresh_node(
         return RefreshStatus::Unchanged;
     };
     let mut guard = if try_lock {
-        match lock.try_lock() {
+        match lock.try_write() {
             Ok(guard) => guard,
             Err(TryLockError::WouldBlock) => return RefreshStatus::Skipped,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         }
     } else {
-        lock.lock().unwrap_or_else(|e| e.into_inner())
+        lock.write().unwrap_or_else(|e| e.into_inner())
     };
     let matrix = &mut *guard;
     let dirty = node.take_dirty();
@@ -399,8 +399,14 @@ pub fn refresh_node(
     for gid in std::mem::take(&mut matrix.dirty_groups) {
         let (new_lo, new_hi) = compute_cell_bounds(&solver.arena, matrix.group_mut(gid));
         for ci in 0..matrix.group(gid).coords.len() {
-            let coord = matrix.group(gid).coords[ci];
-            let (i, j) = (coord.i as usize, coord.j as usize);
+            let (i, j, probes) = {
+                let coord = &matrix.group(gid).coords[ci];
+                (
+                    coord.i as usize,
+                    coord.j as usize,
+                    coord.probes.load(Ordering::Relaxed),
+                )
+            };
             let idx = matrix.idx(i, j);
             let (old_lo, old_hi) = (matrix.lower_matrix[idx], matrix.upper_matrix[idx]);
             if old_lo == new_lo && old_hi == new_hi {
@@ -415,18 +421,21 @@ pub fn refresh_node(
                     old_hi,
                     new_lo,
                     new_hi,
-                    probes: coord.probes,
+                    probes,
                 },
                 &mut mask,
             );
-            if coord.probes > 0
+            if probes > 0
                 && old_lo <= DEFAULT_LOWER + EPSILON
                 && old_hi >= DEFAULT_UPPER - EPSILON
                 && (new_lo > DEFAULT_LOWER + EPSILON || new_hi < DEFAULT_UPPER - EPSILON)
             {
-                let group = matrix.group_mut(gid);
-                group.probes = group.probes.saturating_sub(coord.probes);
-                group.coords[ci].probes = 0;
+                let group = matrix.group(gid);
+                let prev = group.probes.load(Ordering::Relaxed);
+                group
+                    .probes
+                    .store(prev.saturating_sub(probes), Ordering::Relaxed);
+                group.coords[ci].probes.store(0, Ordering::Relaxed);
             }
         }
         let group = matrix.group_mut(gid);

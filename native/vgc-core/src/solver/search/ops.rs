@@ -31,7 +31,8 @@ use crate::solver::backup::{backup_from, BackupScratch};
 use crate::solver::dominance::ExactWakeEvent;
 use crate::solver::search::SharedSolver;
 use crate::solver::signatures::{
-    format_step_outcomes, protect_contraction_info, MonotoneAnalyzer, SplitTarget, ViolatedSide,
+    format_step_outcomes_owned, protect_contraction_info, MonotoneAnalyzer, SplitTarget,
+    ViolatedSide,
 };
 use crate::state::{PersistentState, SideAction, SlotAction, TurnScratch};
 
@@ -172,7 +173,7 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let _ = node.action_flags2.set(flags2);
     let _ = node.protect_info.set(protect);
     let _ = node.concurrency.set(CellConcurrency::new(m, n));
-    let _ = node.matrix.set(std::sync::Mutex::new(matrix));
+    let _ = node.matrix.set(std::sync::RwLock::new(matrix));
     node.take_dirty();
     node.publish_initialized_locked();
     solver.stats.expanded_states.fetch_add(1, Ordering::Relaxed);
@@ -255,11 +256,12 @@ pub fn expand_cell(
         compute_equivalent_actions(&solver.ctx, &node.state, 0, action1, actions1, &step.obs);
     let eq_cols =
         compute_equivalent_actions(&solver.ctx, &node.state, 1, action2, actions2, &step.obs);
-    let formatted = format_step_outcomes(
+    let formatted = format_step_outcomes_owned(
         &solver.ctx,
         &solver.analyzer,
         &node.state,
-        &step.outcomes,
+        step.outcomes,
+        true,
         true,
     );
 
@@ -267,7 +269,7 @@ pub fn expand_cell(
         let Some(lock) = node.matrix.get() else {
             return false;
         };
-        let mut matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
         matrix.get_or_create_group(i, j).0
     };
 
@@ -303,7 +305,7 @@ pub fn expand_cell(
         let Some(lock) = node.matrix.get() else {
             return false;
         };
-        let mut matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
         let already_populated = matrix.group(group_id).outcomes.is_some();
         let group = matrix.group_mut(group_id);
         for outcome in &mut interned {
@@ -401,7 +403,7 @@ pub fn split_outcome(
     };
     let use_lazy = solver.options.lazy_cells && solver.root_is_large_matrix.load(Ordering::Relaxed);
     let (data, violated, target_uid, inherit_lo, inherit_hi) = {
-        let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let matrix = lock.read().unwrap_or_else(|e| e.into_inner());
         let Some(outcome) = matrix.outcome(group_id, outcome_idx) else {
             return false;
         };
@@ -456,7 +458,7 @@ pub fn split_outcome(
     }
 
     {
-        let mut matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
         let Some(group) = matrix.groups.get_mut(group_id as usize) else {
             return false;
         };

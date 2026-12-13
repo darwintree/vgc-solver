@@ -114,7 +114,7 @@ pub fn materialize_lazy(
         return false;
     };
     let selected = {
-        let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let matrix = lock.read().unwrap_or_else(|e| e.into_inner());
         matrix
             .outcome(group_id, outcome_idx)
             .and_then(|o| Leaf::read(o, outcome_idx, kind))
@@ -124,7 +124,7 @@ pub fn materialize_lazy(
         Resolution::Existing => return true,
         Resolution::Tightened => {
             let siblings = {
-                let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+                let matrix = lock.read().unwrap_or_else(|e| e.into_inner());
                 let mut siblings = Vec::new();
                 if let Some(outcomes) = &matrix.group(group_id).outcomes {
                     for (idx, o) in outcomes.iter().enumerate() {

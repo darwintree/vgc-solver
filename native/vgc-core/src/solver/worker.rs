@@ -7,6 +7,7 @@
 //! duration of the action, and are dropped before `backup_from` runs.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::solver::arena::{InFlightGuard, NodeId};
 use crate::solver::backup::{backup_from, BackupScratch};
@@ -66,7 +67,7 @@ fn root_cell_count(solver: &SharedSolver, root_id: NodeId) -> usize {
     let Some(lock) = node.matrix.get() else {
         return 0;
     };
-    let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let matrix = lock.read().unwrap_or_else(|e| e.into_inner());
     matrix.m * matrix.n
 }
 
@@ -114,6 +115,7 @@ fn worker_loop(
     let mut last_root = solver.root_bound();
     let mut last_progress = global_progress(solver);
     let mut repeats = 0u32;
+    let mut repeat_start = Instant::now();
 
     loop {
         if stop_requested(solver, done) {
@@ -159,12 +161,10 @@ fn worker_loop(
             repeats = 0;
         }
         if last_action == Some(action) {
-            repeats += 1;
-            if repeats > 4096 {
-                solver.set_stop_reason("stalled");
-                done.store(true, Ordering::Release);
-                return;
+            if repeats == 0 {
+                repeat_start = Instant::now();
             }
+            repeats += 1;
         } else {
             last_action = Some(action);
             repeats = 0;
@@ -178,6 +178,16 @@ fn worker_loop(
             backup_from(solver, &[node_id], &mut backup, coalesce);
         } else {
             std::thread::yield_now();
+        }
+
+        if repeats > 4096
+            && (did_work
+                || (repeats.is_multiple_of(256)
+                    && repeat_start.elapsed() >= Duration::from_millis(250)))
+        {
+            solver.set_stop_reason("stalled");
+            done.store(true, Ordering::Release);
+            return;
         }
     }
 }

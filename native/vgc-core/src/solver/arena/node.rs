@@ -70,7 +70,7 @@ pub struct SearchNode {
     pub action_flags1: OnceLock<Vec<(bool, bool)>>,
     pub action_flags2: OnceLock<Vec<(bool, bool)>>,
     pub concurrency: OnceLock<CellConcurrency>,
-    pub matrix: OnceLock<Mutex<NodeMatrix>>,
+    pub matrix: OnceLock<RwLock<NodeMatrix>>,
     pub bound: SeqlockBound,
     dirty: AtomicBool,
     pub(crate) backup_active: AtomicBool,

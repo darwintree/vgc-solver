@@ -101,7 +101,7 @@ pub fn apply_lazy_wakes(
             continue;
         };
         let hit = {
-            let mut matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
             let Some(outcome) = matrix
                 .groups
                 .get_mut(wake.group_id as usize)
@@ -217,7 +217,7 @@ pub fn apply_exact_wakes(
             continue;
         };
         let attached = {
-            let mut matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
             let Some(outcome) = matrix
                 .groups
                 .get_mut(wake.group_id as usize)

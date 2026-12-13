@@ -3,7 +3,7 @@
 //! Mirrors the BoundedCell / CellEquivClass / NodeMatrix structures in
 //! src/bounded/types.ts and src/bounded-solver.ts.
 
-use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU16, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use smallvec::SmallVec;
@@ -155,15 +155,15 @@ impl BoundedOutcome {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug)]
 pub struct CellCoord {
     pub i: u16,
     pub j: u16,
-    pub probes: u32,
+    pub probes: AtomicU32,
 }
 
 /// All matrix cells sharing one transition outcome list.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct CellEquivClass {
     pub id: CellGroupId,
     pub outcomes: Option<Vec<BoundedOutcome>>,
@@ -176,7 +176,7 @@ pub struct CellEquivClass {
     pub lower_used_drain: bool,
     pub upper_faint_mask: u16,
     pub upper_used_drain: bool,
-    pub probes: u32,
+    pub probes: AtomicU32,
     pub row: u16,
     pub col: u16,
     pub dirty: bool,
@@ -199,7 +199,7 @@ impl CellEquivClass {
             lower_used_drain: false,
             upper_faint_mask: 0,
             upper_used_drain: false,
-            probes: 0,
+            probes: AtomicU32::new(0),
             row,
             col,
             dirty: false,
@@ -306,7 +306,7 @@ impl CellConcurrency {
 }
 
 /// Flat row-major matrix of equivalence groups for one search node.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct NodeMatrix {
     pub m: usize,
     pub n: usize,
@@ -331,12 +331,12 @@ pub struct NodeMatrix {
     /// Scheduling only. Responses that still pin a pure certificate to ±1.
     pub row_blockers: Vec<usize>,
     pub col_blockers: Vec<usize>,
-    pub row_opaque_probes: Vec<i32>,
-    pub col_opaque_probes: Vec<i32>,
-    pub row_stall_probes: Vec<i32>,
-    pub col_stall_probes: Vec<i32>,
+    pub row_opaque_probes: Vec<AtomicI32>,
+    pub col_opaque_probes: Vec<AtomicI32>,
+    pub row_stall_probes: Vec<AtomicI32>,
+    pub col_stall_probes: Vec<AtomicI32>,
     pub(crate) prior: Option<Box<crate::solver::prior::Prior>>,
-    pub local_visit_turn: u32,
+    pub local_visit_turn: AtomicU32,
     pub best_pure_row_floor: f64,
     pub best_pure_col_ceil: f64,
     pub lower_solution: Option<MatrixSolution>,
@@ -382,12 +382,12 @@ impl NodeMatrix {
             col_upper_sum: vec![DEFAULT_UPPER * m as f64; n],
             row_blockers: vec![n; m],
             col_blockers: vec![m; n],
-            row_opaque_probes: vec![0; m],
-            col_opaque_probes: vec![0; n],
-            row_stall_probes: vec![0; m],
-            col_stall_probes: vec![0; n],
+            row_opaque_probes: (0..m).map(|_| AtomicI32::new(0)).collect(),
+            col_opaque_probes: (0..n).map(|_| AtomicI32::new(0)).collect(),
+            row_stall_probes: (0..m).map(|_| AtomicI32::new(0)).collect(),
+            col_stall_probes: (0..n).map(|_| AtomicI32::new(0)).collect(),
             prior: None,
-            local_visit_turn: 0,
+            local_visit_turn: AtomicU32::new(0),
             best_pure_row_floor: if m > 0 && n > 0 {
                 DEFAULT_LOWER
             } else {
@@ -486,7 +486,7 @@ impl NodeMatrix {
         let coord = CellCoord {
             i: i as u16,
             j: j as u16,
-            probes: 0,
+            probes: AtomicU32::new(0),
         };
         let is_sibling = {
             let group = self.group_mut(gid);

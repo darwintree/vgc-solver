@@ -36,19 +36,27 @@ pub(super) fn plan_node(
     path_out: &mut Vec<(NodeId, usize, usize)>,
 ) -> Option<Next> {
     let guard = cur.matrix.get_or_init(|| {
-        std::sync::Mutex::new(NodeMatrix::new(
+        std::sync::RwLock::new(NodeMatrix::new(
             cur.actions1.get().map_or(0, |a| a.len()),
             cur.actions2.get().map_or(0, |a| a.len()),
         ))
     });
-    let mut matrix = guard.lock().unwrap_or_else(|e| e.into_inner());
+    let mut matrix = guard.read().unwrap_or_else(|e| e.into_inner());
     if cur.is_dirty() {
         if !matrix.dirty_groups.is_empty() || matrix.full_refresh_needed {
             return Some(Next::Action(FrontierAction::RefreshOnly { node: cur_id }));
         }
-        if cur.take_dirty() {
-            refresh_axis_stats(&mut matrix);
+        drop(matrix);
+        {
+            let mut w = guard.write().unwrap_or_else(|e| e.into_inner());
+            if !w.dirty_groups.is_empty() || w.full_refresh_needed {
+                return Some(Next::Action(FrontierAction::RefreshOnly { node: cur_id }));
+            }
+            if cur.take_dirty() {
+                refresh_axis_stats(&mut w);
+            }
         }
+        matrix = guard.read().unwrap_or_else(|e| e.into_inner());
     }
     if matrix.m == 0 || matrix.n == 0 {
         return None;
@@ -92,7 +100,7 @@ pub(super) fn plan_node(
         proof.lower = choose_direction(config, &matrix, bound, scratch);
     }
     let step_lower = if !at_root && is_large && node_policy == SelectionPolicy::Security {
-        super::policy::local_direction(&mut matrix, bound, proof.lower)
+        super::policy::local_direction(&matrix, bound, proof.lower)
     } else {
         proof.lower
     };
@@ -121,7 +129,7 @@ pub(super) fn plan_node(
     let gid = gid?;
 
     if is_large && node_policy == SelectionPolicy::Security {
-        security::note_stall(&mut matrix, cand.i, cand.j, step_lower);
+        security::note_stall(&matrix, cand.i, cand.j, step_lower);
     }
     let fully_unknown = {
         let (lo, hi) = cell_bounds(&matrix, cand.i, cand.j);
@@ -129,7 +137,7 @@ pub(super) fn plan_node(
     };
     if fully_unknown {
         if is_large {
-            security::note_probe(&mut matrix, cand.i, cand.j);
+            security::note_probe(&matrix, cand.i, cand.j);
             if scratch.child_scratch.path.len() >= 6 {
                 let row = node_policy == SelectionPolicy::Security && step_lower;
                 let count = if row { matrix.n } else { matrix.m };
@@ -337,12 +345,12 @@ pub(crate) fn find_any_frontier(
             return Some(FrontierAction::Initialize { node: id });
         }
         let guard = node.matrix.get_or_init(|| {
-            std::sync::Mutex::new(NodeMatrix::new(
+            std::sync::RwLock::new(NodeMatrix::new(
                 node.actions1.get().map_or(0, |a| a.len()),
                 node.actions2.get().map_or(0, |a| a.len()),
             ))
         });
-        let matrix = guard.lock().unwrap_or_else(|e| e.into_inner());
+        let matrix = guard.read().unwrap_or_else(|e| e.into_inner());
         for i in 0..matrix.m {
             for j in 0..matrix.n {
                 let (lo, hi) = cell_bounds(&matrix, i, j);

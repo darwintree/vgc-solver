@@ -16,7 +16,7 @@ mod tests;
 mod tests_support;
 
 pub use analyzer::{AxisMonoMode, MonotoneAnalyzer};
-pub use box_format::format_step_outcomes;
+pub use box_format::{format_step_outcomes, format_step_outcomes_owned};
 pub use box_outcome::{
     compute_faint_mask, MonotoneBoxData, MultiHpAxis, SolverTransitionOutcome, SplitTarget,
     ViolatedSide,

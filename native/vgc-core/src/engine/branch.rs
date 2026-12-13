@@ -449,8 +449,13 @@ struct MidTurnKey {
     remaining: SmallVec<[PendingQueuedAction; 4]>,
 }
 
-fn build_mid_turn_key(ctx: &StaticContext, b: &WorkingBranch, mask_active_hp: bool) -> MidTurnKey {
-    let mut state = b.state.clone();
+fn build_mid_turn_key_into(
+    ctx: &StaticContext,
+    b: &WorkingBranch,
+    mask_active_hp: bool,
+    state: &mut PersistentState,
+) -> ([TransientSide; 2], SmallVec<[PendingQueuedAction; 4]>) {
+    state.copy_from(&b.state);
     state.canonicalize_in_place(ctx);
     let mut trans = b.transient;
     if !matches!(state.phase, BattlePhase::Ended { .. }) {
@@ -480,11 +485,50 @@ fn build_mid_turn_key(ctx: &StaticContext, b: &WorkingBranch, mask_active_hp: bo
         a.priority = 0;
         a.speed = 0;
     }
-    MidTurnKey {
-        state,
-        transient: trans,
-        remaining,
+    (trans, remaining)
+}
+
+/// Zero-copy fast-reject for two unmasked mid-turn branches: checks only fields
+/// preserved identically by `canonicalize_in_place`.
+#[inline]
+fn mid_turn_pair_plausibly_equal(a: &WorkingBranch, b: &WorkingBranch) -> bool {
+    if a.remaining_actions.len() != b.remaining_actions.len() {
+        return false;
     }
+    if std::mem::discriminant(&a.state.phase) != std::mem::discriminant(&b.state.phase) {
+        return false;
+    }
+    if let (BattlePhase::Ended { winner: wa }, BattlePhase::Ended { winner: wb }) =
+        (&a.state.phase, &b.state.phase)
+    {
+        return wa == wb;
+    }
+    for s in 0..2 {
+        let sa = &a.state.sides[s];
+        let sb = &b.state.sides[s];
+        if sa.active_len != sb.active_len
+            || sa.active[..(sa.active_len as usize).min(2)]
+                != sb.active[..(sb.active_len as usize).min(2)]
+            || sa.pokemon.len() != sb.pokemon.len()
+        {
+            return false;
+        }
+        for (pa, pb) in sa.pokemon.iter().zip(&sb.pokemon) {
+            if pa.fainted != pb.fainted {
+                return false;
+            }
+            if !pa.fainted
+                && (pa.hp != pb.hp
+                    || pa.status != pb.status
+                    || pa.boosts[0] != pb.boosts[0]
+                    || pa.boosts[1] != pb.boosts[1]
+                    || pa.hp_dist.is_some() != pb.hp_dist.is_some())
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 #[inline]
@@ -518,9 +562,14 @@ pub fn merge_active_branches(
             branches.pop();
             return branches;
         }
-        if build_mid_turn_key(ctx, &branches[0], false)
-            == build_mid_turn_key(ctx, &branches[1], false)
-        {
+        if !mid_turn_pair_plausibly_equal(&branches[0], &branches[1]) {
+            return branches;
+        }
+        let (t0, r0) =
+            build_mid_turn_key_into(ctx, &branches[0], false, &mut scratch.mid_turn_state);
+        let (t1, r1) =
+            build_mid_turn_key_into(ctx, &branches[1], false, &mut scratch.mid_turn_state2);
+        if t0 == t1 && r0 == r1 && scratch.mid_turn_state == scratch.mid_turn_state2 {
             branches[0].prob += branches[1].prob;
             branches.pop();
         }
@@ -548,17 +597,38 @@ pub fn merge_active_branches(
         }
     }
 
-    let mut by_base: FxHashMap<MidTurnKey, Vec<WorkingBranch>> =
+    type MidTurnBucket = SmallVec<[(MidTurnKey, Vec<WorkingBranch>); 1]>;
+    let mut by_base: FxHashMap<u64, MidTurnBucket> =
         FxHashMap::with_capacity_and_hasher(branches.len(), Default::default());
     for b in branches {
         if b.prob > EPS {
-            let base_key = build_mid_turn_key(ctx, &b, true);
-            by_base.entry(base_key).or_default().push(b);
+            let (trans, rem) = build_mid_turn_key_into(ctx, &b, true, &mut scratch.mid_turn_state);
+            let mut hasher = FxHasher::default();
+            scratch.mid_turn_state.hash(&mut hasher);
+            trans.hash(&mut hasher);
+            rem.hash(&mut hasher);
+            let h = hasher.finish();
+            let entry = by_base.entry(h).or_default();
+            if let Some((_, list)) = entry.iter_mut().find(|(k, _)| {
+                k.transient == trans && k.remaining == rem && k.state == scratch.mid_turn_state
+            }) {
+                list.push(b);
+            } else {
+                entry.push((
+                    MidTurnKey {
+                        state: scratch.mid_turn_state.clone(),
+                        transient: trans,
+                        remaining: rem,
+                    },
+                    vec![b],
+                ));
+            }
         }
     }
 
     let mut out = Vec::with_capacity(by_base.len());
-    for (_, mut bucket) in by_base {
+    for (_, group_list) in by_base {
+        for (_, mut bucket) in group_list {
         if bucket.len() == 1 {
             out.push(bucket.pop().unwrap());
             continue;
@@ -640,6 +710,7 @@ pub fn merge_active_branches(
             items = next_items;
         }
         out.extend(items);
+        }
     }
     out
 }
@@ -793,7 +864,9 @@ pub fn finalize_outcomes(
 }
 
 /// Distributional finalization: keeps `HpDist` intact on each returned state and merges
-/// probabilities for branches whose canonical states are identical.
+/// probabilities for branches whose canonical states are identical. Non-`Ended` states are
+/// canonicalized in place so callers do not need to clone or re-canonicalize; `Ended` states
+/// deduplicate by winner while preserving their `sides` so callers can compute faint masks.
 pub fn finalize_outcomes_dist(
     ctx: &StaticContext,
     mut branches: Vec<WorkingBranch>,
@@ -809,9 +882,12 @@ pub fn finalize_outcomes_dist(
         };
     }
     if branches.len() == 1 {
-        let b = branches.pop().unwrap();
+        let mut b = branches.pop().unwrap();
         let outcomes = if b.prob > EPS {
             let term = terminal_utility(&b.state);
+            if !matches!(b.state.phase, BattlePhase::Ended { .. }) {
+                b.state.canonicalize_in_place(ctx);
+            }
             vec![StepOutcome {
                 prob: b.prob,
                 terminal: term,
@@ -828,7 +904,7 @@ pub fn finalize_outcomes_dist(
         };
     }
     if branches.len() == 2 {
-        let b1 = branches.pop().unwrap();
+        let mut b1 = branches.pop().unwrap();
         let mut b0 = branches.pop().unwrap();
         let mut outcomes = Vec::with_capacity(2);
         if b0.prob <= EPS && b1.prob <= EPS {
@@ -841,6 +917,9 @@ pub fn finalize_outcomes_dist(
         }
         if b0.prob <= EPS {
             let term = terminal_utility(&b1.state);
+            if !matches!(b1.state.phase, BattlePhase::Ended { .. }) {
+                b1.state.canonicalize_in_place(ctx);
+            }
             outcomes.push(StepOutcome {
                 prob: b1.prob,
                 terminal: term,
@@ -855,6 +934,9 @@ pub fn finalize_outcomes_dist(
         }
         if b1.prob <= EPS {
             let term = terminal_utility(&b0.state);
+            if !matches!(b0.state.phase, BattlePhase::Ended { .. }) {
+                b0.state.canonicalize_in_place(ctx);
+            }
             outcomes.push(StepOutcome {
                 prob: b0.prob,
                 terminal: term,
@@ -867,11 +949,23 @@ pub fn finalize_outcomes_dist(
                 obs: ActionObservation::all_observed(),
             };
         }
-        let mut k0 = b0.state.clone();
-        k0.canonicalize_in_place(ctx);
-        let mut k1 = b1.state.clone();
-        k1.canonicalize_in_place(ctx);
-        if k0 == k1 {
+        let same = match (b0.state.phase.clone(), b1.state.phase.clone()) {
+            (BattlePhase::Ended { winner: w0 }, BattlePhase::Ended { winner: w1 }) => w0 == w1,
+            (BattlePhase::Ended { .. }, _) => {
+                b1.state.canonicalize_in_place(ctx);
+                false
+            }
+            (_, BattlePhase::Ended { .. }) => {
+                b0.state.canonicalize_in_place(ctx);
+                false
+            }
+            _ => {
+                b0.state.canonicalize_in_place(ctx);
+                b1.state.canonicalize_in_place(ctx);
+                b0.state == b1.state
+            }
+        };
+        if same {
             b0.prob += b1.prob;
             let term = terminal_utility(&b0.state);
             outcomes.push(StepOutcome {
@@ -904,21 +998,36 @@ pub fn finalize_outcomes_dist(
     let mut outcomes: Vec<StepOutcome> = Vec::with_capacity(branches.len());
     let mut buckets: FxHashMap<u64, SmallVec<[usize; 2]>> =
         FxHashMap::with_capacity_and_hasher(branches.len(), Default::default());
-    let mut canon_keys: Vec<PersistentState> = Vec::with_capacity(branches.len());
+    let mut ended_slots: [Option<usize>; 3] = [None; 3];
 
-    for b in branches {
+    for mut b in branches {
         if b.prob <= EPS {
             continue;
         }
-        let mut key = b.state.clone();
-        key.canonicalize_in_place(ctx);
+        if let BattlePhase::Ended { winner } = b.state.phase {
+            let slot = (winner + 1).clamp(0, 2) as usize;
+            if let Some(pos) = ended_slots[slot] {
+                outcomes[pos].prob += b.prob;
+            } else {
+                let term = terminal_utility(&b.state);
+                let pos = outcomes.len();
+                ended_slots[slot] = Some(pos);
+                outcomes.push(StepOutcome {
+                    prob: b.prob,
+                    terminal: term,
+                    state: b.state,
+                });
+            }
+            continue;
+        }
+        b.state.canonicalize_in_place(ctx);
         let mut hasher = FxHasher::default();
-        key.hash(&mut hasher);
+        b.state.hash(&mut hasher);
         let h = hasher.finish();
         let entry = buckets.entry(h).or_default();
         let mut found = None;
         for &pos in entry.iter() {
-            if canon_keys[pos] == key {
+            if outcomes[pos].state == b.state {
                 found = Some(pos);
                 break;
             }
@@ -929,7 +1038,6 @@ pub fn finalize_outcomes_dist(
             let term = terminal_utility(&b.state);
             let pos = outcomes.len();
             entry.push(pos);
-            canon_keys.push(key);
             outcomes.push(StepOutcome {
                 prob: b.prob,
                 terminal: term,

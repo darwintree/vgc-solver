@@ -1,6 +1,8 @@
 //! Security frontier. Reflect upper proofs into the lower-proof ordering by
 //! swapping players and negating endpoints. Ranking never changes the matrix.
 
+use std::sync::atomic::{AtomicI32, Ordering};
+
 use crate::solver::arena::{
     BoundSnapshot, CellConcurrency, ChunkedArena, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER,
     EPSILON, FRONTIER_TIE_EPSILON as TIE,
@@ -32,8 +34,8 @@ struct Axis<'a> {
     optimistic: &'a [f64],
     sum: &'a [f64],
     blockers: &'a [usize],
-    opaque: &'a [i32],
-    stalls: &'a [i32],
+    opaque: &'a [AtomicI32],
+    stalls: &'a [AtomicI32],
     incumbent: f64,
     target: f64,
     focused: bool,
@@ -145,7 +147,7 @@ impl<'a> Axis<'a> {
             let mut round = 0;
             if self.large {
                 if !proven && self.signed(self.sum[a]) <= -(self.responses as f64) + EPSILON {
-                    round += self.opaque[a] >> 5;
+                    round += self.opaque[a].load(Ordering::Relaxed) >> 5;
                 }
                 let probes_per_reply = if focus {
                     32
@@ -155,7 +157,7 @@ impl<'a> Axis<'a> {
                     2
                 };
                 let step = (self.responses * probes_per_reply).max(64);
-                round += self.stalls[a] / step as i32;
+                round += self.stalls[a].load(Ordering::Relaxed) / step as i32;
             }
             // L5.3: among promising actions in this exploration round, finish
             // the one with fewest responses still pinning the certificate.
@@ -246,7 +248,7 @@ impl<'a> Axis<'a> {
             {
                 matrix
                     .group_id(i, j)
-                    .map_or(0, |gid| matrix.group(gid).probes >> 4)
+                    .map_or(0, |gid| matrix.group(gid).probes.load(Ordering::Relaxed) >> 4)
             } else {
                 0
             };
@@ -378,29 +380,29 @@ pub(crate) fn choose(
     chosen
 }
 
-pub(crate) fn note_probe(matrix: &mut NodeMatrix, i: usize, j: usize) {
+pub(crate) fn note_probe(matrix: &NodeMatrix, i: usize, j: usize) {
     let Some(gid) = matrix.group_id(i, j) else {
         return;
     };
-    let group = matrix.group_mut(gid);
+    let group = matrix.group(gid);
     let Some(coord) = group
         .coords
-        .iter_mut()
+        .iter()
         .find(|c| (c.i as usize, c.j as usize) == (i, j))
     else {
         return;
     };
-    coord.probes = coord.probes.saturating_add(1);
-    group.probes = group.probes.saturating_add(1);
-    matrix.row_opaque_probes[i] = matrix.row_opaque_probes[i].saturating_add(1);
-    matrix.col_opaque_probes[j] = matrix.col_opaque_probes[j].saturating_add(1);
+    coord.probes.fetch_add(1, Ordering::Relaxed);
+    group.probes.fetch_add(1, Ordering::Relaxed);
+    matrix.row_opaque_probes[i].fetch_add(1, Ordering::Relaxed);
+    matrix.col_opaque_probes[j].fetch_add(1, Ordering::Relaxed);
 }
 
-pub(crate) fn note_stall(matrix: &mut NodeMatrix, i: usize, j: usize, step_lower: bool) {
+pub(crate) fn note_stall(matrix: &NodeMatrix, i: usize, j: usize, step_lower: bool) {
     if step_lower {
-        matrix.row_stall_probes[i] = matrix.row_stall_probes[i].saturating_add(1);
+        matrix.row_stall_probes[i].fetch_add(1, Ordering::Relaxed);
     } else {
-        matrix.col_stall_probes[j] = matrix.col_stall_probes[j].saturating_add(1);
+        matrix.col_stall_probes[j].fetch_add(1, Ordering::Relaxed);
     }
 }
 

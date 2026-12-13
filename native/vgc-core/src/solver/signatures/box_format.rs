@@ -4,13 +4,14 @@ use smallvec::SmallVec;
 use std::sync::Arc;
 
 use crate::context::StaticContext;
+use crate::engine::branch::expand_state_hp_dists;
 use crate::engine::{terminal_utility, StepOutcome};
 use crate::state::{BattlePhase, HpEntry, PersistentState};
 
 use super::analyzer::{AxisMonoMode, MonotoneAnalyzer};
 use super::box_outcome::{
-    compute_faint_mask, fainted_bits, make_box_or_singleton, terminal_or_concrete, MonotoneBoxData,
-    MultiHpAxis, SolverTransitionOutcome,
+    compute_faint_mask, fainted_bits, make_box_or_singleton, terminal_or_concrete,
+    terminal_or_concrete_canonical, MonotoneBoxData, MultiHpAxis, SolverTransitionOutcome,
 };
 
 pub(crate) fn lazy_tail_bucket(
@@ -85,34 +86,6 @@ fn partition_monotone_axis(
     chunks
 }
 
-fn expand_state_hp_dists(state: &PersistentState, probability: f64) -> Vec<(PersistentState, f64)> {
-    let mut current: Vec<(PersistentState, f64)> = vec![(state.clone(), probability)];
-    for s in 0..2 {
-        let team_len = state.sides[s].pokemon.len();
-        for i in 0..team_len {
-            let mut next: Vec<(PersistentState, f64)> = Vec::new();
-            for (mut st, p) in current {
-                let dist = st.sides[s].pokemon[i].hp_dist.take();
-                match dist {
-                    Some(dist) => {
-                        for e in dist.iter() {
-                            let mut child = st.clone();
-                            let pk = &mut child.sides[s].pokemon[i];
-                            pk.hp = e.hp;
-                            pk.hp_dist = None;
-                            pk.fainted = e.hp == 0;
-                            next.push((child, p * e.prob));
-                        }
-                    }
-                    None => next.push((st, p)),
-                }
-            }
-            current = next;
-        }
-    }
-    current
-}
-
 #[allow(clippy::too_many_arguments)]
 fn emit_combos(
     ctx: &StaticContext,
@@ -169,18 +142,42 @@ pub fn format_step_outcomes(
     step_outcomes: &[StepOutcome],
     use_boxes: bool,
 ) -> Vec<SolverTransitionOutcome> {
+    format_step_outcomes_owned(
+        ctx,
+        analyzer,
+        parent_state,
+        step_outcomes.to_vec(),
+        use_boxes,
+        false,
+    )
+}
+
+/// Owned version of `format_step_outcomes` that moves `StepOutcome.state`
+/// directly into `Arc<PersistentState>` without cloning and skips redundant
+/// canonicalization when `already_canonical` is true.
+pub fn format_step_outcomes_owned(
+    ctx: &StaticContext,
+    analyzer: &MonotoneAnalyzer,
+    parent_state: &PersistentState,
+    step_outcomes: Vec<StepOutcome>,
+    use_boxes: bool,
+    already_canonical: bool,
+) -> Vec<SolverTransitionOutcome> {
     let parent_fainted = fainted_bits(parent_state);
-    let mut out: Vec<SolverTransitionOutcome> = Vec::new();
+    let mut out: Vec<SolverTransitionOutcome> = Vec::with_capacity(step_outcomes.len());
+
+    let to_concrete = |prob: f64, st: PersistentState, faint_mask: u16| {
+        if already_canonical {
+            terminal_or_concrete_canonical(prob, st, faint_mask)
+        } else {
+            terminal_or_concrete(ctx, prob, st, faint_mask)
+        }
+    };
 
     if !use_boxes {
         for o in step_outcomes {
             let faint_mask = compute_faint_mask(parent_state, &o.state);
-            out.push(terminal_or_concrete(
-                ctx,
-                o.prob,
-                o.state.clone(),
-                faint_mask,
-            ));
+            out.push(to_concrete(o.prob, o.state, faint_mask));
         }
         return bucket_small_tail(out);
     }
@@ -218,18 +215,13 @@ pub fn format_step_outcomes(
 
         if metas.is_empty() {
             let faint_mask = compute_faint_mask(parent_state, &o.state);
-            out.push(terminal_or_concrete(
-                ctx,
-                o.prob,
-                o.state.clone(),
-                faint_mask,
-            ));
+            out.push(to_concrete(o.prob, o.state, faint_mask));
             continue;
         }
 
         if !matches!(o.state.phase, BattlePhase::Turn) || has_zero_or_neg {
             if raw_product <= 16 {
-                for (st, p) in expand_state_hp_dists(&o.state, o.prob) {
+                for (st, p) in expand_state_hp_dists(o.state, o.prob) {
                     let faint_mask = compute_faint_mask(parent_state, &st);
                     out.push(terminal_or_concrete(ctx, p, st, faint_mask));
                 }
@@ -249,7 +241,7 @@ pub fn format_step_outcomes(
                 out.push(make_box_or_singleton(
                     ctx,
                     parent_fainted,
-                    &Arc::new(o.state.clone()),
+                    &Arc::new(o.state),
                     o.prob,
                     axes,
                 ));
@@ -312,7 +304,7 @@ pub fn format_step_outcomes(
         emit_combos(
             ctx,
             parent_fainted,
-            &Arc::new(o.state.clone()),
+            &Arc::new(o.state),
             &metas,
             &final_chunks,
             0,

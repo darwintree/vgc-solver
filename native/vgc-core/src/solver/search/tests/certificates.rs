@@ -37,7 +37,7 @@ fn capped_cell_and_root_intervals_share_the_forced_win() {
             .matrix
             .get()
             .unwrap()
-            .lock()
+            .read()
             .unwrap();
         let group = matrix.group(matrix.group_id(0, 0).unwrap());
         let retained: f64 = group
@@ -92,7 +92,7 @@ fn partially_allocated_split_preserves_the_whole_box() {
         unreachable!()
     };
     let gid = {
-        let mut matrix = lock.lock().unwrap();
+        let mut matrix = lock.write().unwrap();
         let gid = matrix.get_or_create_group(0, 0).0;
         matrix.group_mut(gid).outcomes = Some(vec![BoundedOutcome::monotone_box(data)]);
         gid
@@ -106,7 +106,7 @@ fn partially_allocated_split_preserves_the_whole_box() {
         &mut scratch,
     ));
     assert_eq!(solver.stop_reason().as_deref(), Some("max_nodes"));
-    let matrix = lock.lock().unwrap();
+    let matrix = lock.read().unwrap();
     let outcomes = matrix.group(gid).outcomes.as_ref().unwrap();
     assert_eq!(outcomes.len(), 1);
     assert_eq!(outcomes[0].probability, 1.0);
@@ -175,7 +175,7 @@ fn small_descendants_of_large_roots_keep_lazy_successors() {
         .matrix
         .get()
         .unwrap()
-        .lock()
+        .read()
         .unwrap();
     assert_eq!((matrix.m, matrix.n), (4, 4));
     let group = matrix.group(matrix.group_id(0, 0).unwrap());
@@ -233,7 +233,7 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
         .update_upper(0.75, 2, 0, false);
     let lock = solver.arena.get(parent).matrix.get().unwrap();
     let gid = {
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         let gid = m.get_or_create_group(0, 0).0;
         let mut corners = BoundedOutcome::concrete_lazy(0.5, snapshot(14), 0);
         corners.lazy_lower_snapshot = corners.lazy_snapshot.take();
@@ -255,7 +255,7 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
     ));
     assert_eq!(solver.arena.len(), 2);
     {
-        let m = lock.lock().unwrap();
+        let m = lock.read().unwrap();
         let o = m.outcome(gid, 0).unwrap();
         assert_eq!((o.lazy_lower, o.lazy_upper), (Some(0.25), Some(0.75)));
         let corners = m.outcome(gid, 1).unwrap();
@@ -274,7 +274,7 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
         0,
         &mut scratch
     ));
-    let child = lock.lock().unwrap().outcome(gid, 0).unwrap().child.unwrap();
+    let child = lock.read().unwrap().outcome(gid, 0).unwrap().child.unwrap();
     assert!(solver.arena.get(child).is_initialized());
     assert_eq!(solver.arena.len(), 3);
 }
@@ -302,7 +302,7 @@ fn registration_backs_up_both_lazy_wakes_and_improved_peers() {
         .unwrap();
     let lock = solver.arena.get(parent).matrix.get().unwrap();
     let (direct, watched) = {
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         let direct = m.get_or_create_group(0, 0).0;
         let watched = m.get_or_create_group(0, 1).0;
         m.group_mut(direct).outcomes = Some(vec![BoundedOutcome::concrete_interned(1.0, peer, 0)]);
@@ -330,7 +330,7 @@ fn registration_backs_up_both_lazy_wakes_and_improved_peers() {
         .update_lower(0.25, 2, 0, false);
     // Registration pulls the PP-compatible bound and publishes it at higher HP.
     ops::intern_state(&solver, snapshot(90, 14), &mut scratch).unwrap();
-    let m = lock.lock().unwrap();
+    let m = lock.read().unwrap();
     assert_eq!(m.group(direct).lower, 0.25);
     assert_eq!(m.group(watched).lower, 0.25);
 }
@@ -344,22 +344,39 @@ fn tightening_a_folded_group_reverses_each_coordinates_probes() {
     ops::initialize_node(&solver, parent);
     let lock = solver.arena.get(parent).matrix.get().unwrap();
     let gid = {
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         let gid = m.get_or_create_group(0, 0).0;
         m.fold_equivalent_cell(gid, 0, 1);
         m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::terminal(1.0, 0.25, 0)]);
         for j in [0, 1, 1] {
-            crate::solver::frontier::security::note_probe(&mut m, 0, j);
+            crate::solver::frontier::security::note_probe(&m, 0, j);
         }
-        assert_eq!(m.row_opaque_probes[0], 3);
-        assert_eq!(&m.col_opaque_probes[..2], &[1, 2]);
+        let r0 = m.row_opaque_probes[0].load(std::sync::atomic::Ordering::Relaxed);
+        let c0 = m.col_opaque_probes[0].load(std::sync::atomic::Ordering::Relaxed);
+        let c1 = m.col_opaque_probes[1].load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(r0, 3);
+        assert_eq!([c0, c1], [1, 2]);
         gid
     };
     crate::solver::backup::backup_from(&solver, &[parent], &mut scratch, false);
-    let m = lock.lock().unwrap();
-    assert_eq!(m.row_opaque_probes[0], 0);
-    assert_eq!(&m.col_opaque_probes[..2], &[0, 0]);
-    assert_eq!(m.group(gid).probes, 0);
+    let m = lock.read().unwrap();
+    assert_eq!(
+        m.row_opaque_probes[0].load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    assert_eq!(
+        [
+            m.col_opaque_probes[0].load(std::sync::atomic::Ordering::Relaxed),
+            m.col_opaque_probes[1].load(std::sync::atomic::Ordering::Relaxed)
+        ],
+        [0, 0]
+    );
+    assert_eq!(
+        m.group(gid)
+            .probes
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
     assert_eq!(m.row_blockers[0], m.n - 2);
     assert_eq!(m.col_blockers[1], m.m - 1);
 }
@@ -381,7 +398,7 @@ fn concurrent_backups_reuse_a_saddle_and_publish_a_changed_floor_once() {
     for workers in [1, 4, 8] {
         let floor = workers as f64 / 10.0;
         {
-            let mut m = lock.lock().unwrap();
+            let mut m = lock.write().unwrap();
             let gid = m.get_or_create_group(0, 0).0;
             for j in 1..m.n {
                 m.fold_equivalent_cell(gid, 0, j);
@@ -395,7 +412,7 @@ fn concurrent_backups_reuse_a_saddle_and_publish_a_changed_floor_once() {
                 scope.spawn(|| backup_from(&solver, &[id, id], &mut BackupScratch::new(), true));
             }
         });
-        let m = lock.lock().unwrap();
+        let m = lock.read().unwrap();
         assert_eq!(m.row_floor[0], floor);
         assert_eq!(m.lower_solution.as_ref().unwrap().value, floor);
         assert!((node.bound.read().lower - floor).abs() < 1e-9);
@@ -418,7 +435,7 @@ fn concurrent_workers_share_one_mixed_solve_per_dirty_batch() {
     // Matching pennies in the first two rows, with every extra column
     // paying +1 against both. All other rows have floor -1.
     {
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         for i in 0..2 {
             for j in 0..m.n {
                 if j == i || j >= 2 {
@@ -444,7 +461,7 @@ fn concurrent_workers_share_one_mixed_solve_per_dirty_batch() {
         assert!(node.bound.read().lower.abs() < 1e-9);
         assert!(!node.is_dirty());
         // Re-evaluating the same group also exercises the unchanged path.
-        let mut m = lock.lock().unwrap();
+        let mut m = lock.write().unwrap();
         let gid = m.group_id(0, 0).unwrap();
         m.mark_group_dirty(gid);
         node.mark_dirty();
@@ -504,7 +521,7 @@ fn adversarial_prior_preserves_the_forced_win_at_every_node_cap() {
         ops::initialize_node(&solver, id);
         let (m, n) = {
             let node = solver.arena.get(id);
-            let mut matrix = node.matrix.get().unwrap().lock().unwrap();
+            let mut matrix = node.matrix.get().unwrap().write().unwrap();
             let (m, n) = (matrix.m, matrix.n);
             assert!(m * n > 25 && m * n < 4096);
             let mut row = vec![0.; m];
@@ -534,7 +551,7 @@ fn adversarial_prior_preserves_the_forced_win_at_every_node_cap() {
             result.converged,
             result.upper_bound - result.lower_bound <= 1e-6 + 1e-12
         );
-        let matrix = solver.arena.get(id).matrix.get().unwrap().lock().unwrap();
+        let matrix = solver.arena.get(id).matrix.get().unwrap().read().unwrap();
         for idx in 0..m * n {
             if matrix.cell_group[idx].is_none() {
                 assert_eq!(
