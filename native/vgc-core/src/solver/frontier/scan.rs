@@ -174,5 +174,5 @@ pub(crate) fn tie_prefers(a: (f64, u64), b: (f64, u64)) -> bool {
     if (a.0 - b.0).abs() <= FRONTIER_TIE_EPSILON {
         return a.1 > b.1;
     }
-    false
+    a.0 > b.0
 }

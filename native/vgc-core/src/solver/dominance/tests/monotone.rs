@@ -173,3 +173,35 @@ fn nd_duplicate_lower_frontier_caps_and_keeps_best() {
     assert!((bound(arena.get(b)).lower - 0.6).abs() <= EPSILON);
     let _ = DEFAULT_UPPER;
 }
+
+#[test]
+fn pp_and_hp_bounds_cross_in_both_directions() {
+    let index = crate::solver::dominance::DominanceIndex::new();
+    let key = state(100, [16; 4]);
+    let arena = arena_of(&[key.clone(), key.clone(), key.clone()]);
+    let [a, b, c] = [NodeId(0), NodeId(1), NodeId(2)];
+    for (id, pp) in [(a, 12), (b, 16)] {
+        arena
+            .get(id)
+            .pp_sig
+            .set(Some(pp_sig(key.clone(), [pp; 4], 1)))
+            .unwrap();
+        assert!(index.pp.register(&arena, None, id));
+    }
+    for (id, hp) in [(b, 100), (c, 120)] {
+        arena
+            .get(id)
+            .mono_sig
+            .set(Some(mono_sig(key.clone(), hp, MonotoneKind::H1)))
+            .unwrap();
+        assert!(index.monotone.register(&arena, None, id));
+    }
+    let mut out = PropagationOutput::default();
+    arena.get(a).bound.update_lower(0.25, 2, 0, false);
+    index.propagate(&arena, a, None, &mut out);
+    assert_eq!(bound(arena.get(c)).lower, 0.25);
+    out.clear();
+    arena.get(c).bound.update_upper(0.5, 2, 0, false);
+    index.propagate(&arena, c, None, &mut out);
+    assert_eq!(bound(arena.get(a)).upper, 0.5);
+}

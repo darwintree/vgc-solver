@@ -166,7 +166,7 @@ impl SearchNode {
 }
 
 /// Chunked arena of nodes indexed by monotonically increasing NodeId.
-type ArenaChunk = Box<[OnceLock<SearchNode>]>;
+pub(crate) type ArenaChunk = Box<[OnceLock<SearchNode>]>;
 
 #[derive(Debug)]
 pub struct ChunkedArena {
@@ -236,6 +236,13 @@ impl ChunkedArena {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub(crate) fn into_chunks(self) -> impl Iterator<Item = ArenaChunk> {
+        self.chunks
+            .into_vec()
+            .into_iter()
+            .filter_map(OnceLock::into_inner)
     }
 }
 

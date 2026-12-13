@@ -276,9 +276,17 @@ impl DominanceIndex {
         root_id: Option<NodeId>,
         out: &mut PropagationOutput,
     ) {
-        self.monotone.propagate(arena, source_id, root_id, out);
-        self.pp.propagate(arena, source_id, root_id, out);
+        let mono = self.monotone.propagate(arena, source_id, root_id, out);
+        let pp = self.pp.propagate(arena, source_id, root_id, out);
         self.joint.propagate(arena, source_id, root_id, out);
+        // Each pass releases its shard before crossing to the other index.
+        // Only direct peers get a second hop.
+        for id in mono {
+            self.pp.propagate(arena, id, root_id, out);
+        }
+        for id in pp {
+            self.monotone.propagate(arena, id, root_id, out);
+        }
     }
 
     /// Read-only lookup of existing node / frontier / peer bounds.
@@ -335,7 +343,7 @@ impl DominanceIndex {
         if let Some(s) = &sig {
             if !s.vec.is_empty() && !s.pp.is_empty() {
                 self.joint.query(s, &mut bounds, req);
-                joint_sig = Some(s.clone());
+                joint_sig = sig;
             }
         }
         if bounds.upper - bounds.lower > 1e-9 {
@@ -364,7 +372,7 @@ impl DominanceIndex {
     #[allow(clippy::too_many_arguments)]
     pub fn register_lazy_watchers(
         &self,
-        snapshot: PersistentState,
+        snapshot: impl Into<std::sync::Arc<PersistentState>>,
         joint_sig: Option<&JointMonoPpSignature>,
         parent: NodeId,
         group_id: CellGroupId,
@@ -376,7 +384,7 @@ impl DominanceIndex {
         init_upper: f64,
     ) {
         self.exact
-            .register(snapshot, parent, group_id, outcome_idx, kind);
+            .register(snapshot.into(), parent, group_id, outcome_idx, kind);
         if let Some(sig) = joint_sig {
             if !sig.vec.is_empty() && !sig.pp.is_empty() {
                 self.joint.register_lazy_watcher(

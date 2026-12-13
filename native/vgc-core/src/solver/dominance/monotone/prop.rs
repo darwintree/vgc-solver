@@ -52,7 +52,7 @@ pub(super) fn propagate_1d(
     group: &MonotoneGroup,
     root_id: Option<NodeId>,
     out: &mut PropagationOutput,
-    _touched: &mut Vec<NodeId>,
+    touched: &mut Vec<NodeId>,
 ) {
     let (can_lower, can_upper) = flags;
     let source = arena.get(source_id).bound.read();
@@ -76,6 +76,7 @@ pub(super) fn propagate_1d(
             ) {
                 out.monotone_updates += 1;
                 out.updated_nodes.push(entry.id);
+                touched.push(entry.id);
             }
         }
     }
@@ -98,6 +99,7 @@ pub(super) fn propagate_1d(
             ) {
                 out.monotone_updates += 1;
                 out.updated_nodes.push(entry.id);
+                touched.push(entry.id);
             }
         }
     }
@@ -112,7 +114,7 @@ pub(super) fn propagate_2d(
     group: &mut MonotoneGroup,
     root_id: Option<NodeId>,
     out: &mut PropagationOutput,
-    _touched: &mut Vec<NodeId>,
+    touched: &mut Vec<NodeId>,
 ) {
     let (h1, h2) = hp;
     let (can_lower, can_upper) = flags;
@@ -169,6 +171,7 @@ pub(super) fn propagate_2d(
                 {
                     out.monotone_updates += 1;
                     out.updated_nodes.push(entry.id);
+                    touched.push(entry.id);
                 }
             }
         }
@@ -225,6 +228,7 @@ pub(super) fn propagate_2d(
                 {
                     out.monotone_updates += 1;
                     out.updated_nodes.push(entry.id);
+                    touched.push(entry.id);
                 }
             }
         }
@@ -240,7 +244,7 @@ pub(super) fn propagate_nd(
     group: &mut MonotoneGroup,
     root_id: Option<NodeId>,
     out: &mut PropagationOutput,
-    _touched: &mut Vec<NodeId>,
+    touched: &mut Vec<NodeId>,
 ) {
     let (can_lower, can_upper) = flags;
     let source = arena.get(source_id).bound.read();
@@ -293,6 +297,7 @@ pub(super) fn propagate_nd(
                 {
                     out.monotone_updates += 1;
                     out.updated_nodes.push(entry.id);
+                    touched.push(entry.id);
                 }
             }
         }
@@ -346,6 +351,7 @@ pub(super) fn propagate_nd(
                 {
                     out.monotone_updates += 1;
                     out.updated_nodes.push(entry.id);
+                    touched.push(entry.id);
                 }
             }
         }

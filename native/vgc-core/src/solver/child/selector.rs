@@ -6,7 +6,7 @@ use crate::solver::arena::{
 };
 
 use super::groups;
-use super::scratch::{group_for, ChildSelectScratch, GroupMember};
+use super::scratch::{ChildSelectScratch, GroupEntry, GroupMember};
 use super::{ChildSelection, FULL_SPREAD, GAP_EPS, KIND_SNAPSHOT};
 
 const TARGET_LOWER_BITS: u16 = 0x0fc0;
@@ -100,15 +100,15 @@ fn eff_score(ctx: &Ctx<'_>, raw: f64, child: Option<NodeId>, faint: u16) -> f64 
     } else {
         action_count(ctx.node.actions1.get())
     };
-    if let Some(id) = child {
-        let n = ctx.arena.get(id);
-        if n.is_initialized() {
-            est = if ctx.prefer_lower {
-                action_count(n.actions2.get())
-            } else {
-                action_count(n.actions1.get())
-            };
-        }
+    if let Some(n) = child
+        .map(|id| ctx.arena.get(id))
+        .filter(|n| n.is_initialized())
+    {
+        est = if ctx.prefer_lower {
+            action_count(n.actions2.get())
+        } else {
+            action_count(n.actions1.get())
+        };
     } else {
         let bits = if ctx.prefer_lower {
             TARGET_LOWER_BITS
@@ -159,7 +159,7 @@ pub(crate) fn corner_gap(
         }
         return child_gap(ctx.arena, id);
     }
-    if lazy {
+    if lazy && !scratch.limit_reached {
         return if lower {
             (DEFAULT_UPPER - val).max(0.0)
         } else {
@@ -211,22 +211,9 @@ pub(crate) fn select(
         prefer_lower,
     };
     let limit_reached = scratch.limit_reached;
-    let no_mono = outcomes.iter().all(|o| {
-        o.utility.is_some()
-            || (o.box_data.is_none()
-                && o.child.is_none_or(|id| {
-                    arena
-                        .get(id)
-                        .mono_sig
-                        .get()
-                        .and_then(|s| s.as_ref())
-                        .is_none()
-                }))
-    });
-    if no_mono {
-        return super::corner::select_fast(&ctx, outcomes, &scratch.path, limit_reached);
-    }
-    scratch.reset();
+    scratch.groups.clear();
+    // Borrow keys only for this scan. Coordinates are members, not group identity.
+    let mut group_index = rustc_hash::FxHashMap::default();
     let mut best_single: Option<NodeId> = None;
     let mut best_single_score = -1.0;
     let mut best_lazy: Option<usize> = None;
@@ -314,6 +301,9 @@ pub(crate) fn select(
         }
         let raw = outcome.probability * gap;
         max_single = max_single.max(raw);
+        if scratch.path.contains(&child) {
+            continue;
+        }
         if gap >= FULL_SPREAD - EPSILON && outcome.probability > best_untouched {
             best_untouched = outcome.probability;
         }
@@ -326,14 +316,19 @@ pub(crate) fn select(
                 }
             }
             Some(sig) => {
-                let g = group_for(
-                    &mut scratch.groups,
-                    &scratch.members,
-                    &mut scratch.group_index,
-                    sig,
-                );
+                let g = *group_index
+                    .entry((&sig.group_key, sig.kind))
+                    .or_insert_with(|| {
+                        let idx = scratch.groups.len();
+                        scratch.groups.push(GroupEntry {
+                            kind: sig.kind,
+                            score: 0.0,
+                            members: Default::default(),
+                        });
+                        idx
+                    });
                 scratch.groups[g].score += score;
-                scratch.members.push(GroupMember {
+                scratch.groups[g].members.push(GroupMember {
                     child,
                     prob: outcome.probability,
                 });
@@ -358,7 +353,7 @@ pub(crate) fn select(
         && best_concrete > 0.0
         && best_untouched >= best_opaque_prob * 0.002;
     if let Some(idx) = best_opaque {
-        if !defer_opaque && best_opaque_score >= best_concrete - EPSILON {
+        if !limit_reached && !defer_opaque && best_opaque_score >= best_concrete - EPSILON {
             return ChildSelection::Split {
                 outcome_idx: idx,
                 max_single_score: max_single,
@@ -418,14 +413,7 @@ pub(crate) fn select(
         };
     }
     let group_idx = best_group.unwrap_or(0);
-    let (node_id, _) = groups::pick(
-        arena,
-        &scratch.groups,
-        &scratch.members,
-        group_idx,
-        prefer_lower,
-        max_single,
-    );
+    let node_id = groups::pick(arena, &scratch.groups[group_idx], prefer_lower);
     ChildSelection::Child {
         node_id,
         max_single_score: max_single,

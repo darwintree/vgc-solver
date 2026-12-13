@@ -26,7 +26,6 @@ pub(crate) fn plan_node(
     config: &FrontierConfig,
     scratch: &mut FrontierScratch,
     lower_proof: &mut bool,
-    direction_chosen: &mut bool,
     path_out: &mut Vec<(NodeId, usize, usize)>,
 ) -> Option<Next> {
     let guard = cur.matrix.get_or_init(|| {
@@ -54,45 +53,49 @@ pub(crate) fn plan_node(
     } else {
         None
     };
-    let node_policy = if config.selection_policy == SelectionPolicy::Auto {
-        if cur_id == root_id {
+    let at_root = cur_id == root_id;
+    let node_policy = match config.selection_policy {
+        SelectionPolicy::Auto if at_root => {
             super::selection_policy_for_root(config, &matrix, root_bound, scratch)
-        } else {
-            local_policy(&matrix, is_large)
         }
-    } else {
-        config.selection_policy
+        SelectionPolicy::Auto if is_large => local_policy(&matrix),
+        SelectionPolicy::Auto if scratch.auto_joint => SelectionPolicy::Joint,
+        SelectionPolicy::Auto => SelectionPolicy::Security,
+        explicit => explicit,
     };
-    if node_policy == SelectionPolicy::Security && !*direction_chosen {
-        *lower_proof = choose_direction(config, &matrix, root_id, cur_id, root_bound, scratch);
-        *direction_chosen = true;
+    let bound = cur.bound.read();
+    if at_root && node_policy == SelectionPolicy::Security {
+        scratch.begin_turn();
+        *lower_proof = choose_direction(config, &matrix, bound, scratch);
     }
-    let step_lower = *lower_proof;
-    let mut chosen = if node_policy == SelectionPolicy::Security {
-        security::choose(arena, config, &matrix, conc, step_lower, scratch)
+    let step_lower = if !at_root && is_large && node_policy == SelectionPolicy::Security {
+        super::policy::local_direction(&mut matrix, bound, *lower_proof)
+    } else {
+        *lower_proof
+    };
+    let cand = if node_policy == SelectionPolicy::Security {
+        security::choose(
+            arena, config, &matrix, conc, step_lower, scratch, bound, at_root,
+        )
+        .or_else(|| joint::choose(arena, config, &matrix, conc, scratch))
     } else {
         joint::choose(arena, config, &matrix, conc, scratch)
-    };
-    if chosen.is_none() {
-        chosen = joint::choose(arena, config, &matrix, conc, scratch);
-    }
-    let cand = chosen?;
+    }?;
     if cand.gap <= 1e-9 {
         return None;
     }
 
-    let Some(gid) = matrix.group_id(cand.i, cand.j) else {
-        if is_large {
-            security::note_probe(&mut matrix, cand.i, cand.j, step_lower);
-        }
+    let gid = matrix.group_id(cand.i, cand.j);
+    if is_unexpanded(&matrix, cand.i, cand.j) {
         path_out.push((cur_id, cand.i, cand.j));
         return Some(Next::Action(FrontierAction::ExpandCell {
             node: cur_id,
             i: cand.i,
             j: cand.j,
-            group_id: None,
+            group_id: gid,
         }));
-    };
+    }
+    let gid = gid?;
 
     if is_large && node_policy == SelectionPolicy::Security {
         security::note_stall(&mut matrix, cand.i, cand.j, step_lower);
@@ -103,12 +106,32 @@ pub(crate) fn plan_node(
     };
     if fully_unknown {
         if is_large {
-            security::note_probe(&mut matrix, cand.i, cand.j, step_lower);
+            security::note_probe(&mut matrix, cand.i, cand.j);
+            if scratch.child_scratch.path.len() >= 6 {
+                let row = node_policy == SelectionPolicy::Security && step_lower;
+                let count = if row { matrix.n } else { matrix.m };
+                for k in 0..count {
+                    let (i, j) = if row { (cand.i, k) } else { (k, cand.j) };
+                    if is_unexpanded(&matrix, i, j) {
+                        let (lo, hi) = cell_bounds(&matrix, i, j);
+                        if hi - lo > 1e-9 {
+                            path_out.push((cur_id, i, j));
+                            return Some(Next::Action(FrontierAction::ExpandCell {
+                                node: cur_id,
+                                i,
+                                j,
+                                group_id: matrix.group_id(i, j),
+                            }));
+                        }
+                    }
+                }
+            }
         } else {
             let (row_strat, col_strat) = joint::node_strategies(config, &matrix, scratch);
             if let Some(sibling) =
                 small_matrix_sibling(&matrix, cand, node_policy, step_lower, row_strat, col_strat)
             {
+                path_out.push((cur_id, sibling.i, sibling.j));
                 return Some(Next::Action(FrontierAction::ExpandCell {
                     node: cur_id,
                     i: sibling.i,
@@ -126,7 +149,7 @@ pub(crate) fn plan_node(
         scratch.mono_corner_turn = turn.wrapping_add(1);
         turn & 1 == 0
     };
-    scratch.child_scratch.path = scratch.visited.clone();
+    scratch.child_scratch.limit_reached = arena.len() >= config.max_nodes;
     let need_lower = node_policy != SelectionPolicy::Security || step_lower;
     let need_upper = node_policy != SelectionPolicy::Security || !step_lower;
     let selection = select_cell_child(
@@ -136,10 +159,10 @@ pub(crate) fn plan_node(
         gid,
         need_lower,
         need_upper,
-        config.tolerance,
         prefer_lower,
         &mut scratch.child_scratch,
     );
+    path_out.push((cur_id, cand.i, cand.j));
     match selection {
         ChildSelection::RefreshOnly { .. } => {
             Some(Next::Action(FrontierAction::RefreshOnly { node: cur_id }))
@@ -182,15 +205,14 @@ pub(crate) fn plan_node(
                     group_id: Some(gid),
                 }));
             }
-            path_out.push((cur_id, cand.i, cand.j));
             Some(Next::Descend(node_id))
         }
         ChildSelection::None { .. } => None,
     }
 }
 
-fn local_policy(matrix: &NodeMatrix, is_large: bool) -> SelectionPolicy {
-    let mixed_eps = if is_large { 1e-3 } else { 1e-9 };
+fn local_policy(matrix: &NodeMatrix) -> SelectionPolicy {
+    let mixed_eps = 1e-3;
     let (Some(lower), Some(upper)) = (&matrix.lower_solution, &matrix.upper_solution) else {
         return SelectionPolicy::Security;
     };
@@ -264,9 +286,9 @@ fn small_matrix_sibling(
 pub(crate) fn find_any_frontier(
     arena: &ChunkedArena,
     root_id: NodeId,
-    _config: &FrontierConfig,
-    _scratch: &mut FrontierScratch,
+    path: &mut Vec<(NodeId, usize, usize)>,
 ) -> Option<FrontierAction> {
+    path.clear();
     let mut stack = vec![root_id];
     let mut seen: FxHashSet<NodeId> = FxHashSet::default();
     while let Some(id) = stack.pop() {
@@ -298,6 +320,7 @@ pub(crate) fn find_any_frontier(
                     continue;
                 }
                 let Some(gid) = matrix.group_id(i, j) else {
+                    path.push((id, i, j));
                     return Some(FrontierAction::ExpandCell {
                         node: id,
                         i,
@@ -307,6 +330,7 @@ pub(crate) fn find_any_frontier(
                 };
                 let group = matrix.group(gid);
                 let Some(outcomes) = group.outcomes.as_ref() else {
+                    path.push((id, i, j));
                     return Some(FrontierAction::ExpandCell {
                         node: id,
                         i,
@@ -315,6 +339,7 @@ pub(crate) fn find_any_frontier(
                     });
                 };
                 if group.remaining_probability > 0.0 {
+                    path.push((id, i, j));
                     return Some(FrontierAction::ExpandCell {
                         node: id,
                         i,
@@ -331,6 +356,7 @@ pub(crate) fn find_any_frontier(
                             continue;
                         }
                         if outcome.child.is_none() && outcome.lazy_lower_snapshot.is_some() {
+                            path.push((id, i, j));
                             return Some(FrontierAction::MaterializeLazy {
                                 node: id,
                                 group_id: gid,
@@ -339,6 +365,7 @@ pub(crate) fn find_any_frontier(
                             });
                         }
                         if outcome.upper_child.is_none() && outcome.lazy_upper_snapshot.is_some() {
+                            path.push((id, i, j));
                             return Some(FrontierAction::MaterializeLazy {
                                 node: id,
                                 group_id: gid,
@@ -349,6 +376,7 @@ pub(crate) fn find_any_frontier(
                         if outcome.box_data.as_ref().is_some_and(|b| {
                             b.tail.is_some() || b.axes.iter().any(|a| a.entries.len() > 1)
                         }) {
+                            path.push((id, i, j));
                             return Some(FrontierAction::SplitOutcome {
                                 node: id,
                                 group_id: gid,
@@ -369,6 +397,7 @@ pub(crate) fn find_any_frontier(
                         if gap <= 1e-9 {
                             continue;
                         }
+                        path.push((id, i, j));
                         return Some(FrontierAction::MaterializeLazy {
                             node: id,
                             group_id: gid,

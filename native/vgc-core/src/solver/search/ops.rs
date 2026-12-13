@@ -8,7 +8,13 @@
 //! transposition table or the dominance index. Parent links are only written
 //! after the matrix lock is released.
 
+mod intern;
+mod lazy;
+pub use lazy::materialize_lazy;
+
 use std::sync::atomic::Ordering;
+
+use intern::{intern_outcome, LazyWatch};
 
 use smallvec::SmallVec;
 
@@ -17,47 +23,15 @@ use crate::engine::{
 };
 use crate::solver::arena::{
     BoundedOutcome, CellConcurrency, CellGroupId, NodeId, NodeMatrix, PpTemplateKey, SearchNode,
-    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
+    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, PROBABILITY_SUM_TOLERANCE,
 };
 use crate::solver::backup::{backup_from, BackupScratch};
 use crate::solver::dominance::ExactWakeEvent;
 use crate::solver::search::SharedSolver;
 use crate::solver::signatures::{
-    format_step_outcomes, protect_contraction_info, JointMonoPpSignature, MonotoneAnalyzer,
-    MonotoneBoxData, SolverTransitionOutcome, ViolatedSide,
+    format_step_outcomes, protect_contraction_info, MonotoneAnalyzer, ViolatedSide,
 };
 use crate::state::{PersistentState, TurnScratch};
-
-/// A lazy outcome that must be subscribed to dominance wakeups.
-struct LazyWatch {
-    local_idx: usize,
-    outcome_uid: u32,
-    state: PersistentState,
-    joint_sig: Option<JointMonoPpSignature>,
-    kind: u8,
-    req_faint: u16,
-    req_drain: bool,
-    lower: f64,
-    upper: f64,
-}
-
-impl LazyWatch {
-    /// Registers the watcher. Must run after the parent matrix lock is dropped.
-    fn register(&self, solver: &SharedSolver, parent: NodeId, group_id: CellGroupId) {
-        solver.dominance.register_lazy_watchers(
-            self.state.clone(),
-            self.joint_sig.as_ref(),
-            parent,
-            group_id,
-            self.outcome_uid,
-            self.kind,
-            self.req_faint,
-            self.req_drain,
-            self.lower,
-            self.upper,
-        );
-    }
-}
 
 /// Interns a canonical state, returning the existing or freshly allocated node.
 pub fn intern_state(
@@ -68,12 +42,11 @@ pub fn intern_state(
     let mut canonical = state;
     canonical.canonicalize_in_place(&solver.ctx);
     let terminal = crate::engine::terminal_utility(&canonical);
-    let Some((node_id, created)) = solver.tt.get_or_intern(
-        canonical.clone(),
-        terminal,
-        &solver.arena,
-        solver.options.max_nodes,
-    ) else {
+    let Some((node_id, created)) =
+        solver
+            .tt
+            .get_or_intern(canonical, terminal, &solver.arena, solver.options.max_nodes)
+    else {
         solver.limit_reached.store(true, Ordering::Release);
         solver.set_stop_reason("max_nodes");
         return None;
@@ -92,7 +65,7 @@ pub fn intern_state(
     let mut wakes: Vec<ExactWakeEvent> = Vec::new();
     solver
         .dominance
-        .on_node_interned(&canonical, node_id, &mut wakes);
+        .on_node_interned(&solver.arena.get(node_id).state, node_id, &mut wakes);
     solver.dominance.register_node(
         &solver.ctx,
         &solver.analyzer,
@@ -101,6 +74,7 @@ pub fn intern_state(
         Some(solver.root_id),
         &mut scratch.prop_out,
     );
+    solver.drain_propagation(scratch);
     let attached = solver.apply_interned_wakes(&wakes, scratch);
     if attached > 0 {
         solver
@@ -141,6 +115,11 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let protect = protect_contraction_info(&solver.ctx, &solver.analyzer, &node.state);
 
     let (m, n) = (actions1.len(), actions2.len());
+    if node_id == solver.root_id {
+        solver
+            .root_is_large_matrix
+            .store(m * n > 25, Ordering::Relaxed);
+    }
     let _ = node.actions1.set(actions1);
     let _ = node.actions2.set(actions2);
     let _ = node.action_flags1.set(flags1);
@@ -153,187 +132,6 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     node.take_dirty();
     node.publish_initialized_locked();
     solver.stats.expanded_states.fetch_add(1, Ordering::Relaxed);
-}
-
-/// Interns or lazily records one concrete child.
-#[allow(clippy::too_many_arguments)]
-fn concrete_outcome(
-    solver: &SharedSolver,
-    prob: f64,
-    mut state: PersistentState,
-    faint_mask: u16,
-    use_lazy: bool,
-    local_idx: usize,
-    watches: &mut Vec<LazyWatch>,
-    scratch: &mut BackupScratch,
-) -> Option<BoundedOutcome> {
-    state.canonicalize_in_place(&solver.ctx);
-    if let Some(existing) = solver.tt.get(&state) {
-        solver.stats.memo_hits.fetch_add(1, Ordering::Relaxed);
-        return Some(BoundedOutcome::concrete_interned(
-            prob, existing, faint_mask,
-        ));
-    }
-    if !use_lazy || crate::engine::terminal_utility(&state).is_some() {
-        return intern_state(solver, state, scratch)
-            .map(|id| BoundedOutcome::concrete_interned(prob, id, faint_mask));
-    }
-    let query = solver.query_lazy(&state, (0, false, 0, false));
-    let mut outcome = BoundedOutcome::concrete_lazy(prob, state.clone(), faint_mask);
-    outcome.write_lazy_both(&query);
-    if query.upper - query.lower > 1e-9 {
-        watches.push(LazyWatch {
-            local_idx,
-            outcome_uid: 0,
-            state,
-            joint_sig: query.joint_sig,
-            kind: 0,
-            req_faint: 0,
-            req_drain: false,
-            lower: query.lower,
-            upper: query.upper,
-        });
-    }
-    Some(outcome)
-}
-
-/// Resolves one box corner into the outcome's child slot or a lazy watcher.
-#[allow(clippy::too_many_arguments)]
-fn resolve_corner(
-    solver: &SharedSolver,
-    outcome: &mut BoundedOutcome,
-    is_lower: bool,
-    state: Option<PersistentState>,
-    req_faint: u16,
-    req_drain: bool,
-    local_idx: usize,
-    watches: &mut Vec<LazyWatch>,
-    scratch: &mut BackupScratch,
-) {
-    let Some(mut state) = state else {
-        return;
-    };
-    state.canonicalize_in_place(&solver.ctx);
-    let req = if is_lower {
-        (req_faint, req_drain, 0, false)
-    } else {
-        (0, false, req_faint, req_drain)
-    };
-    let query = solver.query_lazy(&state, req);
-    if let Some(id) = query.node {
-        solver.stats.memo_hits.fetch_add(1, Ordering::Relaxed);
-        if is_lower {
-            outcome.child = Some(id);
-        } else {
-            outcome.upper_child = Some(id);
-        }
-        return;
-    }
-    if crate::engine::terminal_utility(&state).is_some() {
-        if let Some(id) = intern_state(solver, state, scratch) {
-            if is_lower {
-                outcome.child = Some(id);
-            } else {
-                outcome.upper_child = Some(id);
-            }
-        }
-        return;
-    }
-    if is_lower {
-        outcome.write_lazy_lower(&query);
-        outcome.lazy_lower_snapshot = Some(Box::new(state.clone()));
-    } else {
-        outcome.write_lazy_upper(&query);
-        outcome.lazy_upper_snapshot = Some(Box::new(state.clone()));
-    }
-    let relevant = if is_lower {
-        query.lower < DEFAULT_UPPER - 1e-9
-    } else {
-        query.upper > DEFAULT_LOWER + 1e-9
-    };
-    if relevant {
-        watches.push(LazyWatch {
-            local_idx,
-            outcome_uid: 0,
-            state,
-            joint_sig: query.joint_sig,
-            kind: if is_lower { 1 } else { 2 },
-            req_faint,
-            req_drain,
-            lower: query.lower,
-            upper: query.upper,
-        });
-    }
-}
-
-/// Turns a monotone box into a bounded outcome with interned or lazy corners.
-fn box_outcome(
-    solver: &SharedSolver,
-    data: Box<MonotoneBoxData>,
-    use_lazy: bool,
-    local_idx: usize,
-    watches: &mut Vec<LazyWatch>,
-    scratch: &mut BackupScratch,
-) -> BoundedOutcome {
-    let (prob, faint_mask) = (data.prob, data.faint_mask);
-    let lo_req = (data.lower_req_no_faint_mask, data.lower_req_no_drain);
-    let hi_req = (data.upper_req_no_faint_mask, data.upper_req_no_drain);
-    let has_cond = lo_req != (0, false) || hi_req != (0, false);
-    let lower_state = data.lower_state.clone();
-    let upper_state = data.upper_state.clone();
-    let mut outcome = BoundedOutcome::monotone_box(data);
-
-    if use_lazy {
-        for (lower, state, req) in [(true, lower_state, lo_req), (false, upper_state, hi_req)] {
-            resolve_corner(
-                solver,
-                &mut outcome,
-                lower,
-                state,
-                req.0,
-                req.1,
-                local_idx,
-                watches,
-                scratch,
-            );
-        }
-    } else {
-        outcome.child = lower_state.and_then(|state| intern_state(solver, state, scratch));
-        outcome.upper_child = upper_state.and_then(|state| intern_state(solver, state, scratch));
-    }
-    match outcome.child {
-        Some(child) if !has_cond && outcome.child == outcome.upper_child => {
-            BoundedOutcome::concrete_interned(prob, child, faint_mask)
-        }
-        _ => outcome,
-    }
-}
-
-fn intern_outcome(
-    solver: &SharedSolver,
-    outcome: SolverTransitionOutcome,
-    use_lazy: bool,
-    local_idx: usize,
-    watches: &mut Vec<LazyWatch>,
-    scratch: &mut BackupScratch,
-) -> Option<BoundedOutcome> {
-    Some(match outcome {
-        SolverTransitionOutcome::Terminal {
-            prob,
-            utility,
-            faint_mask,
-        } => BoundedOutcome::terminal(prob, utility, faint_mask),
-        SolverTransitionOutcome::Concrete {
-            prob,
-            state,
-            faint_mask,
-        } => concrete_outcome(
-            solver, prob, state, faint_mask, use_lazy, local_idx, watches, scratch,
-        )?,
-        SolverTransitionOutcome::MonotoneBox(data) => {
-            box_outcome(solver, data, use_lazy, local_idx, watches, scratch)
-        }
-    })
 }
 
 /// Runs the turn transition, using the PP template cache when available.
@@ -350,18 +148,20 @@ fn run_transition(
         .analyzer
         .can_use_pp_template_cache
         .then(|| PpTemplateKey::new(&solver.ctx, &node.state, action1, action2));
-    let step = match key.as_ref() {
-        Some(key) => match solver.pp_cache.lookup_and_instantiate(key, &node.state) {
-            Some(cached) => {
-                solver.stats.pp_cache_hits.fetch_add(1, Ordering::Relaxed);
-                cached
-            }
-            None => step_battle_dist(&solver.ctx, &node.state, action1, action2, turn_scratch),
-        },
-        None => step_battle_dist(&solver.ctx, &node.state, action1, action2, turn_scratch),
-    };
+    if let Some(cached) = key
+        .as_ref()
+        .and_then(|key| solver.pp_cache.lookup_and_instantiate(key, &node.state))
+    {
+        solver.stats.pp_cache_hits.fetch_add(1, Ordering::Relaxed);
+        return Some(cached);
+    }
+
+    let mut step = step_battle_dist(&solver.ctx, &node.state, action1, action2, turn_scratch);
+    super::forced_switch::resolve_forced_switches(&solver.ctx, &mut step, turn_scratch);
     if let Some(key) = key {
-        solver.pp_cache.store(key, &node.state, &step, true);
+        solver
+            .pp_cache
+            .store(key, &node.state, &step, step.remaining_mass == 0.0);
     }
     Some(step)
 }
@@ -394,7 +194,7 @@ pub fn expand_cell(
     let (Some(action1), Some(action2)) = (actions1.get(i), actions2.get(j)) else {
         return false;
     };
-    let use_lazy = solver.options.lazy_cells && actions1.len() * actions2.len() > 25;
+    let use_lazy = solver.options.lazy_cells && solver.root_is_large_matrix.load(Ordering::Relaxed);
     let Some(step) = run_transition(solver, node, i, j, turn_scratch) else {
         return false;
     };
@@ -430,13 +230,25 @@ pub fn expand_cell(
     let mut watches: Vec<LazyWatch> = Vec::new();
     let mut linked: SmallVec<[NodeId; 8]> = SmallVec::new();
     let mut interned: Vec<BoundedOutcome> = Vec::with_capacity(formatted.len());
+    let mut remaining = step.remaining_mass;
     for o in formatted {
+        let prob = o.prob();
         let local_idx = interned.len();
         if let Some(bo) =
             intern_outcome(solver, o, use_lazy, local_idx, &mut watches, backup_scratch)
         {
             interned.push(bo);
+        } else {
+            // Unallocated successors still contribute [-prob, prob] during backup.
+            remaining += prob;
         }
+    }
+    let total = remaining + interned.iter().map(|o| o.probability).sum::<f64>();
+    if !total.is_finite() || (total - 1.0).abs() > PROBABILITY_SUM_TOLERANCE {
+        // Fail closed if the engine supplied an incomplete distribution.
+        remaining = 1.0;
+        interned.clear();
+        watches.clear();
     }
     for outcome in &interned {
         linked.extend(outcome.child);
@@ -459,7 +271,7 @@ pub fn expand_cell(
             }
         }
         group.outcomes = Some(interned);
-        group.remaining_probability = step.remaining_mass;
+        group.remaining_probability = remaining;
         let rows: &[usize] = if eq_rows.is_empty() {
             &[i][..]
         } else {
@@ -496,7 +308,7 @@ pub fn expand_cell(
     for &child in linked.iter() {
         solver.link_child(node_id, group_id, child);
     }
-    for watch in &watches {
+    for watch in watches {
         watch.register(solver, node_id, group_id);
     }
     node.mark_dirty();
@@ -541,21 +353,16 @@ pub fn split_outcome(
     let Some(lock) = node.matrix.get() else {
         return false;
     };
-    let (data, violated, target_uid, use_lazy) = {
+    let use_lazy = solver.options.lazy_cells && solver.root_is_large_matrix.load(Ordering::Relaxed);
+    let (data, violated, target_uid) = {
         let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let use_lazy = solver.options.lazy_cells && matrix.m * matrix.n > 25;
         let Some(outcome) = matrix.outcome(group_id, outcome_idx) else {
             return false;
         };
         let Some(data) = outcome.box_data.as_ref() else {
             return false;
         };
-        (
-            (**data).clone(),
-            violated_side(solver, outcome),
-            outcome.uid,
-            use_lazy,
-        )
+        (data.clone(), violated_side(solver, outcome), outcome.uid)
     };
 
     let replacements = data.split(&solver.ctx, violated);
@@ -567,13 +374,18 @@ pub fn split_outcome(
     let mut bounded: Vec<BoundedOutcome> = Vec::with_capacity(replacements.len());
     for r in replacements {
         let local_idx = bounded.len();
-        if let Some(bo) =
-            intern_outcome(solver, r, use_lazy, local_idx, &mut watches, backup_scratch)
-        {
-            bounded.push(bo);
+        let Some(bo) = intern_outcome(solver, r, use_lazy, local_idx, &mut watches, backup_scratch)
+        else {
+            // Nothing has been published. Keep the original box and its bounds.
+            return false;
+        };
+        if solver.limit_reached.load(Ordering::Acquire) {
+            return false;
         }
+        bounded.push(bo);
     }
-    if bounded.is_empty() {
+    let mass = bounded.iter().map(|o| o.probability).sum::<f64>();
+    if !mass.is_finite() || (mass - data.prob).abs() > PROBABILITY_SUM_TOLERANCE {
         return false;
     }
     for outcome in &bounded {
@@ -590,7 +402,7 @@ pub fn split_outcome(
             let Some(outcomes) = group.outcomes.as_ref() else {
                 return false;
             };
-            if target_uid != 0 {
+            let idx = if target_uid != 0 {
                 let Some(pos) = outcomes.iter().position(|o| o.uid == target_uid) else {
                     return false;
                 };
@@ -599,7 +411,20 @@ pub fn split_outcome(
                 outcome_idx
             } else {
                 return false;
+            };
+            // Check the whole group under the publication lock so small errors
+            // from successive or concurrent splits cannot accumulate.
+            let total = group.remaining_probability
+                + outcomes[..idx]
+                    .iter()
+                    .chain(&bounded)
+                    .chain(&outcomes[idx + 1..])
+                    .map(|o| o.probability)
+                    .sum::<f64>();
+            if !total.is_finite() || (total - 1.0).abs() > PROBABILITY_SUM_TOLERANCE {
+                return false;
             }
+            idx
         };
         for outcome in &mut bounded {
             outcome.uid = group.alloc_outcome_uid();
@@ -618,7 +443,7 @@ pub fn split_outcome(
     for &child in linked.iter() {
         solver.link_child(node_id, group_id, child);
     }
-    for watch in &watches {
+    for watch in watches {
         watch.register(solver, node_id, group_id);
     }
     node.mark_dirty();
@@ -695,88 +520,4 @@ fn violated_side(solver: &SharedSolver, outcome: &BoundedOutcome) -> ViolatedSid
         (false, true) => ViolatedSide::Upper,
         (false, false) => ViolatedSide::None,
     }
-}
-
-/// Materializes a lazy snapshot into an interned child.
-pub fn materialize_lazy(
-    solver: &SharedSolver,
-    node_id: NodeId,
-    group_id: CellGroupId,
-    outcome_idx: usize,
-    kind: u8,
-    backup_scratch: &mut BackupScratch,
-) -> bool {
-    let node = solver.arena.get(node_id);
-    let Some(lock) = node.matrix.get() else {
-        return false;
-    };
-    let (snapshot, target_uid) = {
-        let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(outcome) = matrix.outcome(group_id, outcome_idx) else {
-            return false;
-        };
-        let snap = match kind {
-            0 => outcome.lazy_snapshot.as_deref().cloned(),
-            1 => outcome.lazy_lower_snapshot.as_deref().cloned(),
-            2 => outcome.lazy_upper_snapshot.as_deref().cloned(),
-            _ => None,
-        };
-        (snap, outcome.uid)
-    };
-    let Some(snapshot) = snapshot else {
-        return false;
-    };
-    let Some(child) = intern_state(solver, snapshot, backup_scratch) else {
-        return false;
-    };
-
-    let attached = {
-        let mut matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let outcome = matrix
-            .groups
-            .get_mut(group_id as usize)
-            .and_then(|g| g.outcomes.as_mut())
-            .and_then(|outs| {
-                if target_uid != 0 {
-                    outs.iter_mut().find(|o| o.uid == target_uid)
-                } else {
-                    outs.get_mut(outcome_idx)
-                }
-            });
-        let Some(outcome) = outcome else {
-            return false;
-        };
-        // A racing worker may have attached the same lazy outcome first.
-        let pending = match kind {
-            0 => outcome.child.is_none() && outcome.lazy_snapshot.is_some(),
-            1 => outcome.child.is_none() && outcome.lazy_lower_snapshot.is_some(),
-            _ => outcome.upper_child.is_none() && outcome.lazy_upper_snapshot.is_some(),
-        };
-        if !pending {
-            false
-        } else {
-            match kind {
-                0 => {
-                    outcome.child = Some(child);
-                    outcome.lazy_snapshot = None;
-                }
-                1 => {
-                    outcome.child = Some(child);
-                    outcome.lazy_lower_snapshot = None;
-                }
-                _ => {
-                    outcome.upper_child = Some(child);
-                    outcome.lazy_upper_snapshot = None;
-                }
-            }
-            matrix.mark_group_dirty(group_id);
-            true
-        }
-    };
-    if !attached {
-        return false;
-    }
-    solver.link_child(node_id, group_id, child);
-    node.mark_dirty();
-    true
 }

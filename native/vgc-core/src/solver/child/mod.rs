@@ -59,7 +59,6 @@ pub fn select_cell_child(
     group_id: CellGroupId,
     need_lower: bool,
     need_upper: bool,
-    target_gap: f64,
     prefer_monotone: bool,
     scratch: &mut ChildSelectScratch,
 ) -> ChildSelection {
@@ -69,8 +68,6 @@ pub fn select_cell_child(
             max_single_score: -1.0,
         };
     };
-    let large = matrix.m * matrix.n > 25;
-    let _ = (group_id, large, target_gap, prefer_monotone);
     let prefer_lower = match (need_lower, need_upper) {
         (true, false) => true,
         (false, true) => false,

@@ -397,3 +397,6 @@ fn max_nodes_stops_cleanly_without_false_convergence() {
     assert!(!result.converged);
     assert!(result.upper_bound - result.lower_bound > 1e-3);
 }
+
+mod certificates;
+mod switches;

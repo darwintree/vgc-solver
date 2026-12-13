@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use crate::solver::arena::{InFlightGuard, NodeId};
 use crate::solver::backup::{backup_from, BackupScratch};
 use crate::solver::frontier::{
-    find_any_frontier, select_frontier_with_path, FrontierAction, FrontierConfig, FrontierScratch,
+    scan_with_path, select_frontier_with_path, FrontierAction, FrontierConfig, FrontierScratch,
 };
-use crate::solver::search::{ops, refresh_only, SharedSolver};
+use crate::solver::search::{frontier_config, ops, refresh_only, SharedSolver};
 use crate::state::TurnScratch;
 
 /// Runs the bounded search on `options.threads` workers until convergence or a
@@ -97,13 +97,11 @@ fn worker_loop(
     idle_polls: &AtomicU32,
 ) {
     let config = FrontierConfig {
-        tolerance: solver.options.tolerance,
-        selection_policy: solver.options.selection_policy,
-        root_is_large_matrix: solver.root_is_large_matrix(),
         // Keep worker 0 as an unperturbed principal-variation pilot (Lazy-SMP);
         // sibling workers diversify via virtual loss so narrow proofs never derail.
         virtual_loss: worker_id > 0,
         worker_id,
+        ..frontier_config(solver)
     };
     let mut turn = TurnScratch::new();
     let mut backup = BackupScratch::new();
@@ -114,6 +112,7 @@ fn worker_loop(
     let mut iterations: u64 = 0;
     let mut last_action: Option<FrontierAction> = None;
     let mut last_root = solver.root_bound();
+    let mut last_progress = global_progress(solver);
     let mut repeats = 0u32;
 
     loop {
@@ -126,10 +125,9 @@ fn worker_loop(
             backup_from(solver, &[root_id], &mut backup, false);
         }
 
-        frontier.begin_turn();
         let action =
             select_frontier_with_path(&solver.arena, root_id, &config, &mut frontier, &mut path)
-                .or_else(|| find_any_frontier(&solver.arena, root_id, &config, &mut frontier));
+                .or_else(|| scan_with_path(&solver.arena, root_id, &mut path));
 
         let Some(action) = action else {
             // No visible frontier. Step aside so siblings still in flight can
@@ -137,8 +135,6 @@ fn worker_loop(
             if !wait_for_work(
                 solver,
                 root_id,
-                &config,
-                &mut frontier,
                 &mut backup,
                 &mut path,
                 done,
@@ -150,12 +146,16 @@ fn worker_loop(
             continue;
         };
 
-        // A frontier that repeats without moving the root interval is stuck.
+        // A frontier that repeats without any global search progress or root
+        // bound movement is stuck; contention while siblings advance is not.
         let root = solver.root_bound();
+        let progress = global_progress(solver);
         if root.lower.to_bits() != last_root.lower.to_bits()
             || root.upper.to_bits() != last_root.upper.to_bits()
+            || progress != last_progress
         {
             last_root = root;
+            last_progress = progress;
             repeats = 0;
         }
         if last_action == Some(action) {
@@ -178,6 +178,13 @@ fn worker_loop(
             std::thread::yield_now();
         }
     }
+}
+
+#[inline]
+fn global_progress(solver: &SharedSolver) -> u64 {
+    solver.stats.expanded_cells.load(Ordering::Relaxed)
+        .wrapping_add(solver.stats.box_splits.load(Ordering::Relaxed))
+        .wrapping_add(solver.arena.len() as u64)
 }
 
 /// Runs one frontier action while holding the path's in-flight guards.
@@ -236,8 +243,6 @@ fn execute_action(
 fn wait_for_work(
     solver: &SharedSolver,
     root_id: NodeId,
-    config: &FrontierConfig,
-    frontier: &mut FrontierScratch,
     backup: &mut BackupScratch,
     path: &mut Vec<(NodeId, usize, usize)>,
     done: &AtomicBool,
@@ -271,9 +276,8 @@ fn wait_for_work(
     if stop_requested(solver, done) {
         return false;
     }
-    frontier.begin_turn();
-    let action = select_frontier_with_path(&solver.arena, root_id, config, frontier, path)
-        .or_else(|| find_any_frontier(&solver.arena, root_id, config, frontier));
+    // This check does not execute an action. Avoid charging any proof or probe.
+    let action = scan_with_path(&solver.arena, root_id, path);
     if action.is_some() {
         active_workers.fetch_add(1, Ordering::AcqRel);
         return true;

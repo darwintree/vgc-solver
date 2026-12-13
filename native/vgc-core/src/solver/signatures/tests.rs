@@ -201,8 +201,8 @@ fn boxes_split_preserve_probability_and_conditions() {
     let SolverTransitionOutcome::MonotoneBox(b) = &outs[0] else {
         panic!("box expected")
     };
-    assert_eq!(b.lower_state.as_ref().unwrap().sides[0].pokemon[0].hp, 60);
-    assert_eq!(b.upper_state.as_ref().unwrap().sides[0].pokemon[0].hp, 64);
+    assert_eq!(b.lower_state().unwrap().sides[0].pokemon[0].hp, 60);
+    assert_eq!(b.upper_state().unwrap().sides[0].pokemon[0].hp, 64);
     let mut sum = 0.0;
     collect(&ctx, outs, &mut sum);
     assert!((sum - 1.0).abs() < 1e-12, "sum={sum}");
@@ -224,9 +224,9 @@ fn boxes_split_preserve_probability_and_conditions() {
     let lower_box = |side, mode| match make_box_or_singleton(
         &ctx,
         0,
-        &parent,
+        &std::sync::Arc::new(parent.clone()),
         1.0,
-        SmallVec::from_vec(vec![axis(side, mode, false, false)]),
+        vec![axis(side, mode, false, false)],
     ) {
         SolverTransitionOutcome::MonotoneBox(b) => b,
         _ => panic!("box expected"),

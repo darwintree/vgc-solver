@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod arena;
 pub mod backup;
 pub mod child;
@@ -5,6 +7,7 @@ pub mod dominance;
 pub mod frontier;
 pub mod matrix;
 pub mod protect;
+mod reclaim;
 pub mod search;
 pub mod signatures;
 pub mod worker;

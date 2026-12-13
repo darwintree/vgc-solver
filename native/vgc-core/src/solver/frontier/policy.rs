@@ -1,7 +1,7 @@
 //! Root selection policy and proof-direction choice.
 
 use crate::solver::arena::{
-    BoundSnapshot, NodeId, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
+    BoundSnapshot, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
 };
 
 use super::{FrontierConfig, FrontierScratch, SelectionPolicy};
@@ -25,7 +25,7 @@ pub fn selection_policy_for_root(
     let flat_lower = lower.value <= DEFAULT_LOWER + EPSILON;
     let lower_mixed_eps = if is_large {
         if flat_upper {
-            (config.tolerance * 0.5).max(1e-3)
+            (config.scheduler_width * 0.5).max(1e-3)
         } else {
             1e-3
         }
@@ -34,7 +34,7 @@ pub fn selection_policy_for_root(
     };
     let upper_mixed_eps = if is_large {
         if flat_lower {
-            (config.tolerance * 0.5).max(1e-3)
+            (config.scheduler_width * 0.5).max(1e-3)
         } else {
             1e-3
         }
@@ -63,8 +63,6 @@ fn group_has_outcomes(matrix: &NodeMatrix, i: usize, j: usize) -> bool {
 pub(crate) fn choose_direction(
     config: &FrontierConfig,
     matrix: &NodeMatrix,
-    root_id: NodeId,
-    node_id: NodeId,
     root_bound: BoundSnapshot,
     scratch: &mut FrontierScratch,
 ) -> bool {
@@ -94,12 +92,12 @@ pub(crate) fn choose_direction(
         if optimistic < root_bound.upper - EPSILON {
             if is_large
                 && optimistic - root_bound.lower
-                    > (config.tolerance * 0.5).max(FRONTIER_TIE_EPSILON)
+                    > (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON)
             {
                 return true;
             }
             if is_large {
-                let target = root_bound.upper - config.tolerance.max(FRONTIER_TIE_EPSILON);
+                let target = root_bound.upper - config.scheduler_width.max(FRONTIER_TIE_EPSILON);
                 let another = (0..m).any(|i| i != inc && r_opt[i] >= target);
                 return if another {
                     scratch.proof_turn & 1 == 1
@@ -138,12 +136,12 @@ pub(crate) fn choose_direction(
         if optimistic > root_bound.lower + EPSILON {
             if is_large
                 && root_bound.upper - optimistic
-                    > (config.tolerance * 0.5).max(FRONTIER_TIE_EPSILON)
+                    > (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON)
             {
                 return false;
             }
             if is_large {
-                let target = root_bound.lower + config.tolerance.max(FRONTIER_TIE_EPSILON);
+                let target = root_bound.lower + config.scheduler_width.max(FRONTIER_TIE_EPSILON);
                 let another = (0..n).any(|j| j != inc && c_opt[j] <= target);
                 return if another {
                     scratch.proof_turn & 1 == 1
@@ -205,7 +203,6 @@ pub(crate) fn choose_direction(
         }
         return true;
     }
-    let _ = (node_id, root_id);
     proof_turn_direction(scratch)
 }
 
@@ -223,12 +220,14 @@ pub(crate) fn refresh_axis_stats(matrix: &mut NodeMatrix) {
         matrix.col_ceil[j] = f64::NEG_INFINITY;
         matrix.col_opt_ceil[j] = f64::NEG_INFINITY;
         matrix.col_upper_sum[j] = 0.0;
+        matrix.col_blockers[j] = 0;
     }
     let mut best_row = f64::NEG_INFINITY;
     for i in 0..m {
         let mut rf = f64::INFINITY;
         let mut rof = f64::INFINITY;
         let mut rls = 0.0;
+        matrix.row_blockers[i] = 0;
         for j in 0..n {
             let idx = matrix.idx(i, j);
             let lo = matrix.lower_matrix[idx];
@@ -236,6 +235,8 @@ pub(crate) fn refresh_axis_stats(matrix: &mut NodeMatrix) {
             rf = rf.min(lo);
             rof = rof.min(hi);
             rls += lo;
+            matrix.row_blockers[i] += usize::from(lo <= DEFAULT_LOWER + FRONTIER_TIE_EPSILON);
+            matrix.col_blockers[j] += usize::from(hi >= DEFAULT_UPPER - FRONTIER_TIE_EPSILON);
             matrix.col_ceil[j] = matrix.col_ceil[j].max(hi);
             matrix.col_opt_ceil[j] = matrix.col_opt_ceil[j].max(lo);
             matrix.col_upper_sum[j] += hi;
@@ -251,4 +252,25 @@ pub(crate) fn refresh_axis_stats(matrix: &mut NodeMatrix) {
     }
     matrix.best_pure_row_floor = best_row;
     matrix.best_pure_col_ceil = best_col;
+}
+
+/// Adapt only this large child. Small descendants inherit the root direction.
+pub(crate) fn local_direction(
+    matrix: &mut NodeMatrix,
+    bound: BoundSnapshot,
+    inherited: bool,
+) -> bool {
+    matrix.local_visit_turn = matrix.local_visit_turn.wrapping_add(1);
+    let turn = matrix.local_visit_turn;
+    match (
+        bound.lower <= DEFAULT_LOWER + EPSILON,
+        bound.upper >= DEFAULT_UPPER - EPSILON,
+    ) {
+        (true, true) if matrix.m >= 2 * matrix.n => turn & 3 != 0,
+        (true, true) if matrix.n >= 2 * matrix.m => turn & 3 == 0,
+        (true, true) => inherited ^ (turn & 1 != 0),
+        (true, false) if turn & 3 != 0 => false,
+        (false, true) if turn & 3 != 0 => true,
+        _ => inherited,
+    }
 }

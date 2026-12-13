@@ -4,7 +4,7 @@
 //! them at MAX_EXACT_LAZY_WATCHERS_TOTAL, per-state lists at 128 entries.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{RwLock, RwLockWriteGuard};
+use std::sync::{Arc, RwLock, RwLockWriteGuard};
 
 use rustc_hash::FxHashMap;
 
@@ -13,7 +13,7 @@ use crate::state::PersistentState;
 
 use super::{shard_index, ExactWakeEvent, MAX_EXACT_WATCHERS_PER_STATE, NUM_SHARDS};
 
-type StateMap = FxHashMap<PersistentState, Vec<ExactWatcher>>;
+type StateMap = FxHashMap<Arc<PersistentState>, Vec<ExactWatcher>>;
 
 #[derive(Debug, Clone, Copy)]
 struct ExactWatcher {
@@ -48,7 +48,7 @@ impl ExactWatcherStore {
     /// Registers one exact watcher when the global and per-state caps allow it.
     pub(crate) fn register(
         &self,
-        state: PersistentState,
+        state: Arc<PersistentState>,
         parent: NodeId,
         group_id: CellGroupId,
         outcome_idx: u32,

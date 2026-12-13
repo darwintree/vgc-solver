@@ -51,25 +51,22 @@ fn select(
         gid,
         need_lower,
         !need_lower,
-        1e-3,
         prefer_lower,
         &mut scratch,
     )
 }
 
 fn box_outcome(prob: f64) -> BoundedOutcome {
-    BoundedOutcome::monotone_box(Box::new(MonotoneBoxData {
+    BoundedOutcome::monotone_box(std::sync::Arc::new(MonotoneBoxData {
         prob,
-        lower_state: None,
-        upper_state: None,
         faint_mask: 0,
         lower_req_no_faint_mask: 0,
         lower_req_no_drain: false,
         upper_req_no_faint_mask: 0,
         upper_req_no_drain: false,
-        base_state: state(1),
+        base_state: state(1).into(),
         parent_fainted_mask: 0,
-        axes: SmallVec::new(),
+        axes: Vec::new(),
         can_lower: true,
         can_upper: true,
         tail: None,
@@ -111,7 +108,7 @@ fn lazy_outcome_is_materialized_with_kind_zero() {
 fn lazy_lower_box_corner_materializes_kind_one() {
     let (arena, _) = arena_with_child(0.4, 0);
     let mut outcome = box_outcome(0.9);
-    outcome.lazy_lower_snapshot = Some(Box::new(state(3)));
+    outcome.lazy_lower_snapshot = Some(std::sync::Arc::new(state(3)));
     match select(&arena, vec![outcome], true, true) {
         ChildSelection::MaterializeLazy { kind, .. } => assert_eq!(kind, KIND_LOWER_SNAPSHOT),
         other => panic!("unexpected {other:?}"),
@@ -122,7 +119,7 @@ fn lazy_lower_box_corner_materializes_kind_one() {
 fn lazy_upper_box_corner_materializes_kind_two() {
     let (arena, _) = arena_with_child(0.4, 0);
     let mut outcome = box_outcome(0.9);
-    outcome.lazy_upper_snapshot = Some(Box::new(state(3)));
+    outcome.lazy_upper_snapshot = Some(std::sync::Arc::new(state(3)));
     match select(&arena, vec![outcome], false, false) {
         ChildSelection::MaterializeLazy { kind, .. } => assert_eq!(kind, KIND_UPPER_SNAPSHOT),
         other => panic!("unexpected {other:?}"),
@@ -244,17 +241,7 @@ fn path_cycle_guard_skips_descendants_already_on_the_path() {
     matrix.group_mut(gid).outcomes = Some(outcomes);
     let mut scratch = ChildSelectScratch::new();
     scratch.path.insert(child);
-    let choice = select_cell_child(
-        &arena,
-        &node,
-        &matrix,
-        gid,
-        true,
-        false,
-        1e-3,
-        true,
-        &mut scratch,
-    );
+    let choice = select_cell_child(&arena, &node, &matrix, gid, true, false, true, &mut scratch);
     assert!(
         matches!(choice, ChildSelection::None { .. }),
         "unexpected {choice:?}"
@@ -272,17 +259,7 @@ fn large_matrix_defers_opaque_split_behind_untouched_concrete() {
     let (gid, _) = matrix.get_or_create_group(0, 0);
     matrix.group_mut(gid).outcomes = Some(outcomes);
     let mut scratch = ChildSelectScratch::new();
-    let choice = select_cell_child(
-        &arena,
-        &node,
-        &matrix,
-        gid,
-        true,
-        false,
-        1e-3,
-        true,
-        &mut scratch,
-    );
+    let choice = select_cell_child(&arena, &node, &matrix, gid, true, false, true, &mut scratch);
     assert!(
         matches!(choice, ChildSelection::Child { .. }),
         "expected concrete descent, got {choice:?}"
@@ -295,7 +272,7 @@ fn valid_box_lower_fallback_restores_cached_corner() {
     // but a previously cached valid lower corner must still be used.
     let (arena, _) = arena_with_child(0.4, 0);
     let mut outcome = box_outcome(0.9);
-    outcome.lazy_lower_snapshot = Some(Box::new(state(3)));
+    outcome.lazy_lower_snapshot = Some(std::sync::Arc::new(state(3)));
     outcome.lazy_lower = Some(DEFAULT_LOWER);
     outcome.lazy_lower_faint_mask = 0b1;
     outcome.lower_req_no_faint_mask = 0b1;
@@ -306,5 +283,50 @@ fn valid_box_lower_fallback_restores_cached_corner() {
             assert_eq!(kind, KIND_LOWER_SNAPSHOT);
         }
         other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn interleaved_hp_groups_select_by_joint_gain() {
+    let arena = ChunkedArena::new();
+    let ids = [10, 20, 30].map(|hp| {
+        let id = add_child(&arena, 0.5, 0);
+        let kind = if hp == 20 {
+            MonotoneKind::TwoD
+        } else {
+            MonotoneKind::H1
+        };
+        with_mono(&arena, id, mono(kind, Some(hp), None));
+        id
+    });
+    let outcomes = ids
+        .into_iter()
+        .zip([0.3, 0.4, 0.3])
+        .map(|(id, p)| BoundedOutcome::concrete_interned(p, id, 0))
+        .collect::<Vec<_>>();
+    for (lower, expected) in [(true, ids[0]), (false, ids[2])] {
+        let choice = select(&arena, outcomes.clone(), lower, lower);
+        assert!(matches!(choice, ChildSelection::Child {node_id,..} if node_id == expected));
+    }
+}
+
+#[test]
+fn large_matrix_weights_uninitialized_faint_and_skips_visited_children() {
+    let arena = ChunkedArena::new();
+    let [a, b] = [0, 1].map(|_| add_child(&arena, 0.5, 0));
+    let node = SearchNode::new(NodeId(2), state(100), None);
+    node.actions2.set(vec![Default::default(); 32]).unwrap();
+    let mut matrix = NodeMatrix::new(1, 32);
+    let gid = matrix.get_or_create_group(0, 0).0;
+    matrix.group_mut(gid).outcomes = Some(vec![
+        BoundedOutcome::concrete_interned(0.6, a, 0),
+        BoundedOutcome::concrete_interned(0.4, b, 1 << 6),
+    ]);
+    let mut scratch = ChildSelectScratch::new();
+    for expected in [b, a] {
+        let choice =
+            select_cell_child(&arena, &node, &matrix, gid, true, false, true, &mut scratch);
+        assert!(matches!(choice, ChildSelection::Child {node_id,..} if node_id == expected));
+        scratch.path.insert(expected);
     }
 }

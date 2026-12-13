@@ -1,6 +1,7 @@
 //! HP-distribution chunking and step-outcome formatting.
 
 use smallvec::SmallVec;
+use std::sync::Arc;
 
 use crate::context::StaticContext;
 use crate::engine::{terminal_utility, StepOutcome};
@@ -12,23 +13,13 @@ use super::box_outcome::{
     MultiHpAxis, SolverTransitionOutcome,
 };
 
-pub(crate) fn outcome_base_state(o: &SolverTransitionOutcome) -> Option<&PersistentState> {
-    match o {
-        SolverTransitionOutcome::Concrete { state, .. } => Some(state),
-        SolverTransitionOutcome::MonotoneBox(b) => Some(&b.base_state),
-        SolverTransitionOutcome::Terminal { .. } => None,
-    }
-}
-
 pub(crate) fn lazy_tail_bucket(
     tail: Vec<SolverTransitionOutcome>,
     probability: f64,
-    base_state: PersistentState,
+    base_state: Arc<PersistentState>,
 ) -> SolverTransitionOutcome {
-    SolverTransitionOutcome::MonotoneBox(Box::new(MonotoneBoxData {
+    SolverTransitionOutcome::MonotoneBox(Arc::new(MonotoneBoxData {
         prob: probability,
-        lower_state: None,
-        upper_state: None,
         faint_mask: 0,
         lower_req_no_faint_mask: 0,
         lower_req_no_drain: false,
@@ -36,10 +27,13 @@ pub(crate) fn lazy_tail_bucket(
         upper_req_no_drain: false,
         base_state,
         parent_fainted_mask: 0,
-        axes: SmallVec::new(),
+        axes: Vec::new(),
         can_lower: false,
         can_upper: false,
-        tail: Some(SmallVec::from_vec(tail)),
+        tail: Some(super::box_outcome::Tail {
+            outcomes: tail.into(),
+            start: 0,
+        }),
     }))
 }
 
@@ -97,8 +91,8 @@ fn expand_state_hp_dists(state: &PersistentState, probability: f64) -> Vec<(Pers
         let team_len = state.sides[s].pokemon.len();
         for i in 0..team_len {
             let mut next: Vec<(PersistentState, f64)> = Vec::new();
-            for (st, p) in current {
-                let dist = st.sides[s].pokemon[i].hp_dist.clone();
+            for (mut st, p) in current {
+                let dist = st.sides[s].pokemon[i].hp_dist.take();
                 match dist {
                     Some(dist) => {
                         for e in dist.iter() {
@@ -123,7 +117,7 @@ fn expand_state_hp_dists(state: &PersistentState, probability: f64) -> Vec<(Pers
 fn emit_combos(
     ctx: &StaticContext,
     parent_fainted: u16,
-    base: &PersistentState,
+    base: &Arc<PersistentState>,
     metas: &[(u8, u8)],
     chunks: &[Vec<HpAxisChunk>],
     depth: usize,
@@ -140,7 +134,7 @@ fn emit_combos(
             parent_fainted,
             base,
             prob,
-            SmallVec::from(chosen.as_slice()),
+            chosen.clone(),
         ));
         return;
     }
@@ -181,7 +175,12 @@ pub fn format_step_outcomes(
     if !use_boxes {
         for o in step_outcomes {
             let faint_mask = compute_faint_mask(parent_state, &o.state);
-            out.push(terminal_or_concrete(o.prob, o.state.clone(), faint_mask));
+            out.push(terminal_or_concrete(
+                ctx,
+                o.prob,
+                o.state.clone(),
+                faint_mask,
+            ));
         }
         return bucket_small_tail(out);
     }
@@ -219,7 +218,12 @@ pub fn format_step_outcomes(
 
         if metas.is_empty() {
             let faint_mask = compute_faint_mask(parent_state, &o.state);
-            out.push(terminal_or_concrete(o.prob, o.state.clone(), faint_mask));
+            out.push(terminal_or_concrete(
+                ctx,
+                o.prob,
+                o.state.clone(),
+                faint_mask,
+            ));
             continue;
         }
 
@@ -227,10 +231,10 @@ pub fn format_step_outcomes(
             if raw_product <= 16 {
                 for (st, p) in expand_state_hp_dists(&o.state, o.prob) {
                     let faint_mask = compute_faint_mask(parent_state, &st);
-                    out.push(terminal_or_concrete(p, st, faint_mask));
+                    out.push(terminal_or_concrete(ctx, p, st, faint_mask));
                 }
             } else {
-                let axes: SmallVec<[MultiHpAxis; 4]> = metas
+                let axes: Vec<MultiHpAxis> = metas
                     .iter()
                     .zip(dists.iter())
                     .map(|((side, idx), dist)| MultiHpAxis {
@@ -245,7 +249,7 @@ pub fn format_step_outcomes(
                 out.push(make_box_or_singleton(
                     ctx,
                     parent_fainted,
-                    &o.state,
+                    &Arc::new(o.state.clone()),
                     o.prob,
                     axes,
                 ));
@@ -308,7 +312,7 @@ pub fn format_step_outcomes(
         emit_combos(
             ctx,
             parent_fainted,
-            &o.state,
+            &Arc::new(o.state.clone()),
             &metas,
             &final_chunks,
             0,
@@ -325,7 +329,20 @@ fn bucket_small_tail(outcomes: Vec<SolverTransitionOutcome>) -> Vec<SolverTransi
     if outcomes.len() <= 8 {
         return outcomes;
     }
-    let original = outcomes.clone();
+    // A stable descending sort leaves max(4, count >= .005) in the head.
+    // Decide before moving anything so unbucketed outcomes retain their order.
+    let mut count = 0;
+    let mut head = 0;
+    for o in &outcomes {
+        if !matches!(o, SolverTransitionOutcome::Terminal { .. }) {
+            count += 1;
+            head += usize::from(o.prob() >= 0.005);
+        }
+    }
+    let split_at = head.max(4);
+    if count <= 8 || count < split_at + 4 {
+        return outcomes;
+    }
     let mut kept = Vec::new();
     let mut non_term = Vec::new();
     for o in outcomes {
@@ -335,31 +352,13 @@ fn bucket_small_tail(outcomes: Vec<SolverTransitionOutcome>) -> Vec<SolverTransi
             non_term.push(o);
         }
     }
-    if non_term.len() <= 8 {
-        return original;
-    }
     non_term.sort_by(|a, b| b.prob().total_cmp(&a.prob()));
-    let mut split_at = non_term.len();
-    for (i, o) in non_term.iter().enumerate().skip(4) {
-        if o.prob() < 0.005 {
-            split_at = i;
-            break;
-        }
-    }
-    if non_term.len() - split_at < 4 {
-        return original;
-    }
     let tail = non_term.split_off(split_at);
     let tail_prob = tail.iter().map(SolverTransitionOutcome::prob).sum();
-    let base_state = match non_term
-        .first()
-        .and_then(outcome_base_state)
-        .or_else(|| tail.first().and_then(outcome_base_state))
-    {
-        Some(state) => state.clone(),
-        None => {
-            return original;
-        }
+    let base_state = match &tail[0] {
+        SolverTransitionOutcome::Concrete { state, .. } => state.clone(),
+        SolverTransitionOutcome::MonotoneBox(b) => b.base_state.clone(),
+        SolverTransitionOutcome::Terminal { .. } => unreachable!(),
     };
     kept.extend(non_term);
     kept.push(lazy_tail_bucket(tail, tail_prob, base_state));

@@ -4,6 +4,7 @@
 //! All shared state lives behind interior mutability so M3 workers can later
 //! run the same frontier/backup functions concurrently.
 
+mod forced_switch;
 pub mod ops;
 
 #[cfg(test)]
@@ -14,7 +15,6 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::context::StaticContext;
-use crate::engine::terminal_utility;
 use crate::solver::arena::BoundSnapshot;
 use crate::solver::arena::{ChunkedArena, NodeId, PpTemplateCache, ShardedTT, EPSILON};
 use crate::solver::backup::{backup_from, BackupScratch};
@@ -190,6 +190,7 @@ pub struct SharedSolver {
     pub dominance: DominanceIndex,
     pub pp_cache: PpTemplateCache,
     pub root_id: NodeId,
+    pub root_is_large_matrix: AtomicBool,
     pub options: BoundedSolveOptions,
     pub stats: AtomicSolveStats,
     pub start_instant: Instant,
@@ -227,62 +228,26 @@ impl SharedSolver {
         bound.upper - bound.lower <= self.options.tolerance + EPSILON
     }
 
-    /// Matrix dimensions of the root, if it is initialized.
-    pub fn root_is_large_matrix(&self) -> bool {
-        let node = self.arena.get(self.root_id);
-        let Some(lock) = node.matrix.get() else {
-            return false;
-        };
-        let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
-        matrix.m * matrix.n > 25
-    }
-
-    /// Collapses a certified-exact node interval onto a single value.
-    pub(crate) fn certify_if_exact(
-        &self,
-        node: &crate::solver::arena::SearchNode,
-        matrix: &crate::solver::arena::NodeMatrix,
-    ) {
-        let bound = node.bound.read();
-        // Mirrors computeExactCertified: degenerate interval plus every
-        // populated cell terminal or pointing at an exact child.
-        let exact = bound.upper - bound.lower <= 1e-8
-            && matrix.populated_cell_count >= matrix.m * matrix.n
-            && matrix.populated_coords.iter().all(|&(_, _, gid)| {
-                let group = matrix.group(gid);
-                group.outcomes.as_ref().is_some_and(|outcomes| {
-                    group.remaining_probability <= 0.0
-                        && outcomes.iter().all(|outcome| {
-                            outcome.utility.is_some()
-                                || (outcome.box_data.is_none()
-                                    && outcome.child.is_some_and(|child| {
-                                        self.arena.get(child).bound.read().exact_certified
-                                    }))
-                        })
-                })
-            });
-        if !exact {
-            return;
-        }
-        node.bound.mark_exact();
-    }
-
-    /// Runs one dominance propagation without holding any matrix lock.
-    pub(crate) fn propagate_from(
-        &self,
-        node_id: NodeId,
-        out: &mut crate::solver::dominance::PropagationOutput,
-    ) -> Vec<NodeId> {
-        out.clear();
-        self.dominance
-            .propagate(&self.arena, node_id, Some(self.root_id), out);
+    /// Consume all registration or propagation output before reusing scratch.
+    pub(crate) fn drain_propagation(&self, scratch: &mut BackupScratch) {
+        let out = &mut scratch.prop_out;
         self.stats
             .monotone_updates
             .fetch_add(out.monotone_updates, Ordering::Relaxed);
         self.stats
             .pp_bound_updates
             .fetch_add(out.pp_updates, Ordering::Relaxed);
-        out.updated_nodes.clone()
+        crate::solver::dominance::apply_lazy_wakes(
+            &self.arena,
+            &out.lazy_wakes,
+            &mut scratch.dirty_parents,
+        );
+        let mut peers = std::mem::take(&mut out.updated_nodes);
+        out.clear();
+        for id in peers.drain(..) {
+            self.enqueue_parent_links(id, scratch);
+        }
+        scratch.prop_out.updated_nodes = peers;
     }
 
     /// Marks every parent cell of a child dirty and queues the parents.
@@ -302,9 +267,7 @@ impl SharedSolver {
                 matrix.mark_group_dirty(link.group_id);
             }
             parent.mark_dirty();
-            if scratch.queued.insert(link.parent) {
-                scratch.queue.push_back(link.parent);
-            }
+            scratch.dirty_parents.push(link.parent);
         }
         scratch.parent_links = links;
     }
@@ -446,13 +409,12 @@ impl SharedSolver {
     }
 }
 
-fn frontier_config(solver: &SharedSolver) -> FrontierConfig {
+pub(crate) fn frontier_config(solver: &SharedSolver) -> FrontierConfig {
     FrontierConfig {
-        tolerance: solver.options.tolerance,
+        max_nodes: solver.options.max_nodes,
         selection_policy: solver.options.selection_policy,
-        root_is_large_matrix: solver.root_is_large_matrix(),
-        virtual_loss: false,
-        worker_id: 0,
+        root_is_large_matrix: solver.root_is_large_matrix.load(Ordering::Relaxed),
+        ..FrontierConfig::default()
     }
 }
 
@@ -473,10 +435,26 @@ pub fn solve_bounded(
     init_state: PersistentState,
     options: BoundedSolveOptions,
 ) -> BoundedSolveResult {
+    let (mut solver, canonical, prepare_ms) = prepare(ctx, init_state, options);
+    search(&mut solver, canonical, |_| {});
+    let result = if solver.arena.is_empty() {
+        solver.empty_result(prepare_ms, solver.start_instant)
+    } else {
+        let search_ms = solver.start_instant.elapsed().as_secs_f64() * 1000.0;
+        solver.build_result(prepare_ms, search_ms)
+    };
+    crate::solver::reclaim::retire(solver);
+    result
+}
+
+fn prepare(
+    ctx: StaticContext,
+    init_state: PersistentState,
+    options: BoundedSolveOptions,
+) -> (SharedSolver, PersistentState, f64) {
     let start = Instant::now();
     let mut canonical = init_state;
     canonical.canonicalize_in_place(&ctx);
-    let terminal = terminal_utility(&canonical);
     let analyzer = MonotoneAnalyzer::new(&ctx);
     let prepare_ms = start.elapsed().as_secs_f64() * 1000.0;
 
@@ -486,7 +464,7 @@ pub fn solve_bounded(
     } else {
         Some(search_start + std::time::Duration::from_millis(options.max_search_ms))
     };
-    let mut solver = SharedSolver {
+    let solver = SharedSolver {
         ctx,
         analyzer,
         arena: ChunkedArena::new(),
@@ -494,6 +472,7 @@ pub fn solve_bounded(
         dominance: DominanceIndex::new(),
         pp_cache: PpTemplateCache::new(),
         root_id: NodeId(0),
+        root_is_large_matrix: AtomicBool::new(false),
         options,
         stats: AtomicSolveStats::new(),
         start_instant: search_start,
@@ -502,27 +481,35 @@ pub fn solve_bounded(
         stop_reason: Mutex::new(None),
     };
 
+    (solver, canonical, prepare_ms)
+}
+
+fn search(
+    solver: &mut SharedSolver,
+    canonical: PersistentState,
+    mut on_action: impl FnMut(FrontierAction),
+) {
     let (mut backup, mut turn) = (BackupScratch::new(), TurnScratch::new());
-    let Some(root_id) = ops::intern_state(&solver, canonical, &mut backup) else {
-        return solver.empty_result(prepare_ms, search_start);
+    let Some(root_id) = ops::intern_state(solver, canonical, &mut backup) else {
+        return;
     };
     solver.root_id = root_id;
     if solver.options.max_nodes < 2 {
         solver.set_stop_reason("max_nodes");
-        return finalize(&solver, prepare_ms, search_start);
+        return;
     }
-    if terminal.is_some() || solver.arena.get(root_id).terminal.is_some() {
-        return finalize(&solver, prepare_ms, search_start);
+    if solver.arena.get(root_id).terminal.is_some() {
+        return;
     }
 
     if solver.options.warm_start_root {
-        ops::initialize_node(&solver, root_id);
-        backup_from(&solver, &[root_id], &mut backup, false);
+        ops::initialize_node(solver, root_id);
+        backup_from(solver, &[root_id], &mut backup, false);
     }
 
-    if solver.options.threads > 1 && crate::solver::worker::run_parallel_search(&solver, root_id) {
-        backup_from(&solver, &[root_id], &mut backup, false);
-        return finalize(&solver, prepare_ms, search_start);
+    if solver.options.threads > 1 && crate::solver::worker::run_parallel_search(solver, root_id) {
+        backup_from(solver, &[root_id], &mut backup, false);
+        return;
     }
 
     let mut frontier = FrontierScratch::new();
@@ -541,8 +528,7 @@ pub fn solve_bounded(
             solver.set_stop_reason("max_nodes");
             break;
         }
-        frontier.begin_turn();
-        let config = frontier_config(&solver);
+        let config = frontier_config(solver);
         let action = select_frontier(&solver.arena, root_id, &config, &mut frontier)
             .or_else(|| find_any_frontier(&solver.arena, root_id, &config, &mut frontier));
         let Some(action) = action else {
@@ -575,13 +561,14 @@ pub fn solve_bounded(
             last_action = Some(action);
             repeats = 0;
         }
+        on_action(action);
         let node_id = match action {
             FrontierAction::Initialize { node } => {
-                ops::initialize_node(&solver, node);
+                ops::initialize_node(solver, node);
                 node
             }
             FrontierAction::ExpandCell { node, i, j, .. } => {
-                ops::expand_cell(&solver, node, i, j, &mut turn, &mut backup);
+                ops::expand_cell(solver, node, i, j, &mut turn, &mut backup);
                 node
             }
             FrontierAction::SplitOutcome {
@@ -589,7 +576,7 @@ pub fn solve_bounded(
                 group_id,
                 outcome_idx,
             } => {
-                ops::split_outcome(&solver, node, group_id, outcome_idx, &mut backup);
+                ops::split_outcome(solver, node, group_id, outcome_idx, &mut backup);
                 node
             }
             FrontierAction::MaterializeLazy {
@@ -598,22 +585,16 @@ pub fn solve_bounded(
                 outcome_idx,
                 kind,
             } => {
-                ops::materialize_lazy(&solver, node, group_id, outcome_idx, kind, &mut backup);
+                ops::materialize_lazy(solver, node, group_id, outcome_idx, kind, &mut backup);
                 node
             }
             FrontierAction::RefreshOnly { node } => {
-                refresh_only(&solver, node);
+                refresh_only(solver, node);
                 node
             }
         };
-        backup_from(&solver, &[node_id], &mut backup, false);
+        backup_from(solver, &[node_id], &mut backup, false);
     }
 
-    backup_from(&solver, &[root_id], &mut backup, false);
-    finalize(&solver, prepare_ms, search_start)
-}
-
-fn finalize(solver: &SharedSolver, prepare_ms: f64, search_start: Instant) -> BoundedSolveResult {
-    let search_ms = search_start.elapsed().as_secs_f64() * 1000.0;
-    solver.build_result(prepare_ms, search_ms)
+    backup_from(solver, &[root_id], &mut backup, false);
 }

@@ -21,7 +21,8 @@ fn state(tag: u16) -> PersistentState {
 
 fn config(policy: SelectionPolicy, virtual_loss: bool, worker_id: usize) -> FrontierConfig {
     FrontierConfig {
-        tolerance: 1e-3,
+        max_nodes: usize::MAX,
+        scheduler_width: DEFAULT_SCHEDULER_WIDTH,
         selection_policy: policy,
         root_is_large_matrix: false,
         virtual_loss,
@@ -351,4 +352,182 @@ fn virtual_loss_in_flight_divides_score() {
     let damped = scan::adjust_score(&cfg, Some(&conc), 0, 0, 1.0);
     assert!((damped - 0.5).abs() < 1e-12);
     let _ = SearchNode::new(NodeId(0), state(1), None);
+}
+
+#[test]
+fn blocker_priority_is_symmetric_and_only_changes_scheduling() {
+    let arena = ChunkedArena::new();
+    for lower in [true, false] {
+        let mut matrix = NodeMatrix::new(6, 6);
+        for (a, count, value) in [(0, 4, 0.9), (1, 5, -0.9)] {
+            for b in 0..count {
+                if lower {
+                    set_cell(&mut matrix, a, b, value, 1.0);
+                } else {
+                    set_cell(&mut matrix, b, a, -1.0, -value);
+                }
+            }
+        }
+        policy::refresh_axis_stats(&mut matrix);
+        let selected = security::choose(
+            &arena,
+            &config(SelectionPolicy::Security, false, 0),
+            &matrix,
+            None,
+            lower,
+            &mut FrontierScratch::new(),
+            crate::solver::arena::BoundSnapshot::default_unbounded(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            (selected.i, selected.j),
+            if lower { (1, 5) } else { (5, 1) }
+        );
+        assert_eq!(
+            scan::cell_bounds(&matrix, selected.i, selected.j),
+            (-1.0, 1.0)
+        );
+    }
+}
+
+#[test]
+fn opaque_probes_follow_the_generated_coordinate_and_guard_lazy_work() {
+    let arena = ChunkedArena::new();
+    let root = root_with_actions(&arena, 1, 32, true);
+    let lock = arena.get(root).matrix.get().unwrap();
+    let mut scratch = FrontierScratch::new();
+    let mut path = Vec::new();
+    let cfg = config(SelectionPolicy::Security, false, 0);
+    let action = select_frontier_with_path(&arena, root, &cfg, &mut scratch, &mut path);
+    assert!(matches!(
+        action,
+        Some(FrontierAction::ExpandCell { i: 0, j: 0, .. })
+    ));
+    {
+        let mut m = lock.lock().unwrap();
+        assert_eq!(m.row_opaque_probes[0], 0);
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_lazy(1.0, state(42), 0)]);
+    }
+    let action = select_frontier_with_path(&arena, root, &cfg, &mut scratch, &mut path);
+    assert!(matches!(
+        action,
+        Some(FrontierAction::MaterializeLazy { .. })
+    ));
+    assert_eq!(path, vec![(root, 0, 0)]);
+    let m = lock.lock().unwrap();
+    assert_eq!((m.row_opaque_probes[0], m.col_opaque_probes[0]), (1, 1));
+    assert_eq!(m.group(0).coords[0].probes, 1);
+}
+
+#[test]
+fn security_workers_prefer_idle_responses_on_equal_endpoints() {
+    let arena = ChunkedArena::new();
+    let matrix = NodeMatrix::new(1, 2);
+    let conc = crate::solver::arena::CellConcurrency::new(1, 2);
+    let _guard = conc.enter_in_flight(0, 0);
+    for (worker, expected) in [(0, 0), (1, 1)] {
+        let cfg = config(SelectionPolicy::Security, worker > 0, worker);
+        let c = security::choose(
+            &arena,
+            &cfg,
+            &matrix,
+            Some(&conc),
+            true,
+            &mut FrontierScratch::new(),
+            crate::solver::arena::BoundSnapshot::default_unbounded(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(c.j, expected);
+    }
+}
+
+#[test]
+fn joint_prefers_an_unexpanded_supported_cell_over_a_larger_support_weight() {
+    let arena = ChunkedArena::new();
+    let mut matrix = NodeMatrix::new(1, 2);
+    let gid = matrix.get_or_create_group(0, 0).0;
+    matrix.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_lazy(1.0, state(42), 0)]);
+    let mut scratch = FrontierScratch::new();
+    scratch.set_strategies(vec![1.0], vec![0.99, 0.01]);
+    let c = joint::choose(
+        &arena,
+        &config(SelectionPolicy::Joint, false, 0),
+        &matrix,
+        None,
+        &mut scratch,
+    )
+    .unwrap();
+    assert_eq!(c.j, 1);
+}
+
+#[test]
+fn deep_opaque_path_probes_an_unexpanded_same_axis_sibling() {
+    let arena = ChunkedArena::new();
+    let nodes = (0..6)
+        .map(|depth| root_with_actions(&arena, 1, if depth == 5 { 32 } else { 1 }, true))
+        .collect::<Vec<_>>();
+    for (depth, &id) in nodes.iter().enumerate() {
+        let mut m = arena.get(id).matrix.get().unwrap().lock().unwrap();
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![if depth == 5 {
+            BoundedOutcome::concrete_lazy(1.0, state(42), 0)
+        } else {
+            BoundedOutcome::concrete_interned(1.0, nodes[depth + 1], 0)
+        }]);
+    }
+    let mut scratch = FrontierScratch::new();
+    let mut path = Vec::new();
+    let cfg = config(SelectionPolicy::Security, false, 0);
+    // A wide child gives one of four visits to the lower proof.
+    arena
+        .get(nodes[5])
+        .matrix
+        .get()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .local_visit_turn = 3;
+    let action = select_frontier_with_path(&arena, nodes[0], &cfg, &mut scratch, &mut path);
+    assert!(
+        matches!(action,Some(FrontierAction::ExpandCell {node,i:0,j:1,..}) if node == nodes[5])
+    );
+    assert_eq!(path.last(), Some(&(nodes[5], 0, 1)));
+}
+
+#[test]
+fn local_direction_uses_certified_child_progress() {
+    let mut matrix = NodeMatrix::new(6, 6);
+    let mut bound = crate::solver::arena::BoundSnapshot::default_unbounded();
+    bound.upper = 0.25;
+    let turns = [(); 4].map(|_| policy::local_direction(&mut matrix, bound, true));
+    assert_eq!(turns, [false, false, false, true]);
+    bound.lower = -0.5;
+    bound.upper = 1.0;
+    assert!(policy::local_direction(&mut matrix, bound, false));
+}
+
+#[test]
+fn virtual_loss_outweighs_a_busy_responses_raw_gap() {
+    let arena = ChunkedArena::new();
+    let mut matrix = NodeMatrix::new(1, 2);
+    set_cell(&mut matrix, 0, 1, -1.0, 0.5);
+    policy::refresh_axis_stats(&mut matrix);
+    let conc = crate::solver::arena::CellConcurrency::new(1, 2);
+    let _guard = conc.enter_in_flight(0, 0);
+    let cfg = config(SelectionPolicy::Security, true, 1);
+    let c = security::choose(
+        &arena,
+        &cfg,
+        &matrix,
+        Some(&conc),
+        true,
+        &mut FrontierScratch::new(),
+        crate::solver::arena::BoundSnapshot::default_unbounded(),
+        true,
+    )
+    .unwrap();
+    assert_eq!((c.j, c.score), (1, 1.5));
 }

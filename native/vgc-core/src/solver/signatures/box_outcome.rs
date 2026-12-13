@@ -2,6 +2,7 @@
 //! `formatStepOutcomes` in `src/engine/adapter.ts`.
 
 use smallvec::SmallVec;
+use std::sync::Arc;
 
 use crate::context::StaticContext;
 use crate::engine::terminal_utility;
@@ -30,24 +31,36 @@ pub struct MultiHpAxis {
 #[derive(Debug, Clone)]
 pub struct MonotoneBoxData {
     pub prob: f64,
-    pub lower_state: Option<PersistentState>,
-    pub upper_state: Option<PersistentState>,
     pub faint_mask: u16,
     pub lower_req_no_faint_mask: u16,
     pub lower_req_no_drain: bool,
     pub upper_req_no_faint_mask: u16,
     pub upper_req_no_drain: bool,
-    pub base_state: PersistentState,
+    pub base_state: Arc<PersistentState>,
     pub parent_fainted_mask: u16,
-    pub axes: SmallVec<[MultiHpAxis; 4]>,
+    pub axes: Vec<MultiHpAxis>,
     pub can_lower: bool,
     pub can_upper: bool,
     #[doc(hidden)]
-    pub tail: Option<SmallVec<[SolverTransitionOutcome; 4]>>,
+    pub tail: Option<Tail>,
+}
+
+/// A cursor over immutable outcomes. A speculative split copies at most four
+/// handles and keeps the original available until publication succeeds.
+#[derive(Debug, Clone)]
+pub struct Tail {
+    pub(super) outcomes: Arc<[SolverTransitionOutcome]>,
+    pub(super) start: usize,
+}
+
+impl std::ops::Deref for Tail {
+    type Target = [SolverTransitionOutcome];
+    fn deref(&self) -> &Self::Target {
+        &self.outcomes[self.start..]
+    }
 }
 
 #[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
 pub enum SolverTransitionOutcome {
     Terminal {
         prob: f64,
@@ -56,10 +69,10 @@ pub enum SolverTransitionOutcome {
     },
     Concrete {
         prob: f64,
-        state: PersistentState,
+        state: Arc<PersistentState>,
         faint_mask: u16,
     },
-    MonotoneBox(Box<MonotoneBoxData>),
+    MonotoneBox(Arc<MonotoneBoxData>),
 }
 
 pub fn compute_faint_mask(parent: &PersistentState, child: &PersistentState) -> u16 {
@@ -135,8 +148,9 @@ fn materialize_hp_vector(
 }
 
 pub(crate) fn terminal_or_concrete(
+    ctx: &StaticContext,
     prob: f64,
-    state: PersistentState,
+    mut state: PersistentState,
     faint_mask: u16,
 ) -> SolverTransitionOutcome {
     match terminal_utility(&state) {
@@ -145,20 +159,25 @@ pub(crate) fn terminal_or_concrete(
             utility,
             faint_mask,
         },
-        None => SolverTransitionOutcome::Concrete {
-            prob,
-            state,
-            faint_mask,
-        },
+        None => {
+            // Canonicalize before sharing a concrete state with the tail and
+            // its lazy watchers. Both can then retain the same allocation.
+            state.canonicalize_in_place(ctx);
+            SolverTransitionOutcome::Concrete {
+                prob,
+                state: Arc::new(state),
+                faint_mask,
+            }
+        }
     }
 }
 
 pub(crate) fn make_box_or_singleton(
-    _ctx: &StaticContext,
+    ctx: &StaticContext,
     parent_fainted: u16,
-    base_state: &PersistentState,
+    base_state: &Arc<PersistentState>,
     probability: f64,
-    axes: SmallVec<[MultiHpAxis; 4]>,
+    axes: Vec<MultiHpAxis>,
 ) -> SolverTransitionOutcome {
     let mut any_varying = false;
     let mut can_lower = true;
@@ -218,24 +237,12 @@ pub(crate) fn make_box_or_singleton(
     if !any_varying {
         let snap = materialize_hp_vector(base_state, &axes, None);
         let faint_mask = faint_from_parent_bits(parent_fainted, &snap);
-        return terminal_or_concrete(probability, snap, faint_mask);
+        return terminal_or_concrete(ctx, probability, snap, faint_mask);
     }
 
-    let lower_state = if can_lower {
-        Some(materialize_hp_vector(base_state, &axes, Some(false)))
-    } else {
-        None
-    };
-    let upper_state = if can_upper {
-        Some(materialize_hp_vector(base_state, &axes, Some(true)))
-    } else {
-        None
-    };
     let faint_mask = faint_from_parent_bits(parent_fainted, base_state);
-    SolverTransitionOutcome::MonotoneBox(Box::new(MonotoneBoxData {
+    SolverTransitionOutcome::MonotoneBox(Arc::new(MonotoneBoxData {
         prob: probability,
-        lower_state,
-        upper_state,
         faint_mask,
         lower_req_no_faint_mask: if can_lower {
             lower_req_no_faint_mask
@@ -286,27 +293,36 @@ fn axis_total(entries: &[HpEntry]) -> f64 {
 }
 
 impl MonotoneBoxData {
+    // Deferred boxes in a tail do not need corner states until selected.
+    pub fn lower_state(&self) -> Option<PersistentState> {
+        self.can_lower
+            .then(|| materialize_hp_vector(&self.base_state, &self.axes, Some(false)))
+    }
+
+    pub fn upper_state(&self) -> Option<PersistentState> {
+        self.can_upper
+            .then(|| materialize_hp_vector(&self.base_state, &self.axes, Some(true)))
+    }
+
     pub fn split(
         &self,
         ctx: &StaticContext,
         violated: ViolatedSide,
     ) -> Vec<SolverTransitionOutcome> {
         if let Some(tail) = &self.tail {
-            if tail.len() <= 4 {
-                return tail.to_vec();
+            let count = tail.len().min(4);
+            let mut out = Vec::with_capacity(count + 1);
+            out.extend_from_slice(&tail[..count]);
+            if count < tail.len() {
+                let mut rest = tail.clone();
+                rest.start += count;
+                let prob = rest.iter().map(SolverTransitionOutcome::prob).sum();
+                out.push(SolverTransitionOutcome::MonotoneBox(Arc::new(Self {
+                    prob,
+                    tail: Some(rest),
+                    ..self.clone()
+                })));
             }
-            let head = tail[..4].to_vec();
-            let rest = tail[4..].to_vec();
-            let rest_prob = rest.iter().map(SolverTransitionOutcome::prob).sum();
-            let base_state = rest
-                .first()
-                .and_then(super::box_format::outcome_base_state)
-                .cloned()
-                .unwrap_or_else(|| self.base_state.clone());
-            let mut out = head;
-            out.push(super::box_format::lazy_tail_bucket(
-                rest, rest_prob, base_state,
-            ));
             return out;
         }
         let axes = &self.axes;
@@ -373,11 +389,7 @@ impl MonotoneBoxData {
                             rem_axes,
                         ));
                     }
-                    let mut next_axes = cur_axes.clone();
-                    let mut single = target.clone();
-                    single.entries = SmallVec::from_slice(&[med_entry]);
-                    next_axes[ax_idx] = single;
-                    cur_axes = next_axes;
+                    cur_axes[ax_idx].entries = SmallVec::from_slice(&[med_entry]);
                     cur_prob *= med_entry.prob / total;
                 }
                 if cur_prob > 0.0 {

@@ -4,7 +4,7 @@ use crate::solver::arena::{ChunkedArena, NodeId, EPSILON};
 use crate::solver::dominance::vec_dominates;
 use crate::solver::signatures::MonotoneKind;
 
-use super::scratch::{group_members, GroupEntry, GroupMember};
+use super::scratch::{GroupEntry, GroupMember};
 
 fn mono_h1(arena: &ChunkedArena, id: NodeId) -> i16 {
     arena
@@ -42,27 +42,19 @@ fn bound(arena: &ChunkedArena, id: NodeId) -> (f64, f64) {
 }
 
 /// Picks the best child from one monotone group.
-pub(crate) fn pick(
-    arena: &ChunkedArena,
-    groups: &[GroupEntry],
-    members: &[GroupMember],
-    group_idx: usize,
-    prefer_lower: bool,
-    max_single_score: f64,
-) -> (NodeId, f64) {
-    let kind = groups[group_idx].kind;
-    let members = group_members(groups, members, group_idx);
+pub(crate) fn pick(arena: &ChunkedArena, group: &GroupEntry, prefer_lower: bool) -> NodeId {
+    let kind = group.kind;
+    let members = group.members.as_slice();
     if members.len() == 1 {
-        return (members[0].child, max_single_score);
+        return members[0].child;
     }
-    let best = match kind {
+    match kind {
         MonotoneKind::ND => pick_nd(arena, members, prefer_lower),
         MonotoneKind::TwoD => pick_two_d(arena, members, prefer_lower),
         MonotoneKind::H1 | MonotoneKind::H2 => {
             pick_ordered(arena, members, prefer_lower, kind == MonotoneKind::H1)
         }
-    };
-    (best, max_single_score)
+    }
 }
 
 /// ND: Pareto filter on the monotone vector, then weighted-gain maximisation.

@@ -243,6 +243,7 @@ pub fn apply_exact_wakes(
                         .as_deref()
                         .is_some_and(|st| *st == target_node.state) =>
                 {
+                    crate::solver::backup::box_side(arena, outcome, 0);
                     outcome.child = Some(wake.target);
                     outcome.lazy_lower_snapshot = None;
                     true
@@ -253,6 +254,7 @@ pub fn apply_exact_wakes(
                         .as_deref()
                         .is_some_and(|st| *st == target_node.state) =>
                 {
+                    crate::solver::backup::box_side(arena, outcome, 1);
                     outcome.upper_child = Some(wake.target);
                     outcome.lazy_upper_snapshot = None;
                     true

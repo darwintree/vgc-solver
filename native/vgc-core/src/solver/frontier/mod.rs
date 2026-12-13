@@ -15,8 +15,6 @@ pub mod security;
 #[cfg(test)]
 mod tests;
 
-use rustc_hash::FxHashSet;
-
 use crate::solver::arena::{CellGroupId, ChunkedArena, NodeId};
 use crate::solver::child::ChildSelectScratch;
 
@@ -30,10 +28,14 @@ pub enum SelectionPolicy {
     Joint,
 }
 
+/// Scheduling precision is independent of the caller's convergence target.
+pub const DEFAULT_SCHEDULER_WIDTH: f64 = 0.04;
+
 /// Static configuration for one frontier pass.
 #[derive(Debug, Clone, Copy)]
 pub struct FrontierConfig {
-    pub tolerance: f64,
+    pub max_nodes: usize,
+    pub scheduler_width: f64,
     pub selection_policy: SelectionPolicy,
     pub root_is_large_matrix: bool,
     pub virtual_loss: bool,
@@ -43,7 +45,8 @@ pub struct FrontierConfig {
 impl Default for FrontierConfig {
     fn default() -> Self {
         Self {
-            tolerance: 1e-3,
+            max_nodes: usize::MAX,
+            scheduler_width: DEFAULT_SCHEDULER_WIDTH,
             selection_policy: SelectionPolicy::Auto,
             root_is_large_matrix: false,
             virtual_loss: false,
@@ -83,7 +86,6 @@ pub enum FrontierAction {
 /// Caller-owned scratch for repeated frontier passes.
 #[derive(Debug, Default)]
 pub struct FrontierScratch {
-    pub visited: FxHashSet<NodeId>,
     pub child_scratch: ChildSelectScratch,
     /// Monotone turn counter mirroring `host.proofTurn`.
     pub proof_turn: u32,
@@ -138,12 +140,32 @@ pub fn select_frontier_with_path(
     scratch: &mut FrontierScratch,
     path_out: &mut Vec<(NodeId, usize, usize)>,
 ) -> Option<FrontierAction> {
-    scratch.visited.clear();
+    let action = traverse(arena, root_id, config, scratch, path_out);
+    if action.is_none()
+        && config.selection_policy != SelectionPolicy::Joint
+        && !(config.selection_policy == SelectionPolicy::Auto && scratch.auto_joint)
+    {
+        let joint = FrontierConfig {
+            selection_policy: SelectionPolicy::Joint,
+            ..*config
+        };
+        return traverse(arena, root_id, &joint, scratch, path_out);
+    }
+    action
+}
+
+fn traverse(
+    arena: &ChunkedArena,
+    root_id: NodeId,
+    config: &FrontierConfig,
+    scratch: &mut FrontierScratch,
+    path_out: &mut Vec<(NodeId, usize, usize)>,
+) -> Option<FrontierAction> {
+    scratch.child_scratch.path.clear();
     path_out.clear();
     let root_bound = arena.get(root_id).bound.read();
     let mut cur_id = root_id;
     let mut lower_proof = false;
-    let mut direction_chosen = false;
 
     loop {
         let cur = arena.get(cur_id);
@@ -153,7 +175,7 @@ pub fn select_frontier_with_path(
         if !cur.is_initialized() {
             return Some(FrontierAction::Initialize { node: cur_id });
         }
-        if !scratch.visited.insert(cur_id) {
+        if !scratch.child_scratch.path.insert(cur_id) {
             return None;
         }
 
@@ -166,13 +188,15 @@ pub fn select_frontier_with_path(
             config,
             scratch,
             &mut lower_proof,
-            &mut direction_chosen,
             path_out,
         );
         match action {
             Some(Next::Descend(child)) => cur_id = child,
             Some(Next::Action(action)) => return Some(action),
-            None => return None,
+            None => {
+                path_out.clear();
+                return None;
+            }
         }
     }
 }
@@ -187,8 +211,10 @@ pub(crate) enum Next {
 pub fn find_any_frontier(
     arena: &ChunkedArena,
     root_id: NodeId,
-    config: &FrontierConfig,
-    scratch: &mut FrontierScratch,
+    _config: &FrontierConfig,
+    _scratch: &mut FrontierScratch,
 ) -> Option<FrontierAction> {
-    descend::find_any_frontier(arena, root_id, config, scratch)
+    descend::find_any_frontier(arena, root_id, &mut Vec::new())
 }
+
+pub(crate) use descend::find_any_frontier as scan_with_path;

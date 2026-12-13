@@ -512,6 +512,13 @@ function main() {
 
   let convergedCount = 0;
   let totalSearchMs = 0;
+  let totalWallMs = 0;
+  let totalWidth = 0;
+  let wrLe5 = 0;
+  let wrLe12_5 = 0;
+  let wrLe25 = 0;
+  let signCert = 0;
+  let maxDropMs = 0;
   let totalGpuCalls = 0;
   let totalGpuMs = 0;
   const byShape = new Map();
@@ -535,9 +542,17 @@ function main() {
 
     if (res.converged) convergedCount++;
     totalSearchMs += res.stats.searchMs;
+    totalWallMs += totalMs;
     totalGpuCalls += res.stats.gpuPriorCalls || 0;
     totalGpuMs += res.stats.gpuPriorMs || 0;
     const width = res.upperBound - res.lowerBound;
+    totalWidth += width;
+    if (width <= 0.10 + 1e-9) wrLe5++;
+    if (width <= 0.25 + 1e-9) wrLe12_5++;
+    if (width <= 0.50 + 1e-9) wrLe25++;
+    if (res.lowerBound > 1e-9 || res.upperBound < -1e-9) signCert++;
+    const dropMs = Math.max(0, totalMs - res.stats.searchMs - res.stats.prepareMs);
+    if (dropMs > maxDropMs) maxDropMs = dropMs;
     const sStat = byShape.get(c.shape) || {total: 0, conv: 0, sumWidth: 0, sumMs: 0};
     sStat.total++;
     if (res.converged) sStat.conv++;
@@ -594,12 +609,47 @@ function main() {
       console.log(`   DIAG: rootExp=${expRoot}/${m * n} tight=${tightRoot} win=${winRoot} loss=${lossRoot} equivFill=${res.stats.equivCellsFilled || 0} protCont=${res.stats.protectContractions || 0} ppHits=${res.stats.ppCacheHits} monoUpd=${res.stats.monotoneUpdates} ppUpd=${res.stats.ppBoundUpdates} boxSplits=${res.stats.boxSplits} matSolves=${res.stats.matrixSolves} gpuCalls=${res.stats.gpuPriorCalls || 0} gpuMs=${(res.stats.gpuPriorMs || 0).toFixed(1)}`);
       console.log('   Rows:', rowBest.sort((a, b) => b.exp - a.exp).slice(0, 4).map(r => `[${r.i}]${r.name}(e=${r.exp},L=${r.minL.toFixed(2)}..${r.maxL.toFixed(2)},U=${r.minU.toFixed(2)}..${r.maxU.toFixed(2)})`).join(' | '));
       console.log('   Cols:', colBest.sort((a, b) => b.exp - a.exp).slice(0, 4).map(r => `[${r.j}]${r.name}(e=${r.exp},U=${r.minU.toFixed(2)}..${r.maxU.toFixed(2)})`).join(' | '));
+    } else if (opts.profile) {
+      let tightRoot = 0, winRoot = 0, lossRoot = 0;
+      const rowBest = [];
+      for (let i = 0; i < res.payoffMatrixLower.length; i++) {
+        let minL = 1, maxL = -1, minU = 1, maxU = -1, tight = 0;
+        for (let j = 0; j < res.payoffMatrixLower[i].length; j++) {
+          const lo = res.payoffMatrixLower[i][j];
+          const hi = res.payoffMatrixUpper[i][j];
+          if (hi - lo < 1.99) { tight++; tightRoot++; }
+          if (lo > 0.5) winRoot++;
+          if (hi < -0.5) lossRoot++;
+          if (lo < minL) minL = lo;
+          if (lo > maxL) maxL = lo;
+          if (hi < minU) minU = hi;
+          if (hi > maxU) maxU = hi;
+        }
+        if (tight > 0) rowBest.push({i, name: res.p1Strategy[i]?.action ?? `#${i}`, tight, minL, maxL, minU, maxU});
+      }
+      const colBest = [];
+      for (let j = 0; j < (res.payoffMatrixLower[0]?.length || 0); j++) {
+        let minU = 1, maxU = -1, tight = 0;
+        for (let i = 0; i < res.payoffMatrixLower.length; i++) {
+          const lo = res.payoffMatrixLower[i][j];
+          const hi = res.payoffMatrixUpper[i][j];
+          if (hi - lo < 1.99) tight++;
+          if (hi < minU) minU = hi;
+          if (hi > maxU) maxU = hi;
+        }
+        if (tight > 0) colBest.push({j, name: res.p2Strategy[j]?.action ?? `#${j}`, tight, minU, maxU});
+      }
+      console.log(`   DIAG: tight=${tightRoot}/${m * n} win=${winRoot} loss=${lossRoot} equivFill=${res.stats.equivCellsFilled || 0} protCont=${res.stats.protectContractions || 0} ppHits=${res.stats.ppCacheHits} monoUpd=${res.stats.monotoneUpdates} ppUpd=${res.stats.ppBoundUpdates} boxSplits=${res.stats.boxSplits} matSolves=${res.stats.matrixSolves}`);
+      console.log('   Rows:', rowBest.sort((a, b) => b.tight - a.tight).slice(0, 4).map(r => `[${r.i}]${r.name}(t=${r.tight},L=${r.minL.toFixed(2)}..${r.maxL.toFixed(2)},U=${r.minU.toFixed(2)}..${r.maxU.toFixed(2)})`).join(' | '));
+      console.log('   Cols:', colBest.sort((a, b) => b.tight - a.tight).slice(0, 4).map(r => `[${r.j}]${r.name}(t=${r.tight},U=${r.minU.toFixed(2)}..${r.maxU.toFixed(2)})`).join(' | '));
     }
   }
 
   console.log('─'.repeat(118));
   const gpuNote = opts.gpuPrior ? ` | gpuPrior=${totalGpuCalls} calls (${totalGpuMs.toFixed(1)}ms)` : '';
-  console.log(`Summary: ${convergedCount}/${cases.length} converged | totalSearchMs=${(totalSearchMs / 1000).toFixed(2)}s${gpuNote}`);
+  const nCases = Math.max(1, cases.length);
+  const avgWrWidthPct = ((totalWidth / nCases) / 2) * 100;
+  console.log(`Summary: ${convergedCount}/${cases.length} converged | avgWinRateWidth=${avgWrWidthPct.toFixed(1)}% | wr<=5%:${wrLe5} wr<=12.5%:${wrLe12_5} wr<=25%:${wrLe25} signCert:${signCert}/${cases.length} | totalSearchMs=${(totalSearchMs / 1000).toFixed(2)}s totalWallMs=${(totalWallMs / 1000).toFixed(2)}s maxOverhead=${maxDropMs.toFixed(0)}ms${gpuNote}`);
   for (const [shape, s] of [...byShape.entries()].sort()) {
     console.log(`  ${shape}: ${s.conv}/${s.total} converged | avgWidth=${(s.sumWidth / s.total).toFixed(4)} | avgSearchMs=${(s.sumMs / s.total).toFixed(1)}ms`);
   }

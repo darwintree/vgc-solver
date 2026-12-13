@@ -52,8 +52,9 @@ pub(crate) fn node_strategies<'a>(
                     min_opt_ev = ev;
                 }
             }
-            let close_target = upper_val - config.tolerance.max(EPSILON);
-            let tighten_floor = lower_val + (config.tolerance * 0.5).max(FRONTIER_TIE_EPSILON);
+            let close_target = upper_val - config.scheduler_width.max(EPSILON);
+            let tighten_floor =
+                lower_val + (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON);
             use_lower_p1 = min_opt_ev >= upper_val - EPSILON
                 || (is_large && (min_opt_ev >= close_target || min_opt_ev > tighten_floor));
         }
@@ -74,8 +75,8 @@ pub(crate) fn node_strategies<'a>(
                     max_opt_ev = ev;
                 }
             }
-            let close_target = lower_val + config.tolerance.max(EPSILON);
-            let tighten_ceil = upper_val - (config.tolerance * 0.5).max(FRONTIER_TIE_EPSILON);
+            let close_target = lower_val + config.scheduler_width.max(EPSILON);
+            let tighten_ceil = upper_val - (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON);
             use_upper_p2 = max_opt_ev <= lower_val + EPSILON
                 || (is_large && (max_opt_ev <= close_target || max_opt_ev < tighten_ceil));
         }
@@ -106,6 +107,9 @@ pub(crate) fn choose(
     let n = matrix.n;
     if m == 0 || n == 0 {
         return None;
+    }
+    if let Some(found) = choose_unexpanded(config, matrix, m * n > 25, conc, scratch) {
+        return Some(found);
     }
     if let Some(found) = choose_support(arena, config, matrix, conc, scratch) {
         if found.score > EPSILON {
@@ -180,17 +184,14 @@ pub(crate) fn choose_unexpanded(
     config: &FrontierConfig,
     matrix: &NodeMatrix,
     require_support: bool,
+    conc: Option<&CellConcurrency>,
     scratch: &mut FrontierScratch,
 ) -> Option<Candidate> {
     let m = matrix.m;
     let n = matrix.n;
-    if let Some(found) = choose_unexpanded_support(config, matrix, scratch) {
-        if found.score > EPSILON {
-            return Some(found);
-        }
-    }
-    if require_support {
-        return None;
+    let supported = choose_unexpanded_support(config, conc, matrix, scratch);
+    if require_support || supported.is_some_and(|c| c.score > EPSILON) {
+        return supported;
     }
     let mut best: Option<Candidate> = None;
     for i in 0..m {
@@ -203,8 +204,13 @@ pub(crate) fn choose_unexpanded(
             if gap <= 1e-9 {
                 continue;
             }
-            let score = adjust_score(config, None, i, j, gap);
-            if best.is_none_or(|b| score > b.score + EPSILON) {
+            let score = adjust_score(config, conc, i, j, gap);
+            if best.is_none_or(|b| {
+                super::scan::tie_prefers(
+                    (score, tie_break(config, i, j)),
+                    (b.score, tie_break(config, b.i, b.j)),
+                )
+            }) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }
@@ -214,6 +220,7 @@ pub(crate) fn choose_unexpanded(
 
 fn choose_unexpanded_support(
     config: &FrontierConfig,
+    conc: Option<&CellConcurrency>,
     matrix: &NodeMatrix,
     scratch: &mut FrontierScratch,
 ) -> Option<Candidate> {
@@ -240,8 +247,13 @@ fn choose_unexpanded_support(
             if gap <= 1e-9 {
                 continue;
             }
-            let score = adjust_score(config, None, i, j, rs[i] * cs[j] * gap);
-            if best.is_none_or(|b| score > b.score + EPSILON) {
+            let score = adjust_score(config, conc, i, j, rs[i] * cs[j] * gap);
+            if best.is_none_or(|b| {
+                super::scan::tie_prefers(
+                    (score, tie_break(config, i, j)),
+                    (b.score, tie_break(config, b.i, b.j)),
+                )
+            }) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }
@@ -280,10 +292,5 @@ pub(crate) fn widest_gap(
             }
         }
     }
-    best.map(|c| Candidate {
-        i: c.i,
-        j: c.j,
-        score: 0.0,
-        gap: c.gap,
-    })
+    best
 }

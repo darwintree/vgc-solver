@@ -4,6 +4,7 @@
 //! src/bounded/types.ts and src/bounded-solver.ts.
 
 use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
+use std::sync::Arc;
 
 use smallvec::SmallVec;
 
@@ -26,15 +27,15 @@ pub struct BoundedOutcome {
     pub utility: Option<f64>,
     pub child: Option<NodeId>,
     pub upper_child: Option<NodeId>,
-    pub box_data: Option<Box<MonotoneBoxData>>,
+    pub box_data: Option<Arc<MonotoneBoxData>>,
     pub faint_mask: u16,
     pub lower_req_no_faint_mask: u16,
     pub lower_req_no_drain: bool,
     pub upper_req_no_faint_mask: u16,
     pub upper_req_no_drain: bool,
-    pub lazy_snapshot: Option<Box<PersistentState>>,
-    pub lazy_lower_snapshot: Option<Box<PersistentState>>,
-    pub lazy_upper_snapshot: Option<Box<PersistentState>>,
+    pub lazy_snapshot: Option<Arc<PersistentState>>,
+    pub lazy_lower_snapshot: Option<Arc<PersistentState>>,
+    pub lazy_upper_snapshot: Option<Arc<PersistentState>>,
     pub lazy_lower: Option<f64>,
     pub lazy_upper: Option<f64>,
     pub lazy_lower_depth: u16,
@@ -125,14 +126,18 @@ impl BoundedOutcome {
         }
     }
 
-    pub fn concrete_lazy(prob: f64, state: PersistentState, faint_mask: u16) -> Self {
+    pub fn concrete_lazy(
+        prob: f64,
+        state: impl Into<Arc<PersistentState>>,
+        faint_mask: u16,
+    ) -> Self {
         Self {
-            lazy_snapshot: Some(Box::new(state)),
+            lazy_snapshot: Some(state.into()),
             ..Self::base(prob, faint_mask)
         }
     }
 
-    pub fn monotone_box(data: Box<MonotoneBoxData>) -> Self {
+    pub fn monotone_box(data: Arc<MonotoneBoxData>) -> Self {
         let prob = data.prob;
         let faint_mask = data.faint_mask;
         let lower_req_no_faint_mask = data.lower_req_no_faint_mask;
@@ -323,6 +328,9 @@ pub struct NodeMatrix {
     pub col_ceil: Vec<f64>,
     pub col_opt_ceil: Vec<f64>,
     pub col_upper_sum: Vec<f64>,
+    /// Scheduling only. Responses that still pin a pure certificate to ±1.
+    pub row_blockers: Vec<usize>,
+    pub col_blockers: Vec<usize>,
     pub row_opaque_probes: Vec<i32>,
     pub col_opaque_probes: Vec<i32>,
     pub row_stall_probes: Vec<i32>,
@@ -371,6 +379,8 @@ impl NodeMatrix {
                 n
             ],
             col_upper_sum: vec![DEFAULT_UPPER * m as f64; n],
+            row_blockers: vec![n; m],
+            col_blockers: vec![m; n],
             row_opaque_probes: vec![0; m],
             col_opaque_probes: vec![0; n],
             row_stall_probes: vec![0; m],

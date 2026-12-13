@@ -103,7 +103,7 @@ fn lazy_kind1_respects_no_faint_request() {
     let snapshot = state(90, [16, 16, 16, 16]);
     let mut bo = BoundedOutcome::concrete_lazy(0.5, snapshot, 0);
     bo.lazy_snapshot = None;
-    bo.lazy_lower_snapshot = Some(Box::new(state(90, [16, 16, 16, 16])));
+    bo.lazy_lower_snapshot = Some(std::sync::Arc::new(state(90, [16, 16, 16, 16])));
     bo.lower_req_no_faint_mask = 0b001;
     bo.lazy_lower = Some(0.0);
     {
@@ -127,7 +127,7 @@ fn lazy_kind1_respects_no_drain_request() {
     let (arena, parent, gid) = parent_with(vec![]);
     let mut bo = BoundedOutcome::concrete_lazy(0.5, state(90, [16, 16, 16, 16]), 0);
     bo.lazy_snapshot = None;
-    bo.lazy_lower_snapshot = Some(Box::new(state(90, [16, 16, 16, 16])));
+    bo.lazy_lower_snapshot = Some(std::sync::Arc::new(state(90, [16, 16, 16, 16])));
     bo.lower_req_no_drain = true;
     bo.lazy_lower = Some(0.0);
     {
@@ -149,7 +149,7 @@ fn apply_exact_wakes_for_kind2_sets_upper_child() {
     let (arena, parent, gid) = parent_with(vec![]);
     let mut bo = BoundedOutcome::concrete_lazy(0.5, state(90, [16, 16, 16, 16]), 0);
     bo.lazy_snapshot = None;
-    bo.lazy_upper_snapshot = Some(Box::new(state(90, [16, 16, 16, 16])));
+    bo.lazy_upper_snapshot = Some(std::sync::Arc::new(state(90, [16, 16, 16, 16])));
     {
         let lock = arena.get(parent).matrix.get().unwrap();
         let mut m = lock.lock().unwrap();
