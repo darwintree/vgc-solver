@@ -420,3 +420,56 @@ fn reserve_proof_ordering_favors_net_knockouts_and_keeps_raw_mass() {
         );
     }
 }
+
+#[test]
+fn capped_box_corner_probes_wider_opposite_corner_when_margin_is_large() {
+    use std::sync::Arc;
+
+    let arena = ChunkedArena::new();
+    let lo_id = arena.alloc(state(10), None).expect("alloc");
+    arena.get(lo_id).bound.update_lower(-0.50, 1, 0, false);
+    arena.get(lo_id).bound.update_upper(-0.35, 1, 0, false);
+
+    let mut b = box_outcome(0.5);
+    b.child = Some(lo_id);
+    b.lazy_lower_snapshot = None;
+    b.lazy_upper_snapshot = Some(Arc::new(state(20)));
+    assert!(matches!(
+        select(&arena, vec![b], true, true),
+        ChildSelection::MaterializeLazy {
+            outcome_idx: 0,
+            kind: KIND_UPPER_SNAPSHOT,
+            ..
+        }
+    ));
+
+    // Tiny sliver above lo_u (< 0.20) avoids allocating an unmaterialized opposite corner.
+    let tight_lo = arena.alloc(state(11), None).expect("alloc");
+    arena.get(tight_lo).bound.update_lower(0.92, 1, 0, false);
+    arena.get(tight_lo).bound.update_upper(0.96, 1, 0, false);
+    let mut b2 = box_outcome(0.5);
+    b2.child = Some(tight_lo);
+    b2.lazy_lower_snapshot = None;
+    b2.lazy_upper_snapshot = Some(Arc::new(state(21)));
+    assert!(matches!(
+        select(&arena, vec![b2], true, true),
+        ChildSelection::Child { node_id, .. } if node_id == tight_lo
+    ));
+
+    // Upper-proof mirror: capped upper corner probes unmaterialized lower corner.
+    let hi_id = arena.alloc(state(30), None).expect("alloc");
+    arena.get(hi_id).bound.update_lower(0.35, 1, 0, false);
+    arena.get(hi_id).bound.update_upper(0.50, 1, 0, false);
+    let mut b3 = box_outcome(0.5);
+    b3.upper_child = Some(hi_id);
+    b3.lazy_upper_snapshot = None;
+    b3.lazy_lower_snapshot = Some(Arc::new(state(40)));
+    assert!(matches!(
+        select(&arena, vec![b3], false, false),
+        ChildSelection::MaterializeLazy {
+            outcome_idx: 0,
+            kind: KIND_LOWER_SNAPSHOT,
+            ..
+        }
+    ));
+}

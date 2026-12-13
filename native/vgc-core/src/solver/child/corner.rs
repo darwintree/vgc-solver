@@ -1,6 +1,6 @@
 //! Box-corner resolution helpers shared by the child selector.
 
-use crate::solver::arena::BoundedOutcome;
+use crate::solver::arena::{BoundedOutcome, DEFAULT_LOWER, DEFAULT_UPPER};
 
 use super::scratch::ChildSelectScratch;
 use super::selector::{
@@ -36,25 +36,53 @@ pub(crate) fn resolve_corner_box(
     }
     let lo_gap = corner_gap(ctx, scratch, box_outcome, true);
     let hi_gap = corner_gap(ctx, scratch, box_outcome, false);
-    let spread = match (box_outcome.child, box_outcome.upper_child) {
-        (Some(lo), Some(hi)) if !lo_bad && !hi_bad => {
-            let lo_u = ctx.arena.get(lo).bound.read().upper;
-            let hi_l = ctx.arena.get(hi).bound.read().lower;
-            (hi_l - lo_u).max(0.0)
-        }
-        _ => 0.0,
+    let lo_u = match box_outcome.child {
+        Some(lo) if !lo_bad => ctx.arena.get(lo).bound.read().upper,
+        _ => DEFAULT_UPPER,
     };
-    if ctx.prefer_lower && lo_gap > GAP_EPS && lo_gap >= spread {
-        return materialize_corner(box_outcome, idx, true, max_single);
-    }
-    if !ctx.prefer_lower && hi_gap > GAP_EPS && hi_gap >= spread {
-        return materialize_corner(box_outcome, idx, false, max_single);
-    }
-    if lo_gap > GAP_EPS && lo_gap >= spread {
-        return materialize_corner(box_outcome, idx, true, max_single);
-    }
-    if hi_gap > GAP_EPS && hi_gap >= spread {
-        return materialize_corner(box_outcome, idx, false, max_single);
+    let hi_l = match box_outcome.upper_child {
+        Some(hi) if !hi_bad => ctx.arena.get(hi).bound.read().lower,
+        _ => DEFAULT_LOWER,
+    };
+    let lo_l = if !lo_bad { lo_val } else { DEFAULT_LOWER };
+    let hi_u = if !hi_bad { hi_val } else { DEFAULT_UPPER };
+    let spread = (hi_l - lo_u).max(0.0);
+    // If the preferred corner's own ceiling/floor already caps its improvement
+    // below the box's potential spread, probe the wider opposite corner so we
+    // can prove the spread and split the box instead of grinding one corner.
+    // Require a meaningful margin before materializing a fresh opposite corner.
+    let lo_margin = if box_outcome.upper_child.is_some() {
+        lo_gap + GAP_EPS
+    } else {
+        (2.0 * lo_gap).max(0.20)
+    };
+    let hi_margin = if box_outcome.child.is_some() {
+        hi_gap + GAP_EPS
+    } else {
+        (2.0 * hi_gap).max(0.20)
+    };
+    let lo_capped = hi_u - lo_u > lo_margin && hi_gap > lo_gap + GAP_EPS;
+    let hi_capped = hi_l - lo_l > hi_margin && lo_gap > hi_gap + GAP_EPS;
+    if ctx.prefer_lower {
+        if lo_capped && hi_gap > GAP_EPS && hi_gap >= spread {
+            return materialize_corner(box_outcome, idx, false, max_single);
+        }
+        if lo_gap > GAP_EPS && lo_gap >= spread {
+            return materialize_corner(box_outcome, idx, true, max_single);
+        }
+        if hi_gap > GAP_EPS && hi_gap >= spread {
+            return materialize_corner(box_outcome, idx, false, max_single);
+        }
+    } else {
+        if hi_capped && lo_gap > GAP_EPS && lo_gap >= spread {
+            return materialize_corner(box_outcome, idx, true, max_single);
+        }
+        if hi_gap > GAP_EPS && hi_gap >= spread {
+            return materialize_corner(box_outcome, idx, false, max_single);
+        }
+        if lo_gap > GAP_EPS && lo_gap >= spread {
+            return materialize_corner(box_outcome, idx, true, max_single);
+        }
     }
     if !limit_reached {
         return ChildSelection::Split {

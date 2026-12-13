@@ -118,8 +118,7 @@ impl<'a> Axis<'a> {
         floor > TIE
             || (floor.abs() <= TIE
                 && (mean > TIE
-                    || (self.large
-                        && mean.abs() <= TIE
+                    || (mean.abs() <= TIE
                         && self.signed(self.optimistic[a] - self.optimistic[b]) > TIE)))
     }
 
@@ -589,5 +588,32 @@ mod tests {
                 assert_eq!(choose_direction(&cfg, &matrix, bound, &mut scratch), expected);
             }
         }
+    }
+
+    #[test]
+    fn small_matrix_breaks_flat_ties_by_optimistic_cap() {
+        // Upper proof on a 2x4 matrix: all columns have flat ceil=1.0, but col 1 has a lower optimistic cap.
+        let mut matrix = NodeMatrix::new(2, 4);
+        matrix.lower_matrix[0] = 0.94;
+        matrix.lower_matrix[1] = 0.90;
+        matrix.lower_matrix[2] = 0.94;
+        matrix.lower_matrix[3] = 0.94;
+        refresh_axis_stats(&mut matrix);
+        let mut bound = BoundSnapshot::default_unbounded();
+        bound.lower = 0.90;
+        let axis = Axis::new(&matrix, bound, false, None);
+        assert_eq!(axis.select(0.04, Some(1)), 1);
+
+        // Lower proof mirror on a 4x2 matrix: all rows have flat floor=-1.0, row 1 has higher optimistic cap.
+        let mut matrix = NodeMatrix::new(4, 2);
+        matrix.upper_matrix[0] = -0.94;
+        matrix.upper_matrix[2] = -0.90;
+        matrix.upper_matrix[4] = -0.94;
+        matrix.upper_matrix[6] = -0.94;
+        refresh_axis_stats(&mut matrix);
+        let mut bound = BoundSnapshot::default_unbounded();
+        bound.upper = -0.90;
+        let axis = Axis::new(&matrix, bound, true, None);
+        assert_eq!(axis.select(0.04, Some(1)), 1);
     }
 }
