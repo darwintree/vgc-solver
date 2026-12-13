@@ -380,3 +380,40 @@ fn a_large_opaque_mass_takes_priority_over_a_small_unresolved_branch() {
         ));
     }
 }
+
+#[test]
+fn reserve_proof_ordering_favors_net_knockouts_and_keeps_raw_mass() {
+    let arena = ChunkedArena::new();
+    let mut st = state(100);
+    for side in &mut st.sides {
+        side.pokemon = vec![
+            crate::state::PokemonState {
+                hp: 100,
+                ..Default::default()
+            };
+            3
+        ];
+    }
+    let node = SearchNode::new(NodeId(0), st, None);
+    node.actions1.set(vec![Default::default(); 8]).unwrap();
+    node.actions2.set(vec![Default::default(); 8]).unwrap();
+    let mut matrix = NodeMatrix::new(8, 8);
+    let gid = matrix.get_or_create_group(0, 0).0;
+    matrix.group_mut(gid).outcomes = Some(vec![
+        BoundedOutcome::concrete_lazy(0.8, state(1), 0),
+        BoundedOutcome::concrete_lazy(0.1, state(2), 1),
+        BoundedOutcome::concrete_lazy(0.1, state(3), 1 << 6),
+    ]);
+    let mut scratch = ChildSelectScratch::new();
+    for (bias, lower, expected) in [(false, true, 0), (true, true, 2), (true, false, 1)] {
+        let choice = select_for_proof(&arena, &node, &matrix, gid, lower, bias, &mut scratch);
+        assert_eq!(
+            choice,
+            ChildSelection::MaterializeLazy {
+                outcome_idx: expected,
+                kind: KIND_SNAPSHOT,
+                max_single_score: 1.6
+            }
+        );
+    }
+}

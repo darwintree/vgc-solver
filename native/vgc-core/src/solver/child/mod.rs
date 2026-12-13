@@ -62,16 +62,36 @@ pub fn select_cell_child(
     prefer_monotone: bool,
     scratch: &mut ChildSelectScratch,
 ) -> ChildSelection {
+    let prefer_lower = match (need_lower, need_upper) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => prefer_monotone,
+    };
+    select_for_proof(arena, node, matrix, group_id, prefer_lower, false, scratch)
+}
+
+pub(crate) fn select_for_proof(
+    arena: &ChunkedArena,
+    node: &SearchNode,
+    matrix: &NodeMatrix,
+    group_id: CellGroupId,
+    prefer_lower: bool,
+    prefer_knockouts: bool,
+    scratch: &mut ChildSelectScratch,
+) -> ChildSelection {
     let group = matrix.group(group_id);
     let Some(outcomes) = group.outcomes.as_ref() else {
         return ChildSelection::None {
             max_single_score: -1.0,
         };
     };
-    let prefer_lower = match (need_lower, need_upper) {
-        (true, false) => true,
-        (false, true) => false,
-        _ => prefer_monotone,
-    };
-    selector::select(arena, node, matrix, outcomes, prefer_lower, scratch)
+    selector::select(
+        arena,
+        node,
+        matrix,
+        outcomes,
+        prefer_lower,
+        prefer_knockouts,
+        scratch,
+    )
 }

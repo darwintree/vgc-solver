@@ -17,6 +17,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) node: &'a SearchNode,
     pub(crate) large: bool,
     pub(crate) prefer_lower: bool,
+    prefer_knockouts: bool,
 }
 
 pub(crate) fn realized_lower(outcome: &BoundedOutcome, arena: &ChunkedArena) -> (f64, u16, bool) {
@@ -119,7 +120,17 @@ fn eff_score(ctx: &Ctx<'_>, raw: f64, child: Option<NodeId>, faint: u16) -> f64 
             est = est.div_ceil(8).max(4);
         }
     }
-    raw / (est as f64).sqrt()
+    let score = raw / (est as f64).sqrt();
+    if !ctx.prefer_knockouts {
+        return score;
+    }
+    // Rank only. A net KO removes a future combatant even when a forced
+    // replacement keeps both active slots occupied. In wide doubles that
+    // saves roughly a slot's move/target combinations on a later turn.
+    // Keep raw probability * gap for mass comparisons and L6 backups.
+    let net = (faint & TARGET_LOWER_BITS).count_ones() as i32
+        - (faint & TARGET_UPPER_BITS).count_ones() as i32;
+    score * 12_f64.powi(if ctx.prefer_lower { net } else { -net })
 }
 
 pub(crate) fn child_gap(arena: &ChunkedArena, id: NodeId) -> f64 {
@@ -202,12 +213,19 @@ pub(crate) fn select(
     matrix: &NodeMatrix,
     outcomes: &[BoundedOutcome],
     prefer_lower: bool,
+    prefer_knockouts: bool,
     scratch: &mut ChildSelectScratch,
 ) -> ChildSelection {
     let ctx = Ctx {
         arena,
         node,
         large: matrix.m * matrix.n > 25,
+        prefer_knockouts: prefer_knockouts
+            && node
+                .state
+                .sides
+                .iter()
+                .all(|side| side.pokemon.iter().filter(|p| !p.fainted).nth(2).is_some()),
         prefer_lower,
     };
     let limit_reached = scratch.limit_reached;

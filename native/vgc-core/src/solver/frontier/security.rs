@@ -36,6 +36,7 @@ struct Axis<'a> {
     stalls: &'a [i32],
     incumbent: f64,
     target: f64,
+    focused: bool,
 }
 
 impl<'a> Axis<'a> {
@@ -46,8 +47,10 @@ impl<'a> Axis<'a> {
         prior: Option<&'a crate::solver::prior::Prior>,
     ) -> Self {
         let large = matrix.m * matrix.n > 25;
+        let focused = super::policy::focus_side(matrix, bound) == Some(lower);
         if lower {
             Self {
+                focused,
                 matrix,
                 lower,
                 prior,
@@ -64,6 +67,7 @@ impl<'a> Axis<'a> {
             }
         } else {
             Self {
+                focused,
                 matrix,
                 lower,
                 prior,
@@ -167,7 +171,9 @@ impl<'a> Axis<'a> {
         let chosen = best.unwrap_or_else(|| {
             (1..self.floor.len()).fold(0, |b, a| if self.ranks_above(a, b) { a } else { b })
         });
-        if root_turn.is_some_and(|turn| turn > 16 && turn & 3 == if self.lower { 3 } else { 2 }) {
+        if !self.focused
+            && root_turn.is_some_and(|turn| turn > 16 && turn & 3 == if self.lower { 3 } else { 2 })
+        {
             return self.alternative(chosen, width).unwrap_or(chosen);
         }
         chosen
@@ -184,17 +190,25 @@ impl<'a> Axis<'a> {
             {
                 continue;
             }
-            let beating = (0..self.responses)
-                .filter(|&b| {
-                    let (i, j) = self.coords(a, b);
-                    let (lo, hi) = cell_bounds(self.matrix, i, j);
-                    (if self.lower { lo } else { -hi }) > self.incumbent + TIE
+            // A default endpoint cannot beat any incumbent. Reject sparse
+            // lines in O(1) before reading cell groups under the root lock.
+            if self.blockers[a] > self.responses / 2
+                || best.is_some_and(|prev| {
+                    self.signed(self.sum[a] - self.sum[prev]) <= self.responses as f64 * TIE
                 })
-                .count();
-            if beating >= self.responses.div_ceil(2)
-                && best.is_none_or(|prev| {
-                    self.signed(self.sum[a] - self.sum[prev]) > self.responses as f64 * TIE
-                })
+            {
+                continue;
+            }
+            let required = self.responses.div_ceil(2);
+            if self.incumbent == DEFAULT_LOWER
+                || (0..self.responses)
+                    .filter(|&b| {
+                        let (i, j) = self.coords(a, b);
+                        let (lo, hi) = cell_bounds(self.matrix, i, j);
+                        (if self.lower { lo } else { -hi }) > self.incumbent + TIE
+                    })
+                    .nth(required - 1)
+                    .is_some()
             {
                 best = Some(a);
             }
@@ -217,12 +231,14 @@ impl<'a> Axis<'a> {
         let mut best_danger = f64::NEG_INFINITY;
         for b in 0..self.responses {
             let (i, j) = self.coords(axis, b);
-            if !can_expand_cell(arena, matrix, i, j) {
-                continue;
-            }
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
             let endpoint = if self.lower { lo } else { -hi };
+            // Endpoint is the primary ordering key. Avoid walking all
+            // outcome boxes for a reply that cannot win the comparison.
+            if endpoint - best_endpoint > eps || !can_expand_cell(arena, matrix, i, j) {
+                continue;
+            }
             let round = if self.large
                 && lo <= DEFAULT_LOWER + EPSILON
                 && hi >= DEFAULT_UPPER - EPSILON
@@ -385,5 +401,85 @@ pub(crate) fn note_stall(matrix: &mut NodeMatrix, i: usize, j: usize, step_lower
         matrix.row_stall_probes[i] = matrix.row_stall_probes[i].saturating_add(1);
     } else {
         matrix.col_stall_probes[j] = matrix.col_stall_probes[j].saturating_add(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::solver::frontier::policy::{choose_direction, refresh_axis_stats};
+
+    #[test]
+    fn alternative_requires_a_majority_against_the_current_incumbent() {
+        for lower in [true, false] {
+            let mut matrix = NodeMatrix::new(7, 7);
+            // The first line has a higher sum but only three useful replies.
+            for (a, values) in [(1, &[1., 1., 1.][..]), (2, &[-0.2; 4]), (3, &[0.1; 4])] {
+                for (b, &v) in values.iter().enumerate() {
+                    if lower {
+                        matrix.lower_matrix[a * 7 + b] = v;
+                    } else {
+                        matrix.upper_matrix[b * 7 + a] = -v;
+                    }
+                }
+            }
+            refresh_axis_stats(&mut matrix);
+            let mut bound = BoundSnapshot::default_unbounded();
+            let pick = |b| Axis::new(&matrix, b, lower, None).alternative(0, 0.04);
+            assert_eq!(pick(bound), Some(3));
+            if lower {
+                bound.lower = 0.2;
+            } else {
+                bound.upper = -0.2;
+            }
+            assert_eq!(pick(bound), None);
+        }
+    }
+
+    #[test]
+    fn one_sided_focus_preserves_counter_probes() {
+        for lower in [true, false] {
+            let mut matrix = NodeMatrix::new(6, 6);
+            matrix.prior = Some(Box::new(crate::solver::prior::Prior {
+                guide_axes: true,
+                row: vec![1. / 6.; 6],
+                col: vec![1. / 6.; 6],
+                value: if lower { 0.9 } else { -0.9 },
+                cells: vec![0.; 36],
+            }));
+            let mut bound = BoundSnapshot::default_unbounded();
+            assert!(!Axis::new(&matrix, bound, lower, None).focused);
+            if lower {
+                bound.lower = 0.1;
+            } else {
+                bound.upper = -0.1;
+            }
+            assert!(!Axis::new(&matrix, bound, lower, None).focused);
+            let prior = matrix.prior.as_mut().unwrap();
+            let weights = if lower {
+                &mut prior.row
+            } else {
+                &mut prior.col
+            };
+            weights.fill(0.08);
+            weights[0] = 0.6;
+            let mut scratch = FrontierScratch::new();
+            let cfg = FrontierConfig::default();
+            for t in 1..=16 {
+                scratch.begin_turn();
+                assert_eq!(
+                    choose_direction(&cfg, &matrix, bound, &mut scratch),
+                    lower ^ (t == 16)
+                );
+            }
+            assert!(Axis::new(&matrix, bound, lower, None).focused);
+            assert!(!Axis::new(&matrix, bound, !lower, None).focused);
+            if lower {
+                bound.lower = -0.1;
+            } else {
+                bound.upper = 0.1;
+            }
+            assert!(!Axis::new(&matrix, bound, lower, None).focused);
+        }
     }
 }

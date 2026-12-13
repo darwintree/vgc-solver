@@ -70,6 +70,25 @@ pub(super) fn ordering_prior<'a>(
         .filter(|_| config.worker_id.is_multiple_of(2))
 }
 
+/// Spend more probes on a one-sided certificate only after the bounds
+/// certify its sign and the rollout places a majority on a single action.
+/// A diffuse prior is a poor reason to stop exploring alternative lines.
+pub(super) fn focus_side(matrix: &NodeMatrix, bound: BoundSnapshot) -> Option<bool> {
+    let prior = matrix.prior.as_ref()?;
+    if !prior.guide_axes || prior.value.abs() <= 0.65 {
+        return None;
+    }
+    let lower = prior.value > 0.;
+    let weights = if lower && bound.lower > EPSILON && bound.upper >= DEFAULT_UPPER - EPSILON {
+        &prior.row
+    } else if !lower && bound.upper < -EPSILON && bound.lower <= DEFAULT_LOWER + EPSILON {
+        &prior.col
+    } else {
+        return None;
+    };
+    weights.iter().any(|&w| w > 0.5).then_some(lower)
+}
+
 /// Chooses the proof direction for the first expanded node of a traversal.
 pub(crate) fn choose_direction(
     config: &FrontierConfig,
@@ -89,6 +108,9 @@ pub(crate) fn choose_direction(
     let at_upper = root_bound.upper >= DEFAULT_UPPER - EPSILON;
     let at_lower = root_bound.lower <= DEFAULT_LOWER + EPSILON;
 
+    if let Some(lower) = focus_side(matrix, root_bound) {
+        return lower ^ (scratch.proof_turn & 15 == 0);
+    }
     if is_large && root_bound.width() > 1.5 {
         if let Some(prior) = ordering_prior(matrix, config) {
             if prior.guide_axes && prior.value.abs() > 0.2 {

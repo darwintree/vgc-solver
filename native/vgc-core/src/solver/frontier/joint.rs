@@ -8,6 +8,19 @@ use crate::solver::arena::{
 use super::scan::{adjust_score, can_expand_cell, cell_bounds, is_unexpanded, tie_break};
 use super::{Candidate, FrontierConfig, FrontierScratch};
 
+// Keep the positive entries in axis order. Only the scheduling heuristic
+// uses this cutoff; the LP certificate still sees every positive weight.
+type Support = smallvec::SmallVec<[(usize, f64); 4]>;
+
+fn support(weights: &[f64]) -> Support {
+    weights
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(_, w)| w > 1e-15)
+        .collect()
+}
+
 fn prefers(
     matrix: &NodeMatrix,
     config: &FrontierConfig,
@@ -56,13 +69,12 @@ pub(crate) fn node_strategies<'a>(
     let mut use_lower_p1 = false;
     if flat_upper && !flat_lower {
         if let Some(ls) = &matrix.lower_solution {
+            let active = support(&ls.p1);
             let mut min_opt_ev = f64::INFINITY;
             for j in 0..n {
                 let mut ev = 0.0;
-                for (i, &w) in ls.p1.iter().enumerate() {
-                    if w > 1e-15 {
-                        ev += w * cell_bounds(matrix, i, j).1;
-                    }
+                for &(i, w) in &active {
+                    ev += w * cell_bounds(matrix, i, j).1;
                 }
                 if ev < min_opt_ev {
                     min_opt_ev = ev;
@@ -79,13 +91,12 @@ pub(crate) fn node_strategies<'a>(
     let mut use_upper_p2 = false;
     if flat_lower && !flat_upper {
         if let Some(us) = &matrix.upper_solution {
+            let active = support(&us.p2);
             let mut max_opt_ev = f64::NEG_INFINITY;
             for i in 0..m {
                 let mut ev = 0.0;
-                for (j, &w) in us.p2.iter().enumerate() {
-                    if w > 1e-15 {
-                        ev += cell_bounds(matrix, i, j).0 * w;
-                    }
+                for &(j, w) in &active {
+                    ev += cell_bounds(matrix, i, j).0 * w;
                 }
                 if ev > max_opt_ev {
                     max_opt_ev = ev;
@@ -124,10 +135,13 @@ pub(crate) fn choose(
     if m == 0 || n == 0 {
         return None;
     }
-    if let Some(found) = choose_unexpanded(config, matrix, m * n > 25, conc, scratch) {
+    // One strategy selection per locked visit, even when all supported
+    // cells are populated and the next action must descend.
+    let active = active_pairs(config, matrix, scratch);
+    if let Some(found) = unexpanded(config, matrix, m * n > 25, conc, &active) {
         return Some(found);
     }
-    if let Some(found) = choose_support(arena, config, matrix, conc, scratch) {
+    if let Some(found) = choose_support(arena, config, matrix, conc, &active) {
         if found.score > EPSILON {
             return Some(found);
         }
@@ -135,45 +149,35 @@ pub(crate) fn choose(
     widest_gap(arena, config, matrix, conc)
 }
 
+fn active_pairs(
+    config: &FrontierConfig,
+    matrix: &NodeMatrix,
+    scratch: &FrontierScratch,
+) -> [Support; 2] {
+    let (rows, cols) = node_strategies(config, matrix, scratch);
+    [
+        rows.map(|w| support(&w[..w.len().min(matrix.m)]))
+            .unwrap_or_default(),
+        cols.map(|w| support(&w[..w.len().min(matrix.n)]))
+            .unwrap_or_default(),
+    ]
+}
+
 fn choose_support(
     arena: &ChunkedArena,
     config: &FrontierConfig,
     matrix: &NodeMatrix,
     conc: Option<&CellConcurrency>,
-    scratch: &mut FrontierScratch,
+    [rows, cols]: &[Support; 2],
 ) -> Option<Candidate> {
-    let m = matrix.m;
-    let n = matrix.n;
-    let (row_weights, col_weights) = node_strategies(config, matrix, scratch);
-    let mut sup_r: Vec<usize> = Vec::new();
-    let mut sup_c: Vec<usize> = Vec::new();
-    if let Some(rs) = row_weights.filter(|s| s.len() == m) {
-        for (i, &w) in rs.iter().enumerate() {
-            if w > 1e-15 {
-                sup_r.push(i);
-            }
-        }
-    }
-    if let Some(cs) = col_weights.filter(|s| s.len() == n) {
-        for (j, &w) in cs.iter().enumerate() {
-            if w > 1e-15 {
-                sup_c.push(j);
-            }
-        }
-    }
-    if sup_r.is_empty() || sup_c.is_empty() {
-        return None;
-    }
     let mut best: Option<Candidate> = None;
-    for &i in &sup_r {
-        for &j in &sup_c {
+    for &(i, rw) in rows {
+        for &(j, cw) in cols {
             if !can_expand_cell(arena, matrix, i, j) {
                 continue;
             }
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
-            let rw = row_weights.map_or(0.0, |s| s[i]);
-            let cw = col_weights.map_or(0.0, |s| s[j]);
             let score = adjust_score(config, conc, i, j, rw * cw * gap);
             let better = match best {
                 None => true,
@@ -201,9 +205,20 @@ pub(crate) fn choose_unexpanded(
     conc: Option<&CellConcurrency>,
     scratch: &mut FrontierScratch,
 ) -> Option<Candidate> {
+    let active = active_pairs(config, matrix, scratch);
+    unexpanded(config, matrix, require_support, conc, &active)
+}
+
+fn unexpanded(
+    config: &FrontierConfig,
+    matrix: &NodeMatrix,
+    require_support: bool,
+    conc: Option<&CellConcurrency>,
+    active: &[Support; 2],
+) -> Option<Candidate> {
     let m = matrix.m;
     let n = matrix.n;
-    let supported = choose_unexpanded_support(config, conc, matrix, scratch);
+    let supported = choose_unexpanded_support(config, conc, matrix, active);
     if require_support || supported.is_some_and(|c| c.score > EPSILON) {
         return supported;
     }
@@ -237,23 +252,11 @@ fn choose_unexpanded_support(
     config: &FrontierConfig,
     conc: Option<&CellConcurrency>,
     matrix: &NodeMatrix,
-    scratch: &mut FrontierScratch,
+    [rows, cols]: &[Support; 2],
 ) -> Option<Candidate> {
-    let m = matrix.m;
-    let n = matrix.n;
-    let (row_weights, col_weights) = node_strategies(config, matrix, scratch);
-    let (Some(rs), Some(cs)) = (row_weights, col_weights) else {
-        return None;
-    };
     let mut best: Option<Candidate> = None;
-    for i in 0..m {
-        if rs.get(i).copied().unwrap_or(0.0) <= 1e-15 {
-            continue;
-        }
-        for j in 0..n {
-            if cs.get(j).copied().unwrap_or(0.0) <= 1e-15 {
-                continue;
-            }
+    for &(i, rw) in rows {
+        for &(j, cw) in cols {
             if !is_unexpanded(matrix, i, j) {
                 continue;
             }
@@ -262,7 +265,7 @@ fn choose_unexpanded_support(
             if gap <= 1e-9 {
                 continue;
             }
-            let score = adjust_score(config, conc, i, j, rs[i] * cs[j] * gap);
+            let score = adjust_score(config, conc, i, j, rw * cw * gap);
             if best.is_none_or(|b| {
                 if (score - b.score).abs() <= FRONTIER_TIE_EPSILON {
                     prefers(matrix, config, i, j, b)
@@ -306,4 +309,41 @@ pub(crate) fn widest_gap(
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::solver::arena::BoundedOutcome;
+    use crate::state::PersistentState;
+
+    #[test]
+    fn sparse_support_preserves_coordinates_and_reuses_populated_cells() {
+        let arena = ChunkedArena::new();
+        let mut matrix = NodeMatrix::new(8, 8);
+        let mut scratch = FrontierScratch::new();
+        let mut rows = vec![0.; 8];
+        let mut cols = vec![0.; 8];
+        rows[2] = 0.75;
+        rows[7] = 0.25;
+        cols[5] = 1.;
+        scratch.set_strategies(rows, cols);
+        for i in [2, 7] {
+            let gid = matrix.get_or_create_group(i, 5).0;
+            matrix.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_lazy(
+                1.,
+                PersistentState::default(),
+                0,
+            )]);
+        }
+        let c = choose(
+            &arena,
+            &FrontierConfig::default(),
+            &matrix,
+            None,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!((c.i, c.j, c.score), (2, 5, 1.5));
+    }
 }

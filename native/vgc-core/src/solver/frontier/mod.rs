@@ -165,7 +165,7 @@ fn traverse(
     path_out.clear();
     let root_bound = arena.get(root_id).bound.read();
     let mut cur_id = root_id;
-    let mut lower_proof = false;
+    let mut proof = descend::Proof::default();
 
     loop {
         let cur = arena.get(cur_id);
@@ -180,15 +180,7 @@ fn traverse(
         }
 
         let action = descend::plan_node(
-            arena,
-            cur,
-            cur_id,
-            root_id,
-            root_bound,
-            config,
-            scratch,
-            &mut lower_proof,
-            path_out,
+            arena, cur, cur_id, root_id, root_bound, config, scratch, &mut proof, path_out,
         );
         match action {
             Some(Next::Descend(child)) => cur_id = child,

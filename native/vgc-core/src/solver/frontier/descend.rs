@@ -6,7 +6,7 @@ use crate::solver::arena::{
     BoundSnapshot, ChunkedArena, NodeId, NodeMatrix, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER,
     EPSILON,
 };
-use crate::solver::child::{select_cell_child, ChildSelection};
+use crate::solver::child::{select_for_proof, ChildSelection};
 
 use super::joint;
 use super::policy::{choose_direction, refresh_axis_stats};
@@ -14,10 +14,16 @@ use super::scan::{box_live_gap, cell_bounds, is_unexpanded};
 use super::security;
 use super::{Candidate, FrontierAction, FrontierConfig, FrontierScratch, Next, SelectionPolicy};
 
+#[derive(Default)]
+pub(super) struct Proof {
+    lower: bool,
+    prefer_knockouts: bool,
+}
+
 /// Plans the next step for one initialized node. The matrix lock is dropped
 /// before returning, so the caller may safely move to another node.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn plan_node(
+pub(super) fn plan_node(
     arena: &ChunkedArena,
     cur: &SearchNode,
     cur_id: NodeId,
@@ -25,7 +31,7 @@ pub(crate) fn plan_node(
     root_bound: BoundSnapshot,
     config: &FrontierConfig,
     scratch: &mut FrontierScratch,
-    lower_proof: &mut bool,
+    proof: &mut Proof,
     path_out: &mut Vec<(NodeId, usize, usize)>,
 ) -> Option<Next> {
     let guard = cur.matrix.get_or_init(|| {
@@ -54,6 +60,16 @@ pub(crate) fn plan_node(
         None
     };
     let at_root = cur_id == root_id;
+    if at_root {
+        // With reserves on both sides, a greedy rollout is a poor axis
+        // selector. Unless it already points to an extreme, try to simplify
+        // the next turn before refining a large HP distribution.
+        proof.prefer_knockouts = matrix.m * matrix.n >= 4096
+            && matrix
+                .prior
+                .as_ref()
+                .is_none_or(|p| !p.guide_axes && p.value.abs() < 0.75);
+    }
     let bound = cur.bound.read();
     let node_policy = match config.selection_policy {
         SelectionPolicy::Auto if security::probe_pure(config, bound, is_large) => {
@@ -72,12 +88,12 @@ pub(crate) fn plan_node(
     };
     if at_root && node_policy == SelectionPolicy::Security {
         scratch.begin_turn();
-        *lower_proof = choose_direction(config, &matrix, bound, scratch);
+        proof.lower = choose_direction(config, &matrix, bound, scratch);
     }
     let step_lower = if !at_root && is_large && node_policy == SelectionPolicy::Security {
-        super::policy::local_direction(&mut matrix, bound, *lower_proof)
+        super::policy::local_direction(&mut matrix, bound, proof.lower)
     } else {
-        *lower_proof
+        proof.lower
     };
     let cand = if node_policy == SelectionPolicy::Security {
         security::choose(
@@ -156,16 +172,13 @@ pub(crate) fn plan_node(
         turn & 1 == 0
     };
     scratch.child_scratch.limit_reached = arena.len() >= config.max_nodes;
-    let need_lower = node_policy != SelectionPolicy::Security || step_lower;
-    let need_upper = node_policy != SelectionPolicy::Security || !step_lower;
-    let selection = select_cell_child(
+    let selection = select_for_proof(
         arena,
         cur,
         &matrix,
         gid,
-        need_lower,
-        need_upper,
         prefer_lower,
+        proof.prefer_knockouts,
         &mut scratch.child_scratch,
     );
     path_out.push((cur_id, cand.i, cand.j));
