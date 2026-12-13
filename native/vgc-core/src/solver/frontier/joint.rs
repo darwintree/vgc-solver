@@ -8,6 +8,22 @@ use crate::solver::arena::{
 use super::scan::{adjust_score, can_expand_cell, cell_bounds, is_unexpanded, tie_break};
 use super::{Candidate, FrontierConfig, FrontierScratch};
 
+fn prefers(
+    matrix: &NodeMatrix,
+    config: &FrontierConfig,
+    i: usize,
+    j: usize,
+    prev: Candidate,
+) -> bool {
+    if let Some(p) = &matrix.prior {
+        let delta = p.joint(i, j) - p.joint(prev.i, prev.j);
+        if delta.abs() > EPSILON {
+            return delta > 0.;
+        }
+    }
+    tie_break(config, i, j) > tie_break(config, prev.i, prev.j)
+}
+
 /// Per-node joint strategies matching `src/bounded/frontier-selector.ts` lines 242-295:
 /// normally `row = upper_solution.p1` (optimistic P1) and `col = lower_solution.p2`
 /// (pessimistic P2), switching to `lower_solution.p1` / `upper_solution.p2` under
@@ -149,7 +165,6 @@ fn choose_support(
         return None;
     }
     let mut best: Option<Candidate> = None;
-    let mut best_hash = 0u64;
     for &i in &sup_r {
         for &j in &sup_c {
             if !can_expand_cell(arena, matrix, i, j) {
@@ -160,19 +175,18 @@ fn choose_support(
             let rw = row_weights.map_or(0.0, |s| s[i]);
             let cw = col_weights.map_or(0.0, |s| s[j]);
             let score = adjust_score(config, conc, i, j, rw * cw * gap);
-            let hash = tie_break(config, i, j);
             let better = match best {
                 None => true,
                 Some(ref b) => {
                     score > b.score + EPSILON
                         || ((score - b.score).abs() <= EPSILON
                             && (gap > b.gap + EPSILON
-                                || ((gap - b.gap).abs() <= EPSILON && hash > best_hash)))
+                                || ((gap - b.gap).abs() <= EPSILON
+                                    && prefers(matrix, config, i, j, *b))))
                 }
             };
             if better {
                 best = Some(Candidate { i, j, score, gap });
-                best_hash = hash;
             }
         }
     }
@@ -206,10 +220,11 @@ pub(crate) fn choose_unexpanded(
             }
             let score = adjust_score(config, conc, i, j, gap);
             if best.is_none_or(|b| {
-                super::scan::tie_prefers(
-                    (score, tie_break(config, i, j)),
-                    (b.score, tie_break(config, b.i, b.j)),
-                )
+                if (score - b.score).abs() <= FRONTIER_TIE_EPSILON {
+                    prefers(matrix, config, i, j, b)
+                } else {
+                    score > b.score
+                }
             }) {
                 best = Some(Candidate { i, j, score, gap });
             }
@@ -249,10 +264,11 @@ fn choose_unexpanded_support(
             }
             let score = adjust_score(config, conc, i, j, rs[i] * cs[j] * gap);
             if best.is_none_or(|b| {
-                super::scan::tie_prefers(
-                    (score, tie_break(config, i, j)),
-                    (b.score, tie_break(config, b.i, b.j)),
-                )
+                if (score - b.score).abs() <= FRONTIER_TIE_EPSILON {
+                    prefers(matrix, config, i, j, b)
+                } else {
+                    score > b.score
+                }
             }) {
                 best = Some(Candidate { i, j, score, gap });
             }
@@ -269,7 +285,6 @@ pub(crate) fn widest_gap(
     conc: Option<&CellConcurrency>,
 ) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
-    let mut best_hash = 0u64;
     for i in 0..matrix.m {
         for j in 0..matrix.n {
             if !can_expand_cell(arena, matrix, i, j) {
@@ -278,17 +293,15 @@ pub(crate) fn widest_gap(
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
             let score = adjust_score(config, conc, i, j, gap);
-            let hash = tie_break(config, i, j);
             let better = match best {
                 None => true,
                 Some(ref b) => {
                     score > b.score + EPSILON
-                        || ((score - b.score).abs() <= EPSILON && hash > best_hash)
+                        || ((score - b.score).abs() <= EPSILON && prefers(matrix, config, i, j, *b))
                 }
             };
             if better {
                 best = Some(Candidate { i, j, score, gap });
-                best_hash = hash;
             }
         }
     }

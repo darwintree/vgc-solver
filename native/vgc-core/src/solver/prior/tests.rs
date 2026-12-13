@@ -1,0 +1,24 @@
+use super::*;
+
+#[test]
+fn root_budget_is_bounded_and_skips_small_or_short_searches() {
+    assert_eq!(budget(5, 5, 0), None);
+    assert_eq!(budget(48, 60, 3000), None);
+    assert_eq!(budget(100, 96, 199), None);
+    assert_eq!(budget(100, 96, 200), Some(Duration::from_millis(8)));
+    assert_eq!(budget(120, 120, 0), Some(Duration::from_millis(24)));
+}
+
+#[test]
+fn predictive_regret_finds_asymmetric_mixture_and_respects_deadline() {
+    // Equalizing both replies gives x = y = (1/3, 2/3), value = 1/3.
+    let a = [1., 0., 0., 0.5];
+    let now = Instant::now();
+    let (x, y, value) = pcfr::solve(&a, 2, 2, now + Duration::from_secs(1)).unwrap();
+    for p in [x, y] {
+        assert!((p[0] - 1. / 3.).abs() < 0.02);
+        assert!((p[0] + p[1] - 1.).abs() < 1e-10);
+    }
+    assert!((value - 1. / 3.).abs() < 0.01);
+    assert!(pcfr::solve(&a, 2, 2, now).is_none());
+}

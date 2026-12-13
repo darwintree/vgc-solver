@@ -6,6 +6,7 @@ pub mod child;
 pub mod dominance;
 pub mod frontier;
 pub mod matrix;
+mod prior;
 pub mod protect;
 mod reclaim;
 pub mod search;

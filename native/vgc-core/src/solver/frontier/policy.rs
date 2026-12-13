@@ -59,6 +59,17 @@ fn group_has_outcomes(matrix: &NodeMatrix, i: usize, j: usize) -> bool {
         .is_some_and(|g| g.outcomes.is_some() && g.remaining_probability <= EPSILON)
 }
 
+/// Keep independent security probes on odd workers to hedge a bad rollout.
+pub(super) fn ordering_prior<'a>(
+    matrix: &'a NodeMatrix,
+    config: &FrontierConfig,
+) -> Option<&'a crate::solver::prior::Prior> {
+    matrix
+        .prior
+        .as_deref()
+        .filter(|_| config.worker_id.is_multiple_of(2))
+}
+
 /// Chooses the proof direction for the first expanded node of a traversal.
 pub(crate) fn choose_direction(
     config: &FrontierConfig,
@@ -77,6 +88,14 @@ pub(crate) fn choose_direction(
     let c_upper = &matrix.col_upper_sum;
     let at_upper = root_bound.upper >= DEFAULT_UPPER - EPSILON;
     let at_lower = root_bound.lower <= DEFAULT_LOWER + EPSILON;
+
+    if is_large && root_bound.width() > 1.5 {
+        if let Some(prior) = ordering_prior(matrix, config) {
+            if prior.guide_axes && prior.value.abs() > 0.2 {
+                return (prior.value > 0.) ^ (scratch.proof_turn & 3 == 0);
+            }
+        }
+    }
 
     if at_upper && !at_lower {
         let mut inc = 0;

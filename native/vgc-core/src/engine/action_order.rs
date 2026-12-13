@@ -28,3 +28,37 @@ pub fn sort_legal_actions(
         *dst = sa;
     }
 }
+
+/// Greedy policy for sampled continuations. Evaluate each slot choice once,
+/// then maximize over legal pairs (including switch and Mega constraints).
+pub(crate) fn greedy_action(
+    ctx: &StaticContext,
+    state: &PersistentState,
+    side: usize,
+) -> Option<SideAction> {
+    let actions = super::legal_side_actions(ctx, state, side);
+    if actions.len() <= 1 || !matches!(state.phase, BattlePhase::Turn) {
+        return actions.into_iter().next();
+    }
+    let scorer = Scorer::new(ctx, state, side);
+    let mut cache = smallvec::SmallVec::<[(crate::state::SlotAction, f64); 24]>::new();
+    let mut best = None;
+    let mut high = f64::NEG_INFINITY;
+    for action in actions {
+        let mut score = 0.0;
+        for &slot in &action {
+            if let Some((_, value)) = cache.iter().find(|(a, _)| *a == slot) {
+                score += value;
+            } else {
+                let value = scorer.score(&smallvec::smallvec![slot]);
+                cache.push((slot, value));
+                score += value;
+            }
+        }
+        if score > high {
+            best = Some(action);
+            high = score;
+        }
+    }
+    best
+}

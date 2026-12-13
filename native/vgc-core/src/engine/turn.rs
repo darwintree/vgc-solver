@@ -34,7 +34,7 @@ pub fn step_battle(
     p2_action: &SideAction,
     scratch: &mut TurnScratch,
 ) -> StepResult {
-    step_battle_impl(ctx, state, p1_action, p2_action, scratch, false)
+    step_battle_impl(ctx, state, p1_action, p2_action, scratch, false, None)
 }
 
 /// Like `step_battle`, but keeps `HpDist`s unexpanded for distributional callers.
@@ -45,7 +45,47 @@ pub fn step_battle_dist(
     p2_action: &SideAction,
     scratch: &mut TurnScratch,
 ) -> StepResult {
-    step_battle_impl(ctx, state, p1_action, p2_action, scratch, true)
+    step_battle_impl(ctx, state, p1_action, p2_action, scratch, true, None)
+}
+
+/// One trajectory through the same rules as the certified engine. Random
+/// choices are local to this call. A sampled result never carries proof mass.
+pub(crate) fn sample_phase(
+    ctx: &StaticContext,
+    state: &PersistentState,
+    actions: [&SideAction; 2],
+    scratch: &mut TurnScratch,
+    seed: u64,
+) -> Option<PersistentState> {
+    let result = step_battle_impl(
+        ctx,
+        state,
+        actions[0],
+        actions[1],
+        scratch,
+        true,
+        Some(seed),
+    );
+    scratch.sample = None;
+    result.outcomes.into_iter().next().map(|o| o.state)
+}
+
+fn pick(branches: &mut Vec<WorkingBranch>, rng: &mut crate::state::SplitMix64) -> usize {
+    if branches.len() <= 1 {
+        return 0;
+    }
+    let mut q = rng.unit() * branches.iter().map(|b| b.prob).sum::<f64>();
+    let i = branches
+        .iter()
+        .position(|b| {
+            q -= b.prob;
+            q < 0.0
+        })
+        .unwrap_or(branches.len() - 1);
+    branches.swap(0, i);
+    branches.truncate(1);
+    branches[0].prob = 1.0;
+    i
 }
 
 fn step_battle_impl(
@@ -55,8 +95,10 @@ fn step_battle_impl(
     p2_action: &SideAction,
     scratch: &mut TurnScratch,
     dist: bool,
+    seed: Option<u64>,
 ) -> StepResult {
     scratch.clear();
+    scratch.sample = seed.map(crate::state::SplitMix64);
     if matches!(state.phase, BattlePhase::Ended { .. }) {
         let mut s = state.clone();
         s.canonicalize_in_place(ctx);
@@ -336,7 +378,7 @@ fn step_battle_impl(
     all_done.extend(paused);
     all_done.extend(ended);
 
-    let mut res = finalize_any(ctx, all_done, 0.0, eval_count, dist);
+    let mut res = finalize_any(ctx, all_done, 0.0, eval_count, dist, scratch);
     res.obs = scratch.obs;
     res
 }
@@ -398,7 +440,7 @@ fn step_switch_phase(
         };
         all_done.extend(paused);
         all_done.extend(ended);
-        return finalize_any(ctx, all_done, 0.0, eval_count, dist);
+        return finalize_any(ctx, all_done, 0.0, eval_count, dist, scratch);
     }
 
     for b in &mut batch {
@@ -409,16 +451,33 @@ fn step_switch_phase(
     } else {
         batch
     };
-    finalize_any(ctx, final_done, 0.0, 1, dist)
+    finalize_any(ctx, final_done, 0.0, 1, dist, scratch)
 }
 
 fn finalize_any(
     ctx: &StaticContext,
-    branches: Vec<WorkingBranch>,
+    mut branches: Vec<WorkingBranch>,
     remaining_mass: f64,
     branches_evaluated: u32,
     dist: bool,
+    scratch: &mut TurnScratch,
 ) -> StepResult {
+    if let Some(rng) = &mut scratch.sample {
+        pick(&mut branches, rng);
+        return StepResult {
+            outcomes: branches
+                .into_iter()
+                .map(|b| StepOutcome {
+                    prob: 1.0,
+                    terminal: terminal_utility(&b.state),
+                    state: b.state,
+                })
+                .collect(),
+            remaining_mass,
+            branches_evaluated,
+            obs: scratch.obs,
+        };
+    }
     if dist {
         finalize_outcomes_dist(ctx, branches, remaining_mass, branches_evaluated)
     } else {
@@ -442,6 +501,9 @@ fn run_action_loop(
     let mut ended: Vec<WorkingBranch> = Vec::new();
     let mut eval_count: u32 = 0;
 
+    if let Some(rng) = &mut scratch.sample {
+        pick(&mut active, rng);
+    }
     while !active.is_empty() {
         let mut next_active: Vec<WorkingBranch> = Vec::with_capacity(active.len() * 2);
         for mut ab in active {
@@ -455,7 +517,16 @@ fn run_action_loop(
                 completed.push(ab);
                 continue;
             }
-            for (chosen_b, qa) in order_actions_with_speed_ties(ctx, ab) {
+            let mut order = order_actions_with_speed_ties(ctx, ab);
+            if let Some(rng) = &mut scratch.sample {
+                if order.len() > 1 {
+                    let i = (rng.unit() * order.len() as f64) as usize;
+                    order.swap(0, i);
+                    order.truncate(1);
+                    order[0].0.prob = 1.0;
+                }
+            }
+            for (chosen_b, qa) in order {
                 eval_count = eval_count.saturating_add(1);
                 let res = execute_move_action(ctx, chosen_b, qa, scratch);
                 next_active.extend(res.active);
@@ -463,7 +534,23 @@ fn run_action_loop(
                 ended.extend(res.ended);
             }
         }
-        active = merge_active_branches(ctx, next_active, scratch);
+        if let Some(rng) = &mut scratch.sample {
+            // A pivot or KO competes for probability with continuing moves.
+            // Draw once across all three sets, before the next action.
+            let running = next_active.len();
+            let switching = running + paused.len();
+            next_active.append(&mut paused);
+            next_active.append(&mut ended);
+            let i = pick(&mut next_active, rng);
+            if i >= switching {
+                ended.append(&mut next_active);
+            } else if i >= running {
+                paused.append(&mut next_active);
+            }
+            active = next_active;
+        } else {
+            active = merge_active_branches(ctx, next_active, scratch);
+        }
     }
 
     (completed, paused, ended, eval_count)

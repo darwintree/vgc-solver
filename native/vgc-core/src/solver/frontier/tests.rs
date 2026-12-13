@@ -580,3 +580,41 @@ fn one_sided_auto_search_shares_work_between_pure_and_mixed_certificates() {
         }
     }
 }
+
+#[test]
+fn prior_orders_security_replies_rotates_and_breaks_joint_ties() {
+    let arena = ChunkedArena::new();
+    let root = root_with_actions(&arena, 6, 6, true);
+    let node = arena.get(root);
+    {
+        let mut matrix = node.matrix.get().unwrap().lock().unwrap();
+        let mut cells = vec![0.9; 36];
+        cells[matrix.idx(2, 1)] = -0.9;
+        cells[matrix.idx(3, 4)] = 1.;
+        matrix.prior = Some(Box::new(crate::solver::prior::Prior {
+            guide_axes: true,
+            row: vec![0., 0., 1., 0., 0., 0.],
+            col: vec![0., 0., 0., 0., 1., 0.],
+            value: 0.8,
+            cells,
+        }));
+    }
+    let mut scratch = FrontierScratch::new();
+    let mut choose = |policy| {
+        let mut cfg = config(policy, false, 0);
+        cfg.root_is_large_matrix = true;
+        let action = select_frontier(&arena, root, &cfg, &mut scratch);
+        let Some(FrontierAction::ExpandCell { i, j, .. }) = action else {
+            panic!("expected expansion, got {action:?}");
+        };
+        (i, j)
+    };
+    for _ in 0..3 {
+        assert_eq!(choose(SelectionPolicy::Security), (2, 1));
+    }
+    assert_eq!(choose(SelectionPolicy::Security), (3, 4));
+    assert_eq!(choose(SelectionPolicy::Joint), (2, 4));
+    let matrix = node.matrix.get().unwrap().lock().unwrap();
+    assert_eq!(matrix.lower_matrix, vec![-1.; 36]);
+    assert_eq!(matrix.upper_matrix, vec![1.; 36]);
+}

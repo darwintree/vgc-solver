@@ -155,7 +155,11 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let protect = protect_contraction_info(&solver.ctx, &solver.analyzer, &node.state);
 
     let (m, n) = (actions1.len(), actions2.len());
+    let mut matrix = NodeMatrix::new(m, n);
     if node_id == solver.root_id {
+        if m * n > 25 {
+            matrix.prior = crate::solver::prior::build(solver, &node.state, &actions1, &actions2);
+        }
         solver
             .root_is_large_matrix
             .store(m * n > 25, Ordering::Relaxed);
@@ -166,9 +170,7 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let _ = node.action_flags2.set(flags2);
     let _ = node.protect_info.set(protect);
     let _ = node.concurrency.set(CellConcurrency::new(m, n));
-    let _ = node
-        .matrix
-        .set(std::sync::Mutex::new(NodeMatrix::new(m, n)));
+    let _ = node.matrix.set(std::sync::Mutex::new(matrix));
     node.take_dirty();
     node.publish_initialized_locked();
     solver.stats.expanded_states.fetch_add(1, Ordering::Relaxed);

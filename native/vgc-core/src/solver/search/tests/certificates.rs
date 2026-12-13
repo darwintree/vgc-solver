@@ -471,3 +471,151 @@ fn fragile_attackers_try_priority_damage_while_retaining_every_reply() {
         ));
     }
 }
+
+#[test]
+fn adversarial_prior_preserves_the_forced_win_at_every_node_cap() {
+    use crate::solver::frontier::FrontierAction;
+    use crate::solver::prior::Prior;
+    // The faster side can always KO in one turn. The prior insists on
+    // the last row and column and predicts a loss for every action pair.
+    let mut ctx = large_position();
+    for mon in &mut ctx.sides[0].team {
+        for mv in &mut mon.moves {
+            mv.base_power = 500;
+            mv.accuracy = 100;
+        }
+    }
+    ctx.sides[1].team.truncate(1);
+    ctx.game_type = GameType::Doubles;
+    ctx.active_count = 2;
+    let root = make_state(&ctx);
+    let reference = solve_bounded(ctx.clone(), root.clone(), options(10000, 1e-6));
+    assert!(reference.converged && reference.lower_bound > 0.999);
+    for cap in [2, 5, 10000] {
+        let (mut solver, state, _) = prepare(ctx.clone(), root.clone(), options(cap, 1e-6));
+        let id = ops::intern_state(&solver, state.clone(), &mut BackupScratch::new()).unwrap();
+        ops::initialize_node(&solver, id);
+        let (m, n) = {
+            let node = solver.arena.get(id);
+            let mut matrix = node.matrix.get().unwrap().lock().unwrap();
+            let (m, n) = (matrix.m, matrix.n);
+            assert!(m * n > 25 && m * n < 4096);
+            let mut row = vec![0.; m];
+            let mut col = vec![0.; n];
+            row[m - 1] = 1.;
+            col[n - 1] = 1.;
+            matrix.prior = Some(Box::new(Prior {
+                guide_axes: true,
+                row,
+                col,
+                value: -1.,
+                cells: vec![-1.; m * n],
+            }));
+            (m, n)
+        };
+        let mut first = None;
+        search(&mut solver, state, |a| {
+            first.get_or_insert(a);
+        });
+        assert!(matches!(first, Some(FrontierAction::ExpandCell{j,..}) if j == n-1));
+        let result = solver.build_result(0., 0.);
+        assert!(
+            result.lower_bound <= reference.upper_bound
+                && reference.lower_bound <= result.upper_bound
+        );
+        assert_eq!(
+            result.converged,
+            result.upper_bound - result.lower_bound <= 1e-6 + 1e-12
+        );
+        let matrix = solver.arena.get(id).matrix.get().unwrap().lock().unwrap();
+        for idx in 0..m * n {
+            if matrix.cell_group[idx].is_none() {
+                assert_eq!(
+                    (
+                        result.payoff_matrix_lower[idx],
+                        result.payoff_matrix_upper[idx]
+                    ),
+                    (-1., 1.)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sampled_turns_follow_exact_support_and_replay_with_shared_seeds() {
+    use crate::engine::{legal_side_actions, step_battle, turn::sample_phase};
+    use crate::state::TurnScratch;
+    let mut ctx = damage_position();
+    ctx.sides[0].team[0].moves[0].accuracy = 75;
+    let state = make_state(&ctx);
+    let actions = [0, 1].map(|side| legal_side_actions(&ctx, &state, side).remove(0));
+    let pair = [&actions[0], &actions[1]];
+    let mut scratch = TurnScratch::new();
+    let exact = step_battle(&ctx, &state, pair[0], pair[1], &mut scratch);
+    let mut hits = 0;
+    for seed in 0..256 {
+        let mut s = sample_phase(&ctx, &state, pair, &mut scratch, seed).unwrap();
+        assert_eq!(
+            Some(&s),
+            sample_phase(&ctx, &state, pair, &mut scratch, seed).as_ref()
+        );
+        hits += usize::from(s.sides[1].pokemon[0].hp < state.sides[1].pokemon[0].hp);
+        s.canonicalize_in_place(&ctx);
+        assert!(exact.outcomes.iter().any(|o| {
+            let mut canonical = o.state.clone();
+            canonical.canonicalize_in_place(&ctx);
+            canonical == s
+        }));
+    }
+    assert!((168..216).contains(&hits), "75% accuracy, {hits} hits");
+    let again = step_battle(&ctx, &state, pair[0], pair[1], &mut scratch);
+    let distribution = |r: crate::engine::StepResult| {
+        r.outcomes
+            .into_iter()
+            .map(|o| (o.state, o.prob))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(distribution(exact), distribution(again));
+}
+
+#[test]
+fn wide_double_turn_attempts_one_prior_inside_search() {
+    let mut ctx = large_position();
+    ctx.game_type = GameType::Doubles;
+    ctx.active_count = 2;
+    let state = make_state(&ctx);
+    let mut opts = options(3, 0.04);
+    opts.threads = 2;
+    let result = solve_bounded(ctx, state, opts);
+    assert_eq!(result.stats.gpu_prior_calls, 1);
+    assert!(result.stats.gpu_prior_ms > 0. && result.stats.gpu_prior_ms <= result.stats.search_ms);
+}
+
+#[test]
+fn complete_cross_is_reproducible_across_worker_counts() {
+    use crate::engine::legal_side_actions;
+    use crate::solver::prior::Position;
+    use std::time::{Duration, Instant};
+    let ctx = damage_position();
+    let state = make_state(&ctx);
+    // Repeated legal actions must receive the very same random trajectory.
+    let rows = vec![legal_side_actions(&ctx, &state, 0).remove(0); 10];
+    let cols = vec![legal_side_actions(&ctx, &state, 1).remove(0); 12];
+    let position = Position {
+        ctx: &ctx,
+        state: &state,
+        rows: &rows,
+        cols: &cols,
+    };
+    let estimate = |threads| {
+        position
+            .estimate(threads, Instant::now() + Duration::from_secs(10))
+            .unwrap()
+    };
+    let single = estimate(1);
+    assert_eq!(single.len(), 120);
+    assert!(single.iter().all(|v| v.abs() <= 1.));
+    assert_eq!(single, estimate(4));
+    assert!(position.estimate(2, Instant::now()).is_none());
+}

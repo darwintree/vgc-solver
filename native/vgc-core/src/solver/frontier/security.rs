@@ -25,6 +25,7 @@ pub(super) fn probe_pure(config: &FrontierConfig, bound: BoundSnapshot, large: b
 struct Axis<'a> {
     matrix: &'a NodeMatrix,
     lower: bool,
+    prior: Option<&'a crate::solver::prior::Prior>,
     large: bool,
     responses: usize,
     floor: &'a [f64],
@@ -38,12 +39,18 @@ struct Axis<'a> {
 }
 
 impl<'a> Axis<'a> {
-    fn new(matrix: &'a NodeMatrix, bound: BoundSnapshot, lower: bool) -> Self {
+    fn new(
+        matrix: &'a NodeMatrix,
+        bound: BoundSnapshot,
+        lower: bool,
+        prior: Option<&'a crate::solver::prior::Prior>,
+    ) -> Self {
         let large = matrix.m * matrix.n > 25;
         if lower {
             Self {
                 matrix,
                 lower,
+                prior,
                 large,
                 responses: matrix.n,
                 floor: &matrix.row_floor,
@@ -59,6 +66,7 @@ impl<'a> Axis<'a> {
             Self {
                 matrix,
                 lower,
+                prior,
                 large,
                 responses: matrix.m,
                 floor: &matrix.col_ceil,
@@ -91,6 +99,14 @@ impl<'a> Axis<'a> {
     fn ranks_above(&self, a: usize, b: usize) -> bool {
         let floor = self.signed(self.floor[a] - self.floor[b]);
         let mean = self.signed(self.sum[a] - self.sum[b]) / self.responses as f64;
+        if floor.abs() <= TIE && mean.abs() <= TIE {
+            if let Some(p) = self.prior.filter(|p| p.guide_axes) {
+                let weights = if self.lower { &p.row } else { &p.col };
+                if (weights[a] - weights[b]).abs() > 0.03 {
+                    return weights[a] > weights[b];
+                }
+            }
+        }
         floor > TIE
             || (floor.abs() <= TIE
                 && (mean > TIE
@@ -103,21 +119,38 @@ impl<'a> Axis<'a> {
         let mut best = None;
         let mut best_rank = (false, 0, 0);
         let stuck = self.large && self.incumbent <= DEFAULT_LOWER + TIE;
+        // On a nearly flat root the optimum may be far from either extreme.
+        // Give an unfinished line more time to clear its last blockers when
+        // the rollout strongly favors this proof. Other workers still rotate.
+        let focus = stuck
+            && self.target - self.incumbent > 1.5
+            && self
+                .prior
+                .is_some_and(|p| p.guide_axes && self.signed(p.value) > 0.65);
         for a in 0..self.floor.len() {
             let opt = self.signed(self.optimistic[a]);
             if opt <= self.incumbent + TIE {
                 continue;
             }
             let proven = self.signed(self.floor[a]) > DEFAULT_LOWER + EPSILON;
+
             let close = self.large
-                && (opt >= self.target - width.max(TIE)
+                && ((focus && opt > self.incumbent + 0.4)
+                    || opt >= self.target - width.max(TIE)
                     || (proven && opt > self.incumbent + (width * 0.5).max(TIE)));
             let mut round = 0;
             if self.large {
                 if !proven && self.signed(self.sum[a]) <= -(self.responses as f64) + EPSILON {
                     round += self.opaque[a] >> 5;
                 }
-                let step = (self.responses * if proven { 8 } else { 2 }).max(64);
+                let probes_per_reply = if focus {
+                    32
+                } else if proven {
+                    8
+                } else {
+                    2
+                };
+                let step = (self.responses * probes_per_reply).max(64);
                 round += self.stalls[a] / step as i32;
             }
             // L5.3: among promising actions in this exploration round, finish
@@ -226,6 +259,22 @@ impl<'a> Axis<'a> {
                         gap > prev.gap
                     };
                 }
+                if let Some(p) = self.prior {
+                    if is_unexpanded(matrix, i, j) && is_unexpanded(matrix, prev.i, prev.j) {
+                        let urgency = |i, j| {
+                            let estimate = self.signed(p.cells[matrix.idx(i, j)] as f64);
+                            if estimate < self.signed(p.value) - 0.1 {
+                                2. - estimate
+                            } else {
+                                estimate
+                            }
+                        };
+                        let delta = urgency(i, j) - urgency(prev.i, prev.j);
+                        if delta.abs() > 0.03 {
+                            return delta > 0.;
+                        }
+                    }
+                }
                 if (score - prev.score).abs() <= TIE && (danger - best_danger).abs() > TIE {
                     return danger > best_danger;
                 }
@@ -256,7 +305,12 @@ pub(crate) fn choose(
     bound: BoundSnapshot,
     at_root: bool,
 ) -> Option<Candidate> {
-    let axis = Axis::new(matrix, bound, step_lower);
+    let axis = Axis::new(
+        matrix,
+        bound,
+        step_lower,
+        super::policy::ordering_prior(matrix, config),
+    );
     let flat_other = if step_lower {
         matrix
             .upper_solution

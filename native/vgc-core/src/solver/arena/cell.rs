@@ -335,6 +335,7 @@ pub struct NodeMatrix {
     pub col_opaque_probes: Vec<i32>,
     pub row_stall_probes: Vec<i32>,
     pub col_stall_probes: Vec<i32>,
+    pub(crate) prior: Option<Box<crate::solver::prior::Prior>>,
     pub local_visit_turn: u32,
     pub best_pure_row_floor: f64,
     pub best_pure_col_ceil: f64,
@@ -385,6 +386,7 @@ impl NodeMatrix {
             col_opaque_probes: vec![0; n],
             row_stall_probes: vec![0; m],
             col_stall_probes: vec![0; n],
+            prior: None,
             local_visit_turn: 0,
             best_pure_row_floor: if m > 0 && n > 0 {
                 DEFAULT_LOWER
