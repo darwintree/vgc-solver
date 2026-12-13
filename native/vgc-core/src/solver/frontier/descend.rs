@@ -90,12 +90,17 @@ pub(super) fn plan_node(
         SelectionPolicy::Auto if at_root => {
             super::selection_policy_for_root(config, &matrix, root_bound, scratch)
         }
-        SelectionPolicy::Auto if is_large => local_policy(&matrix),
+        SelectionPolicy::Auto if is_large || (scratch.auto_joint && !config.root_is_large_matrix) => {
+            local_policy(&matrix)
+        }
         SelectionPolicy::Auto if scratch.auto_joint => SelectionPolicy::Joint,
         SelectionPolicy::Auto => SelectionPolicy::Security,
         explicit => explicit,
     };
-    if at_root && node_policy == SelectionPolicy::Security {
+    if at_root
+        && (node_policy == SelectionPolicy::Security
+            || config.selection_policy == SelectionPolicy::Auto)
+    {
         scratch.begin_turn();
         proof.lower = choose_direction(config, &matrix, bound, scratch);
     }
@@ -178,7 +183,15 @@ pub(super) fn plan_node(
     } else {
         let turn = scratch.mono_corner_turn;
         scratch.mono_corner_turn = turn.wrapping_add(1);
-        turn & 1 == 0
+        let at_upper = bound.upper >= DEFAULT_UPPER - EPSILON;
+        let at_lower = bound.lower <= DEFAULT_LOWER + EPSILON;
+        if at_upper && !at_lower {
+            turn & 3 != 0
+        } else if at_lower && !at_upper {
+            turn & 3 == 0
+        } else {
+            turn & 1 == 0
+        }
     };
     scratch.child_scratch.limit_reached = arena.len() >= config.max_nodes;
     let selection = select_for_proof(
@@ -210,14 +223,10 @@ pub(super) fn plan_node(
                     group_id: Some(gid),
                 }));
             }
-            let split_target = if node_policy == SelectionPolicy::Security {
-                if step_lower {
-                    SplitTarget::Lower
-                } else {
-                    SplitTarget::Upper
-                }
+            let split_target = if prefer_lower {
+                SplitTarget::Lower
             } else {
-                SplitTarget::Any
+                SplitTarget::Upper
             };
             Some(Next::Action(FrontierAction::SplitOutcome {
                 node: cur_id,

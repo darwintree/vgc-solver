@@ -14,6 +14,8 @@ pub mod security;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_descend;
 
 use crate::solver::arena::{CellGroupId, ChunkedArena, NodeId};
 use crate::solver::child::ChildSelectScratch;
