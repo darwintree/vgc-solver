@@ -442,12 +442,12 @@ impl JointShardStore {
         // Fast read-only dominance rejection avoids taking any write/subscriber locks.
         let (try_lower, try_upper) = {
             let witnesses = group.witnesses.read().unwrap_or_else(|e| e.into_inner());
-            let tl = lower_cand
-                .as_ref()
-                .is_some_and(|c| prop::would_insert_lower(&witnesses.lower, c, &group.view, delta));
-            let tu = upper_cand
-                .as_ref()
-                .is_some_and(|c| prop::would_insert_upper(&witnesses.upper, c, &group.view, delta));
+            let tl = lower_cand.as_ref().is_some_and(|c| {
+                prop::would_insert(prop::Side::Lower, &witnesses.lower, c, &group.view, delta)
+            });
+            let tu = upper_cand.as_ref().is_some_and(|c| {
+                prop::would_insert(prop::Side::Upper, &witnesses.upper, c, &group.view, delta)
+            });
             (tl, tu)
         };
         if !try_lower && !try_upper {
@@ -457,13 +457,25 @@ impl JointShardStore {
         let (inserted_lower, inserted_upper) = {
             let mut witnesses = group.witnesses.write().unwrap_or_else(|e| e.into_inner());
             let il = try_lower
-                && lower_cand
-                    .as_ref()
-                    .is_some_and(|c| prop::insert_lower(&mut witnesses.lower, c, &group.view, delta));
+                && lower_cand.as_ref().is_some_and(|c| {
+                    prop::insert(
+                        prop::Side::Lower,
+                        &mut witnesses.lower,
+                        c,
+                        &group.view,
+                        delta,
+                    )
+                });
             let iu = try_upper
-                && upper_cand
-                    .as_ref()
-                    .is_some_and(|c| prop::insert_upper(&mut witnesses.upper, c, &group.view, delta));
+                && upper_cand.as_ref().is_some_and(|c| {
+                    prop::insert(
+                        prop::Side::Upper,
+                        &mut witnesses.upper,
+                        c,
+                        &group.view,
+                        delta,
+                    )
+                });
             (il, iu)
         };
         if !inserted_lower && !inserted_upper {
@@ -474,7 +486,8 @@ impl JointShardStore {
         let mut subs = group.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         if inserted_lower {
             if let Some(cand) = &lower_cand {
-                prop::notify_lower(
+                prop::notify(
+                    prop::Side::Lower,
                     arena,
                     source_id,
                     root_id,
@@ -488,7 +501,8 @@ impl JointShardStore {
         }
         if inserted_upper {
             if let Some(cand) = &upper_cand {
-                prop::notify_upper(
+                prop::notify(
+                    prop::Side::Upper,
                     arena,
                     source_id,
                     root_id,
