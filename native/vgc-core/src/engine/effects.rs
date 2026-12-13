@@ -500,6 +500,24 @@ pub fn set_terrain(
     }
 }
 
+/// Returns true iff `(side_idx, poke_idx)` could trigger Sitrus or Oran Berry right now.
+#[inline]
+pub fn can_trigger_sitrus(
+    ctx: &StaticContext,
+    state: &PersistentState,
+    side_idx: usize,
+    poke_idx: usize,
+) -> bool {
+    let sp = &ctx.sides[side_idx].team[poke_idx];
+    let p = &state.sides[side_idx].pokemon[poke_idx];
+    if p.fainted || hp_min(p) > sp.max_hp / 2 || !is_item_effect_active(state, sp, p) {
+        return false;
+    }
+    let arch = active_item_spec(sp, p).archetype;
+    (arch == ItemArchetype::SitrusBerry || arch == ItemArchetype::OranBerry)
+        && !is_unnerved(ctx, state, side_idx)
+}
+
 /// Triggers Sitrus / Oran Berry, splitting `HpDist` at <= 50% HP when needed.
 pub fn maybe_trigger_sitrus(
     ctx: &StaticContext,

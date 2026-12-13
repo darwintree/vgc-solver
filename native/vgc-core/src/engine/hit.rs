@@ -135,27 +135,41 @@ pub fn apply_contact_punish(
     let mut cur = batch;
 
     // Rough Skin / Iron Barbs (1/8)
-    let mut next = Vec::with_capacity(cur.len());
-    for b in cur {
+    if cur.iter().any(|b| {
         let dp = &b.state.sides[target_side].pokemon[target_idx];
-        if dp.ability_active
+        dp.ability_active
             && !dp.gastro_acid
             && active_ability_spec_ctx(ctx, def_sp, dp).has_flag(ability_flag::ROUGH_SKIN)
-        {
-            for mut r in apply_fixed_damage_with_thresholds(
-                ctx, b, atk_side, atk_idx, (atk_sp.max_hp / 8).max(1), true, true, scratch,
-            ) {
-                if target_fainted { check_ended(&mut r.state, Some(target_side as u8)); }
-                next.push(r);
+    }) {
+        let mut next = Vec::with_capacity(cur.len());
+        for b in cur {
+            let dp = &b.state.sides[target_side].pokemon[target_idx];
+            if dp.ability_active
+                && !dp.gastro_acid
+                && active_ability_spec_ctx(ctx, def_sp, dp).has_flag(ability_flag::ROUGH_SKIN)
+            {
+                for mut r in apply_fixed_damage_with_thresholds(
+                    ctx, b, atk_side, atk_idx, (atk_sp.max_hp / 8).max(1), true, true, scratch,
+                ) {
+                    if target_fainted { check_ended(&mut r.state, Some(target_side as u8)); }
+                    next.push(r);
+                }
+            } else {
+                next.push(b);
             }
-        } else {
-            next.push(b);
         }
+        cur = next;
     }
-    cur = next;
 
     // Aftermath (1/4 on KO if no Damp)
-    if target_fainted {
+    if target_fainted
+        && cur.iter().any(|b| {
+            let dp = &b.state.sides[target_side].pokemon[target_idx];
+            dp.ability_active
+                && !dp.gastro_acid
+                && active_ability_spec_ctx(ctx, def_sp, dp).has_flag(ability_flag::AFTERMATH)
+        })
+    {
         let mut next = Vec::with_capacity(cur.len());
         for b in cur {
             let dp = &b.state.sides[target_side].pokemon[target_idx];
@@ -178,23 +192,29 @@ pub fn apply_contact_punish(
     }
 
     // Rocky Helmet (1/6)
-    let mut next = Vec::with_capacity(cur.len());
-    for b in cur {
+    if cur.iter().any(|b| {
         let dp = &b.state.sides[target_side].pokemon[target_idx];
-        if is_item_effect_active(&b.state, def_sp, dp)
+        is_item_effect_active(&b.state, def_sp, dp)
             && active_item_spec(def_sp, dp).archetype == ItemArchetype::RockyHelmet
-        {
-            for mut r in apply_fixed_damage_with_thresholds(
-                ctx, b, atk_side, atk_idx, (atk_sp.max_hp / 6).max(1), true, true, scratch,
-            ) {
-                if target_fainted { check_ended(&mut r.state, Some(target_side as u8)); }
-                next.push(r);
+    }) {
+        let mut next = Vec::with_capacity(cur.len());
+        for b in cur {
+            let dp = &b.state.sides[target_side].pokemon[target_idx];
+            if is_item_effect_active(&b.state, def_sp, dp)
+                && active_item_spec(def_sp, dp).archetype == ItemArchetype::RockyHelmet
+            {
+                for mut r in apply_fixed_damage_with_thresholds(
+                    ctx, b, atk_side, atk_idx, (atk_sp.max_hp / 6).max(1), true, true, scratch,
+                ) {
+                    if target_fainted { check_ended(&mut r.state, Some(target_side as u8)); }
+                    next.push(r);
+                }
+            } else {
+                next.push(b);
             }
-        } else {
-            next.push(b);
         }
+        cur = next;
     }
-    cur = next;
 
     // Gooey (-1 Speed)
     for b in &mut cur {
@@ -212,35 +232,50 @@ pub fn apply_contact_punish(
     }
 
     // Contact status abilities (Static, Flame Body, Poison Point)
-    let mut next = Vec::with_capacity(cur.len());
-    for mut b in cur {
-        let (proc_st, proc_ch) = {
-            let dp = &b.state.sides[target_side].pokemon[target_idx];
-            let d_ab = active_ability_spec_ctx(ctx, def_sp, dp);
-            if dp.ability_active && !dp.gastro_acid && d_ab.contact_status != StatusId::None {
-                (d_ab.contact_status, d_ab.contact_status_chance)
+    if cur.iter().any(|b| {
+        let dp = &b.state.sides[target_side].pokemon[target_idx];
+        dp.ability_active
+            && !dp.gastro_acid
+            && active_ability_spec_ctx(ctx, def_sp, dp).contact_status != StatusId::None
+    }) {
+        let mut next = Vec::with_capacity(cur.len());
+        for mut b in cur {
+            let (proc_st, proc_ch) = {
+                let dp = &b.state.sides[target_side].pokemon[target_idx];
+                let d_ab = active_ability_spec_ctx(ctx, def_sp, dp);
+                if dp.ability_active && !dp.gastro_acid && d_ab.contact_status != StatusId::None {
+                    (d_ab.contact_status, d_ab.contact_status_chance)
+                } else {
+                    (StatusId::None, 0)
+                }
+            };
+            if proc_st != StatusId::None
+                && can_apply_status_ext(ctx, &b.state, atk_side, atk_idx, proc_st, true, false, false, true)
+            {
+                let p_proc = (proc_ch as f64) / 100.0;
+                let mut proc_b = b.clone();
+                proc_b.prob = b.prob * p_proc;
+                b.prob *= 1.0 - p_proc;
+                next.push(b);
+                next.extend(inflict_status_ext(
+                    ctx, proc_b, atk_side, atk_idx, proc_st, false, Some((target_side, target_idx)), true, false, scratch,
+                ));
             } else {
-                (StatusId::None, 0)
+                next.push(b);
             }
-        };
-        if proc_st != StatusId::None
-            && can_apply_status_ext(ctx, &b.state, atk_side, atk_idx, proc_st, true, false, false, true)
-        {
-            let p_proc = (proc_ch as f64) / 100.0;
-            let mut proc_b = b.clone();
-            proc_b.prob = b.prob * p_proc;
-            b.prob *= 1.0 - p_proc;
-            next.push(b);
-            next.extend(inflict_status_ext(
-                ctx, proc_b, atk_side, atk_idx, proc_st, false, Some((target_side, target_idx)), true, false, scratch,
-            ));
-        } else {
-            next.push(b);
         }
+        cur = next;
     }
-    cur = next;
 
     // Effect Spore (11% slp, 10% par, 9% psn)
+    if !cur.iter().any(|b| {
+        let dp = &b.state.sides[target_side].pokemon[target_idx];
+        dp.ability_active
+            && !dp.gastro_acid
+            && active_ability_spec_ctx(ctx, def_sp, dp).has_flag(ability_flag::EFFECT_SPORE)
+    }) {
+        return cur;
+    }
     let mut out = Vec::with_capacity(cur.len());
     for b in cur {
         let dp = &b.state.sides[target_side].pokemon[target_idx];

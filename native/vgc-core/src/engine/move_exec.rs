@@ -1541,7 +1541,17 @@ fn execute_damaging_targets(
                 }
                 post = next;
             }
-            if mv.id_hash != id_hash::STRUGGLE && (mv.flags & move_flag::SELF_SWITCH) == 0 {
+            if mv.id_hash != id_hash::STRUGGLE
+                && (mv.flags & move_flag::SELF_SWITCH) == 0
+                && post.iter().any(|b| {
+                    let ap = &b.state.sides[actor_side].pokemon[poke_idx];
+                    let sf = ap.ability_active && !ap.gastro_acid && sheer_force;
+                    !ap.fainted
+                        && !sf
+                        && is_item_effect_active(&b.state, atk_sp, ap)
+                        && active_item_spec(atk_sp, ap).archetype == ItemArchetype::LifeOrb
+                })
+            {
                 let lo_dmg = (atk_sp.max_hp / 10).max(1);
                 let mut next = Vec::with_capacity(post.len());
                 for b in post {
@@ -1567,23 +1577,31 @@ fn execute_damaging_targets(
         }
 
         // lockedmove onAfterMove
-        let mut after_lock = Vec::with_capacity(post.len());
-        for mut b in post {
-            let ap = &mut b.state.sides[actor_side].pokemon[poke_idx];
-            if !ap.fainted && ap.locked_move_idx >= 0 && ap.locked_move_duration == 1 {
-                let td = ap.locked_move_true_duration;
-                ap.locked_move_idx = -1;
-                ap.locked_move_duration = 0;
-                ap.locked_move_true_duration = 0;
-                if td <= 1 {
-                    after_lock.extend(inflict_confusion_ext(
-                        ctx, b, actor_side, poke_idx, false, false, scratch,
-                    ));
-                    continue;
+        let after_lock = if post.iter().any(|b| {
+            let ap = &b.state.sides[actor_side].pokemon[poke_idx];
+            !ap.fainted && ap.locked_move_idx >= 0 && ap.locked_move_duration == 1
+        }) {
+            let mut next = Vec::with_capacity(post.len());
+            for mut b in post {
+                let ap = &mut b.state.sides[actor_side].pokemon[poke_idx];
+                if !ap.fainted && ap.locked_move_idx >= 0 && ap.locked_move_duration == 1 {
+                    let td = ap.locked_move_true_duration;
+                    ap.locked_move_idx = -1;
+                    ap.locked_move_duration = 0;
+                    ap.locked_move_true_duration = 0;
+                    if td <= 1 {
+                        next.extend(inflict_confusion_ext(
+                            ctx, b, actor_side, poke_idx, false, false, scratch,
+                        ));
+                        continue;
+                    }
                 }
+                next.push(b);
             }
-            after_lock.push(b);
-        }
+            next
+        } else {
+            post
+        };
 
         // Check ended / Emergency Exit / Pivot self-switch pause
         for mut b in after_lock {

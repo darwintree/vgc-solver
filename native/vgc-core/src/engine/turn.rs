@@ -8,7 +8,9 @@ use crate::engine::branch::{
     finalize_outcomes, finalize_outcomes_dist, merge_active_branches, WorkingBranch,
 };
 use crate::engine::damage::{active_ability_spec_ctx, effective_speed};
-use crate::engine::effects::{maybe_trigger_sitrus, maybe_trigger_status_berry};
+use crate::engine::effects::{
+    can_trigger_sitrus, maybe_trigger_sitrus, maybe_trigger_status_berry,
+};
 use crate::engine::invariance::{
     ActionObservation, ACTION_OBS_EXACT, ACTION_OBS_OPP_TARGET_MATTERED,
 };
@@ -251,61 +253,79 @@ fn step_battle_impl(
     }
 
     // 3. Quick Draw (30% chance to move first in priority bracket for attacking moves)
-    let q_len = batch
-        .first()
-        .map(|b| b.remaining_actions.len())
-        .unwrap_or(0);
-    for qi in 0..q_len {
-        let mut next = Vec::with_capacity(batch.len());
-        for mut b in batch {
-            let Some(&ra) = b.remaining_actions.get(qi) else {
-                next.push(b);
-                continue;
-            };
+    let any_quick_draw = batch.iter().any(|b| {
+        b.remaining_actions.iter().any(|ra| {
             let s = ra.side as usize;
-            let sl = ra.slot as usize;
-            let p_idx = b.state.sides[s].active[sl];
-            let triggers = if p_idx >= 0 {
-                let ui = p_idx as usize;
-                let p = &b.state.sides[s].pokemon[ui];
-                let sp = &ctx.sides[s].team[ui];
-                let eff_idx = if p.charging_move_idx >= 0 {
-                    p.charging_move_idx
-                } else if p.locked_move_idx >= 0 {
-                    p.locked_move_idx
-                } else if p.encore_move_idx >= 0 {
-                    p.encore_move_idx
-                } else {
-                    ra.move_index
-                };
-                let mv = get_move_for_action(ctx, s, ui, eff_idx);
-                if !p.fainted
-                    && p.ability_active
-                    && !p.gastro_acid
-                    && active_ability_spec_ctx(ctx, sp, p).has_flag(ability_flag::QUICK_DRAW)
-                {
-                    scratch.obs.flags[s * 2 + sl] |= ACTION_OBS_EXACT;
-                }
-                !p.fainted
-                    && p.ability_active
-                    && !p.gastro_acid
-                    && active_ability_spec_ctx(ctx, sp, p).has_flag(ability_flag::QUICK_DRAW)
-                    && mv.category != MoveCategory::Status
-            } else {
-                false
-            };
-            if triggers {
-                let mut proc_b = b.clone();
-                proc_b.prob = b.prob * 0.3;
-                proc_b.remaining_actions[qi].sub_order = 2;
-                b.prob *= 0.7;
-                next.push(proc_b);
-                next.push(b);
-            } else {
-                next.push(b);
+            let p_idx = b.state.sides[s].active[ra.slot as usize];
+            if p_idx < 0 {
+                return false;
             }
+            let ui = p_idx as usize;
+            let p = &b.state.sides[s].pokemon[ui];
+            !p.fainted
+                && p.ability_active
+                && !p.gastro_acid
+                && active_ability_spec_ctx(ctx, &ctx.sides[s].team[ui], p)
+                    .has_flag(ability_flag::QUICK_DRAW)
+        })
+    });
+    if any_quick_draw {
+        let q_len = batch
+            .first()
+            .map(|b| b.remaining_actions.len())
+            .unwrap_or(0);
+        for qi in 0..q_len {
+            let mut next = Vec::with_capacity(batch.len());
+            for mut b in batch {
+                let Some(&ra) = b.remaining_actions.get(qi) else {
+                    next.push(b);
+                    continue;
+                };
+                let s = ra.side as usize;
+                let sl = ra.slot as usize;
+                let p_idx = b.state.sides[s].active[sl];
+                let triggers = if p_idx >= 0 {
+                    let ui = p_idx as usize;
+                    let p = &b.state.sides[s].pokemon[ui];
+                    let sp = &ctx.sides[s].team[ui];
+                    let eff_idx = if p.charging_move_idx >= 0 {
+                        p.charging_move_idx
+                    } else if p.locked_move_idx >= 0 {
+                        p.locked_move_idx
+                    } else if p.encore_move_idx >= 0 {
+                        p.encore_move_idx
+                    } else {
+                        ra.move_index
+                    };
+                    let mv = get_move_for_action(ctx, s, ui, eff_idx);
+                    if !p.fainted
+                        && p.ability_active
+                        && !p.gastro_acid
+                        && active_ability_spec_ctx(ctx, sp, p).has_flag(ability_flag::QUICK_DRAW)
+                    {
+                        scratch.obs.flags[s * 2 + sl] |= ACTION_OBS_EXACT;
+                    }
+                    !p.fainted
+                        && p.ability_active
+                        && !p.gastro_acid
+                        && active_ability_spec_ctx(ctx, sp, p).has_flag(ability_flag::QUICK_DRAW)
+                        && mv.category != MoveCategory::Status
+                } else {
+                    false
+                };
+                if triggers {
+                    let mut proc_b = b.clone();
+                    proc_b.prob = b.prob * 0.3;
+                    proc_b.remaining_actions[qi].sub_order = 2;
+                    b.prob *= 0.7;
+                    next.push(proc_b);
+                    next.push(b);
+                } else {
+                    next.push(b);
+                }
+            }
+            batch = next;
         }
-        batch = next;
     }
 
     // 4. Pre-turn Focus Punch / Beak Blast flags & start-of-turn berry triggers
@@ -343,18 +363,29 @@ fn step_battle_impl(
     let active_count = (ctx.active_count as usize).min(2);
     for s in 0..2 {
         for sl in 0..active_count {
-            let mut next = Vec::with_capacity(batch.len());
-            for mut b in batch {
+            let mut any_sitrus = false;
+            for b in &mut batch {
                 let idx = b.state.sides[s].active[sl];
                 if idx >= 0 {
                     let ui = idx as usize;
                     maybe_trigger_status_berry(ctx, &mut b.state, s, ui, scratch);
-                    next.extend(maybe_trigger_sitrus(ctx, b, s, ui, scratch));
-                } else {
-                    next.push(b);
+                    if !any_sitrus && can_trigger_sitrus(ctx, &b.state, s, ui) {
+                        any_sitrus = true;
+                    }
                 }
             }
-            batch = next;
+            if any_sitrus {
+                let mut next = Vec::with_capacity(batch.len());
+                for b in batch {
+                    let idx = b.state.sides[s].active[sl];
+                    if idx >= 0 {
+                        next.extend(maybe_trigger_sitrus(ctx, b, s, idx as usize, scratch));
+                    } else {
+                        next.push(b);
+                    }
+                }
+                batch = next;
+            }
         }
     }
 
@@ -496,6 +527,7 @@ fn run_action_loop(
     u32,
 ) {
     let mut active = initial_batch;
+    let mut next_active: Vec<WorkingBranch> = Vec::with_capacity(active.len().max(4));
     let mut completed: Vec<WorkingBranch> = Vec::new();
     let mut paused: Vec<WorkingBranch> = Vec::new();
     let mut ended: Vec<WorkingBranch> = Vec::new();
@@ -505,8 +537,8 @@ fn run_action_loop(
         pick(&mut active, rng);
     }
     while !active.is_empty() {
-        let mut next_active: Vec<WorkingBranch> = Vec::with_capacity(active.len() * 2);
-        for mut ab in active {
+        next_active.clear();
+        for mut ab in active.drain(..) {
             if matches!(ab.state.phase, BattlePhase::Ended { .. })
                 || check_ended(&mut ab.state, None)
             {
@@ -547,9 +579,11 @@ fn run_action_loop(
             } else if i >= running {
                 paused.append(&mut next_active);
             }
-            active = next_active;
+            std::mem::swap(&mut active, &mut next_active);
         } else {
-            active = merge_active_branches(ctx, next_active, scratch);
+            let merged = merge_active_branches(ctx, std::mem::take(&mut next_active), scratch);
+            next_active = active;
+            active = merged;
         }
     }
 

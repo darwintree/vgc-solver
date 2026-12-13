@@ -197,6 +197,8 @@ pub fn run_end_of_turn(
     scratch: &mut TurnScratch,
 ) -> Vec<WorkingBranch> {
     let mut out = Vec::with_capacity(states.len());
+    let mut branches: Vec<WorkingBranch> = Vec::with_capacity(2);
+    let mut next: Vec<WorkingBranch> = Vec::with_capacity(2);
 
     for mut ws in states {
         if matches!(ws.state.phase, BattlePhase::Ended { .. }) || check_ended(&mut ws.state, None) {
@@ -206,14 +208,15 @@ pub fn run_end_of_turn(
 
         let active_slots = sorted_active_slots_desc(ctx, &ws.state);
         ws.remaining_actions.clear();
-        let mut branches = vec![ws];
+        branches.clear();
+        branches.push(ws);
 
         // 1. Weather residual (Sandstorm 1/16, Dry Skin, Rain Dish, Ice Body, Solar Power)
         if branches[0].state.field.weather != WeatherId::None {
             for entry in &active_slots {
                 let sp = &ctx.sides[entry.side].team[entry.poke_idx];
-                let mut next = Vec::with_capacity(branches.len());
-                for mut b in branches {
+                next.clear();
+                for mut b in branches.drain(..) {
                     let w = effective_field_weather(ctx, &b.state);
                     let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
                     if p.fainted {
@@ -260,7 +263,7 @@ pub fn run_end_of_turn(
                     }
                     next.push(b);
                 }
-                branches = next;
+                std::mem::swap(&mut branches, &mut next);
             }
         }
 
@@ -282,45 +285,47 @@ pub fn run_end_of_turn(
                     }
                 }
 
-                let mut next_fm = Vec::with_capacity(branches.len());
-                for mut b in branches {
-                    let triggered = b.state.sides[s].future_moves[sl].as_mut().map(|fm| {
-                        fm.turns = fm.turns.saturating_sub(1);
-                        fm.turns == 0
-                    }).unwrap_or(false);
-                    if triggered {
-                        let fm = b.state.sides[s].future_moves[sl].take().unwrap();
-                        let t_idx = b.state.sides[s].active[sl];
-                        if t_idx >= 0 && !b.state.sides[s].pokemon[t_idx as usize].fainted {
-                            let tui = t_idx as usize;
-                            let (src_side, src_idx) = (fm.source_side as usize, fm.source_idx as usize);
-                            if let Some(fm_move) = ctx.sides[src_side].team[src_idx].moves.iter().find(|m| m.id_hash == fm.move_id_hash) {
-                                let roll_res = get_or_compute_damage_rolls(
-                                    &mut scratch.damage_cache, ctx, &b.state, &b.transient,
-                                    src_side, src_idx, s, tui, fm_move, DamageRollOptions::default(),
-                                );
-                                if !roll_res.immune {
-                                    apply_damage_rolls_to_hp(&mut b.state.sides[s].pokemon[tui], &roll_res.rolls, 0, scratch);
-                                    let max_hp = ctx.sides[s].team[tui].max_hp;
-                                    let ko_split = split_branch_by_threshold(b, s, tui, max_hp, HpThreshold::Ko, scratch);
-                                    if let Some(mut ko) = ko_split.matched {
-                                        let pk = &mut ko.state.sides[s].pokemon[tui];
-                                        pk.fainted = true;
-                                        pk.hp = 0;
-                                        pk.hp_dist = None;
-                                        next_fm.push(ko);
+                if branches.iter().any(|b| b.state.sides[s].future_moves[sl].is_some()) {
+                    next.clear();
+                    for mut b in branches.drain(..) {
+                        let triggered = b.state.sides[s].future_moves[sl].as_mut().map(|fm| {
+                            fm.turns = fm.turns.saturating_sub(1);
+                            fm.turns == 0
+                        }).unwrap_or(false);
+                        if triggered {
+                            let fm = b.state.sides[s].future_moves[sl].take().unwrap();
+                            let t_idx = b.state.sides[s].active[sl];
+                            if t_idx >= 0 && !b.state.sides[s].pokemon[t_idx as usize].fainted {
+                                let tui = t_idx as usize;
+                                let (src_side, src_idx) = (fm.source_side as usize, fm.source_idx as usize);
+                                if let Some(fm_move) = ctx.sides[src_side].team[src_idx].moves.iter().find(|m| m.id_hash == fm.move_id_hash) {
+                                    let roll_res = get_or_compute_damage_rolls(
+                                        &mut scratch.damage_cache, ctx, &b.state, &b.transient,
+                                        src_side, src_idx, s, tui, fm_move, DamageRollOptions::default(),
+                                    );
+                                    if !roll_res.immune {
+                                        apply_damage_rolls_to_hp(&mut b.state.sides[s].pokemon[tui], &roll_res.rolls, 0, scratch);
+                                        let max_hp = ctx.sides[s].team[tui].max_hp;
+                                        let ko_split = split_branch_by_threshold(b, s, tui, max_hp, HpThreshold::Ko, scratch);
+                                        if let Some(mut ko) = ko_split.matched {
+                                            let pk = &mut ko.state.sides[s].pokemon[tui];
+                                            pk.fainted = true;
+                                            pk.hp = 0;
+                                            pk.hp_dist = None;
+                                            next.push(ko);
+                                        }
+                                        if let Some(alive) = ko_split.unmatched {
+                                            next.extend(maybe_trigger_sitrus(ctx, alive, s, tui, scratch));
+                                        }
+                                        continue;
                                     }
-                                    if let Some(alive) = ko_split.unmatched {
-                                        next_fm.extend(maybe_trigger_sitrus(ctx, alive, s, tui, scratch));
-                                    }
-                                    continue;
                                 }
                             }
                         }
+                        next.push(b);
                     }
-                    next_fm.push(b);
+                    std::mem::swap(&mut branches, &mut next);
                 }
-                branches = next_fm;
             }
         }
 
@@ -351,11 +356,17 @@ pub fn run_end_of_turn(
 
         // 4. Leech Seed (1/8 drain; Magic Guard immune; Liquid Ooze damages recipient)
         for entry in &active_slots {
+            if !branches.iter().any(|b| {
+                let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
+                !p.fainted && p.leech_seed_slot >= 0
+            }) {
+                continue;
+            }
             let sp = &ctx.sides[entry.side].team[entry.poke_idx];
             let opp_side = 1 - entry.side;
             let dmg = (sp.max_hp / 8).max(1);
-            let mut next = Vec::with_capacity(branches.len());
-            for b in branches {
+            next.clear();
+            for b in branches.drain(..) {
                 let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
                 if p.fainted || p.leech_seed_slot < 0 {
                     next.push(b);
@@ -383,14 +394,20 @@ pub fn run_end_of_turn(
                     }
                 }
             }
-            branches = next;
+            std::mem::swap(&mut branches, &mut next);
         }
 
         // 5. Burn / Poison / Toxic residual damage (or Poison Heal)
         for entry in &active_slots {
+            if !branches.iter().any(|b| {
+                let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
+                !p.fainted && matches!(p.status, StatusId::Brn | StatusId::Psn | StatusId::Tox)
+            }) {
+                continue;
+            }
             let sp = &ctx.sides[entry.side].team[entry.poke_idx];
-            let mut next = Vec::with_capacity(branches.len());
-            for mut b in branches {
+            next.clear();
+            for mut b in branches.drain(..) {
                 let (fainted, status, ab_active, heatproof, poison_heal) = {
                     let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
                     let ab = active_ability_spec_ctx(ctx, sp, p);
@@ -421,14 +438,26 @@ pub fn run_end_of_turn(
                     _ => next.push(b),
                 }
             }
-            branches = next;
+            std::mem::swap(&mut branches, &mut next);
         }
 
         // 6. Curse (1/4), Partial Trap (1/8), Octolock, Syrup Bomb, Perish Song, Yawn
         for entry in &active_slots {
+            if !branches.iter().any(|b| {
+                let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
+                !p.fainted
+                    && (p.cursed
+                        || p.partial_trap_turns > 0
+                        || (p.octolock_side >= 0 && p.octolock_slot >= 0)
+                        || p.syrup_bomb_turns > 0
+                        || p.perish_turns > 0
+                        || p.yawn_turns > 0)
+            }) {
+                continue;
+            }
             let sp = &ctx.sides[entry.side].team[entry.poke_idx];
-            let mut next = Vec::with_capacity(branches.len());
-            for b in branches {
+            next.clear();
+            for b in branches.drain(..) {
                 let cur_list = if !b.state.sides[entry.side].pokemon[entry.poke_idx].fainted
                     && b.state.sides[entry.side].pokemon[entry.poke_idx].cursed
                 {
@@ -495,14 +524,27 @@ pub fn run_end_of_turn(
                     next.push(br);
                 }
             }
-            branches = next;
+            std::mem::swap(&mut branches, &mut next);
         }
 
-        // 7. End-of-turn abilities: Hydration, Shed Skin (33%), Healer (doubles)
+        // 7. End-of-turn abilities: Hydration, Shed Skin (33%), Healer (doubles), Moody
         for entry in &active_slots {
             let sp = &ctx.sides[entry.side].team[entry.poke_idx];
-            let mut next = Vec::with_capacity(branches.len());
-            for mut b in branches {
+            if !branches.iter().any(|b| {
+                let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
+                if p.fainted || !p.ability_active || p.gastro_acid {
+                    return false;
+                }
+                let ab = active_ability_spec_ctx(ctx, sp, p);
+                ab.has_flag(ability_flag::HYDRATION)
+                    || ab.has_flag(ability_flag::SHED_SKIN)
+                    || ab.has_flag(ability_flag::HEALER)
+                    || ab.has_flag(ability_flag::MOODY)
+            }) {
+                continue;
+            }
+            next.clear();
+            for mut b in branches.drain(..) {
                 let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
                 if p.fainted {
                     next.push(b);
@@ -616,11 +658,11 @@ pub fn run_end_of_turn(
                 }
                 next.extend(cur_list);
             }
-            branches = next;
+            std::mem::swap(&mut branches, &mut next);
         }
 
         // 8. Speed Boost, Slow Start, Flame/Toxic Orb, timers, transient resets, phase transition
-        for mut b in branches {
+        for mut b in branches.drain(..) {
             for s in 0..2 {
                 {
                     let side = &mut b.state.sides[s];
@@ -725,6 +767,44 @@ pub fn run_end_of_turn(
             }
 
             if check_ended(&mut b.state, None) {
+                out.push(b);
+                continue;
+            }
+
+            let has_expired_lock = (0..2).any(|s| {
+                let active_len = (b.state.sides[s].active_len as usize).min(2);
+                b.state.sides[s].active[..active_len].iter().any(|&idx| {
+                    idx >= 0 && {
+                        let p = &b.state.sides[s].pokemon[idx as usize];
+                        !p.fainted && p.locked_move_idx >= 0 && p.locked_move_duration == 0
+                    }
+                })
+            });
+
+            if !has_expired_lock {
+                let mut pending_slots: SmallVec<[PendingSwitchSlot; 4]> = SmallVec::new();
+                for s in 0..2 {
+                    let side = &b.state.sides[s];
+                    let mut avail = legal_bench_switches(side).len();
+                    for sl in 0..(ctx.active_count as usize).min(2) {
+                        let idx = side.active[sl];
+                        if (idx < 0 || side.pokemon[idx as usize].fainted) && avail > 0 {
+                            pending_slots.push(PendingSwitchSlot {
+                                side: s as u8, slot: sl as u8, revive: false, baton_pass: false, shed_tail_hp: 0,
+                            });
+                            avail -= 1;
+                        }
+                    }
+                }
+                b.state.phase = if !pending_slots.is_empty() {
+                    BattlePhase::Switch {
+                        pending_slots: pending_slots.into_vec(),
+                        remaining_actions: Vec::new(),
+                        needs_end_of_turn: false,
+                    }
+                } else {
+                    BattlePhase::Turn
+                };
                 out.push(b);
                 continue;
             }

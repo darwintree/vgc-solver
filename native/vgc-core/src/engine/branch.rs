@@ -796,10 +796,111 @@ pub fn finalize_outcomes(
 /// probabilities for branches whose canonical states are identical.
 pub fn finalize_outcomes_dist(
     ctx: &StaticContext,
-    branches: Vec<WorkingBranch>,
+    mut branches: Vec<WorkingBranch>,
     remaining_mass: f64,
     branches_evaluated: u32,
 ) -> StepResult {
+    if branches.is_empty() {
+        return StepResult {
+            outcomes: Vec::new(),
+            remaining_mass,
+            branches_evaluated,
+            obs: ActionObservation::all_observed(),
+        };
+    }
+    if branches.len() == 1 {
+        let b = branches.pop().unwrap();
+        let outcomes = if b.prob > EPS {
+            let term = terminal_utility(&b.state);
+            vec![StepOutcome {
+                prob: b.prob,
+                terminal: term,
+                state: b.state,
+            }]
+        } else {
+            Vec::new()
+        };
+        return StepResult {
+            outcomes,
+            remaining_mass,
+            branches_evaluated,
+            obs: ActionObservation::all_observed(),
+        };
+    }
+    if branches.len() == 2 {
+        let b1 = branches.pop().unwrap();
+        let mut b0 = branches.pop().unwrap();
+        let mut outcomes = Vec::with_capacity(2);
+        if b0.prob <= EPS && b1.prob <= EPS {
+            return StepResult {
+                outcomes,
+                remaining_mass,
+                branches_evaluated,
+                obs: ActionObservation::all_observed(),
+            };
+        }
+        if b0.prob <= EPS {
+            let term = terminal_utility(&b1.state);
+            outcomes.push(StepOutcome {
+                prob: b1.prob,
+                terminal: term,
+                state: b1.state,
+            });
+            return StepResult {
+                outcomes,
+                remaining_mass,
+                branches_evaluated,
+                obs: ActionObservation::all_observed(),
+            };
+        }
+        if b1.prob <= EPS {
+            let term = terminal_utility(&b0.state);
+            outcomes.push(StepOutcome {
+                prob: b0.prob,
+                terminal: term,
+                state: b0.state,
+            });
+            return StepResult {
+                outcomes,
+                remaining_mass,
+                branches_evaluated,
+                obs: ActionObservation::all_observed(),
+            };
+        }
+        let mut k0 = b0.state.clone();
+        k0.canonicalize_in_place(ctx);
+        let mut k1 = b1.state.clone();
+        k1.canonicalize_in_place(ctx);
+        if k0 == k1 {
+            b0.prob += b1.prob;
+            let term = terminal_utility(&b0.state);
+            outcomes.push(StepOutcome {
+                prob: b0.prob,
+                terminal: term,
+                state: b0.state,
+            });
+        } else {
+            let t0 = terminal_utility(&b0.state);
+            let t1 = terminal_utility(&b1.state);
+            outcomes.push(StepOutcome {
+                prob: b0.prob,
+                terminal: t0,
+                state: b0.state,
+            });
+            outcomes.push(StepOutcome {
+                prob: b1.prob,
+                terminal: t1,
+                state: b1.state,
+            });
+        }
+        return StepResult {
+            outcomes,
+            remaining_mass,
+            branches_evaluated,
+            obs: ActionObservation::all_observed(),
+        };
+    }
+
     let mut outcomes: Vec<StepOutcome> = Vec::with_capacity(branches.len());
     let mut buckets: FxHashMap<u64, SmallVec<[usize; 2]>> =
         FxHashMap::with_capacity_and_hasher(branches.len(), Default::default());

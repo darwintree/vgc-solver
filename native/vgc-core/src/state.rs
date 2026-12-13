@@ -60,12 +60,25 @@ pub struct FutureMoveSlot {
 
 /// Persistent cross-turn state for a single Pokemon.
 /// Zero intra-turn transient fields (`protecting`, `roosted`, `flinched`, etc.).
-/// `hp_dist` is boxed (`Option<Box<HpDist>>` = 8 bytes when `None`) so `PersistentState`
-/// stays ~3x smaller in the DAG and transposition table.
+/// Fields are ordered by alignment (8B -> 2B -> 1B) to minimize padding, and
+/// `hp_dist` is boxed (`Option<Box<HpDist>>` = 8 bytes when `None`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PokemonState {
-    pub hp: u16,
+    // --- 8-byte aligned fields ---
     pub hp_dist: Option<Box<HpDist>>,
+    pub item_override_hash: u64,
+    pub last_item_id_hash: u64,
+    pub cudchew_berry_hash: u64,
+    /// 0 = base/mega/forme ability (`null` in TS), else FNV-1a hash of overridden ability ID
+    pub ability_override_hash: u64,
+    pub last_move_id_hash: u64,
+
+    // --- 2-byte aligned fields ---
+    pub hp: u16,
+    pub substitute_hp: u16,
+    pub stat_override: [u16; 5],
+
+    // --- 1-byte aligned fields ---
     pub fainted: bool,
     pub pp_len: u8,
     pub pp: [u8; 4],
@@ -75,14 +88,9 @@ pub struct PokemonState {
     pub item_active: bool,
     /// 0 = original (`null` in TS), 1 = empty (`''` in TS), 2 = custom override hash
     pub item_override_kind: u8,
-    pub item_override_hash: u64,
-    pub last_item_id_hash: u64,
     pub ate_berry: bool,
-    pub cudchew_berry_hash: u64,
     pub cudchew_turns: u8,
     pub ability_active: bool,
-    /// 0 = base/mega/forme ability (`null` in TS), else FNV-1a hash of overridden ability ID
-    pub ability_override_hash: u64,
     pub gastro_acid: bool,
     pub ability_used: bool,
     pub mega_evolved: bool,
@@ -94,7 +102,6 @@ pub struct PokemonState {
     pub protean_used: bool,
     pub flash_fire_active: bool,
     pub unburden_active: bool,
-    pub substitute_hp: u16,
     /// `[TypeId::None, TypeId::None]` means no type override (`null` in TS).
     pub types_override: [TypeId; 2],
     pub protect_streak: u8,
@@ -112,7 +119,6 @@ pub struct PokemonState {
     pub power_trick: bool,
     /// Bitmask for `stat_override`: bit 0=atk, 1=def, 2=spa, 3=spd, 4=spe
     pub stat_override_mask: u8,
-    pub stat_override: [u16; 5],
     pub used_moves_mask: u8,
     pub imprison: bool,
     pub octolock_side: i8,
@@ -151,7 +157,6 @@ pub struct PokemonState {
     /// 0 = none, 1 = fly, 2 = dig, 3 = dive, 4 = shadow
     pub invulnerable: u8,
     pub last_move_idx: i8,
-    pub last_move_id_hash: u64,
     pub last_move_used_type: TypeId,
     pub slow_start_turns: u8,
     pub commanding: bool,
