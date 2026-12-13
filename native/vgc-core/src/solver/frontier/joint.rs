@@ -173,11 +173,11 @@ fn choose_support(
     let mut best: Option<Candidate> = None;
     for &(i, rw) in rows {
         for &(j, cw) in cols {
-            if !can_expand_cell(arena, matrix, i, j) {
-                continue;
-            }
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
+            if gap <= 1e-9 {
+                continue;
+            }
             let score = adjust_score(config, conc, i, j, rw * cw * gap);
             let better = match best {
                 None => true,
@@ -189,7 +189,7 @@ fn choose_support(
                                     && prefers(matrix, config, i, j, *b))))
                 }
             };
-            if better {
+            if better && can_expand_cell(arena, matrix, i, j) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }
@@ -290,11 +290,11 @@ pub(crate) fn widest_gap(
     let mut best: Option<Candidate> = None;
     for i in 0..matrix.m {
         for j in 0..matrix.n {
-            if !can_expand_cell(arena, matrix, i, j) {
-                continue;
-            }
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
+            if gap <= 1e-9 {
+                continue;
+            }
             let score = adjust_score(config, conc, i, j, gap);
             let better = match best {
                 None => true,
@@ -303,7 +303,7 @@ pub(crate) fn widest_gap(
                         || ((score - b.score).abs() <= EPSILON && prefers(matrix, config, i, j, *b))
                 }
             };
-            if better {
+            if better && can_expand_cell(arena, matrix, i, j) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }

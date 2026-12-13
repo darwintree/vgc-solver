@@ -230,8 +230,6 @@ pub(crate) fn select(
     };
     let limit_reached = scratch.limit_reached;
     scratch.groups.clear();
-    // Borrow keys only for this scan. Coordinates are members, not group identity.
-    let mut group_index = rustc_hash::FxHashMap::default();
     let mut best_single: Option<NodeId> = None;
     let mut best_single_score = -1.0;
     let mut best_lazy: Option<usize> = None;
@@ -338,11 +336,25 @@ pub(crate) fn select(
                 }
             }
             Some(sig) => {
-                let g = *group_index
-                    .entry((&sig.group_key, sig.kind))
-                    .or_insert_with(|| {
+                let g = scratch
+                    .groups
+                    .iter()
+                    .position(|entry| {
+                        entry.hash == sig.group_hash
+                            && entry.kind == sig.kind
+                            && entry.members.first().is_some_and(|m| {
+                                arena
+                                    .get(m.child)
+                                    .mono_sig
+                                    .get()
+                                    .and_then(|s| s.as_ref())
+                                    .is_some_and(|s| s.group_key == sig.group_key)
+                            })
+                    })
+                    .unwrap_or_else(|| {
                         let idx = scratch.groups.len();
                         scratch.groups.push(GroupEntry {
+                            hash: sig.group_hash,
                             kind: sig.kind,
                             score: 0.0,
                             members: Default::default(),

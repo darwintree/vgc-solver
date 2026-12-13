@@ -137,7 +137,11 @@ pub(crate) fn choose_direction(
                 && optimistic - root_bound.lower
                     > (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON)
             {
-                return true;
+                return if scratch.proof_turn > 16 {
+                    scratch.proof_turn & 3 != 0
+                } else {
+                    true
+                };
             }
             if is_large {
                 let target = root_bound.upper - config.scheduler_width.max(FRONTIER_TIE_EPSILON);
@@ -181,7 +185,11 @@ pub(crate) fn choose_direction(
                 && root_bound.upper - optimistic
                     > (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON)
             {
-                return false;
+                return if scratch.proof_turn > 16 {
+                    scratch.proof_turn & 3 == 0
+                } else {
+                    false
+                };
             }
             if is_large {
                 let target = root_bound.lower + config.scheduler_width.max(FRONTIER_TIE_EPSILON);

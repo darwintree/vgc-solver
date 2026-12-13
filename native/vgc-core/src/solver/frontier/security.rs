@@ -237,9 +237,9 @@ impl<'a> Axis<'a> {
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
             let endpoint = if self.lower { lo } else { -hi };
-            // Endpoint is the primary ordering key. Avoid walking all
-            // outcome boxes for a reply that cannot win the comparison.
-            if endpoint - best_endpoint > eps || !can_expand_cell(arena, matrix, i, j) {
+            // Endpoint and nonzero gap are cheap O(1) filters. Check the full
+            // ranking before walking outcome boxes in `can_expand_cell`.
+            if gap <= 1e-9 || endpoint - best_endpoint > eps {
                 continue;
             }
             let round = if self.large
@@ -323,7 +323,7 @@ impl<'a> Axis<'a> {
                     (prev.score, tie_break(config, prev.i, prev.j)),
                 )
             });
-            if better {
+            if better && can_expand_cell(arena, matrix, i, j) {
                 best = Some(Candidate { i, j, score, gap });
                 best_endpoint = endpoint;
                 best_round = round;
@@ -543,6 +543,47 @@ mod tests {
             assert!(conc.try_claim_expand(target.0, target.1));
             let diverted_expand = axis.response(&arena, &cfg, Some(&conc), 0).unwrap();
             assert_ne!((diverted_expand.i, diverted_expand.j), target);
+        }
+    }
+
+    #[test]
+    fn capped_incumbent_on_flat_opposite_bound_reserves_counter_probes() {
+        for lower in [true, false] {
+            let mut matrix = NodeMatrix::new(6, 6);
+            if lower {
+                // Row 0 is the incumbent with floor -0.3 and optimistic cap -0.1 (< +1.0).
+                for j in 0..6 {
+                    matrix.lower_matrix[j] = -0.3;
+                }
+                matrix.upper_matrix[0] = -0.1;
+            } else {
+                // Col 0 is the incumbent with ceil 0.3 and optimistic cap 0.1 (> -1.0).
+                for i in 0..6 {
+                    matrix.upper_matrix[i * 6] = 0.3;
+                }
+                matrix.lower_matrix[0] = 0.1;
+            }
+            refresh_axis_stats(&mut matrix);
+            let mut bound = BoundSnapshot::default_unbounded();
+            if lower {
+                bound.lower = -0.3;
+            } else {
+                bound.upper = 0.3;
+            }
+            let cfg = FrontierConfig {
+                scheduler_width: 0.04,
+                ..FrontierConfig::default()
+            };
+            let mut scratch = FrontierScratch::new();
+            for t in 1..=24 {
+                scratch.begin_turn();
+                let expected = if t <= 16 {
+                    lower
+                } else {
+                    lower ^ (t & 3 == 0)
+                };
+                assert_eq!(choose_direction(&cfg, &matrix, bound, &mut scratch), expected);
+            }
         }
     }
 }

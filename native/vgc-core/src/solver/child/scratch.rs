@@ -16,6 +16,7 @@ pub struct GroupMember {
 /// One monotone group accumulated during a cell scan.
 #[derive(Debug, Clone)]
 pub struct GroupEntry {
+    pub hash: u64,
     pub kind: MonotoneKind,
     pub score: f64,
     pub members: SmallVec<[GroupMember; 4]>,
