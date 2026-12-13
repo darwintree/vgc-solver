@@ -22,3 +22,17 @@ fn predictive_regret_finds_asymmetric_mixture_and_respects_deadline() {
     assert!((value - 1. / 3.).abs() < 0.01);
     assert!(pcfr::solve(&a, 2, 2, now).is_none());
 }
+
+#[test]
+fn adaptive_selection_picks_best_unused_and_preserves_anchors_in_top_candidates() {
+    let scores = [0.1f32, 0.9, -0.4, 0.7, 0.9];
+    let mut used = [true, false, false, false, false];
+    let best_max = rollout::pick_best_unused(&scores, &used, true);
+    assert_eq!(best_max, Some(1));
+    used[1] = true;
+    assert_eq!(rollout::pick_best_unused(&scores, &used, true), Some(4));
+    assert_eq!(rollout::pick_best_unused(&scores, &used, false), Some(2));
+
+    let top = rollout::top_candidates(&[0, 2], &scores, 4, true);
+    assert_eq!(top, vec![0, 2, 1, 4]);
+}

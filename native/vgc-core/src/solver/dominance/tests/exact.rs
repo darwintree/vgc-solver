@@ -178,3 +178,63 @@ fn apply_exact_wakes_for_kind2_sets_upper_child() {
     assert_eq!(outcome.upper_child, Some(NodeId(1)));
     assert!(outcome.lazy_upper_snapshot.is_none());
 }
+
+#[test]
+fn apply_lazy_wakes_coalesces_multiple_events_per_parent() {
+    let snap_a = state(90, [16, 16, 16, 16]);
+    let snap_b = state(80, [16, 16, 16, 16]);
+    let arena = arena_of(&[
+        state(100, [16, 16, 16, 16]),
+        state(110, [16, 16, 16, 16]),
+        snap_a.clone(),
+    ]);
+    for pid in [NodeId(0), NodeId(1)] {
+        let mut matrix = crate::solver::arena::cell::NodeMatrix::new(1, 1);
+        let (gid, _) = matrix.get_or_create_group(0, 0);
+        let mut o0 = BoundedOutcome::concrete_lazy(0.5, snap_a.clone(), 0);
+        o0.uid = 10;
+        let mut o1 = BoundedOutcome::concrete_lazy(0.5, snap_b.clone(), 0);
+        o1.uid = 11;
+        matrix.group_mut(gid).outcomes = Some(vec![o0, o1]);
+        let _ = arena.get(pid).matrix.set(RwLock::new(matrix));
+    }
+    let wakes = [
+        LazyWakeEvent {
+            parent: NodeId(0),
+            group_id: 0,
+            outcome_idx: 10,
+            kind: 0,
+            lower: Some((0.4, 2, 0, false)),
+            upper: None,
+        },
+        LazyWakeEvent {
+            parent: NodeId(1),
+            group_id: 0,
+            outcome_idx: 10,
+            kind: 0,
+            lower: None,
+            upper: Some((-0.2, 3, 0, false)),
+        },
+        LazyWakeEvent {
+            parent: NodeId(0),
+            group_id: 0,
+            outcome_idx: 11,
+            kind: 0,
+            lower: Some((0.7, 2, 0, false)),
+            upper: None,
+        },
+    ];
+    let mut dirty = Vec::new();
+    assert_eq!(apply_lazy_wakes(&arena, &wakes, &mut dirty), 3);
+    assert_eq!(dirty.len(), 2);
+    assert!(dirty.contains(&NodeId(0)) && dirty.contains(&NodeId(1)));
+    let m0 = arena.get(NodeId(0)).matrix.get().unwrap().read().unwrap();
+    let outs0 = m0.groups[0].outcomes.as_ref().unwrap();
+    assert_eq!(outs0[0].lazy_lower, Some(0.4));
+    assert_eq!(outs0[1].lazy_lower, Some(0.7));
+    let m1 = arena.get(NodeId(1)).matrix.get().unwrap().read().unwrap();
+    assert_eq!(
+        m1.groups[0].outcomes.as_ref().unwrap()[0].lazy_upper,
+        Some(-0.2)
+    );
+}

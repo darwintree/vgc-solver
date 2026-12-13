@@ -199,3 +199,69 @@ fn joint_active_node_gets_peer_witness_on_register() {
     assert!((peer.lower - 0.5).abs() <= EPSILON);
     assert!((peer.upper - 1.0).abs() <= EPSILON);
 }
+
+#[test]
+fn joint_split_watchers_and_envelope_filter_wake_exact_targets() {
+    let key = state(100, [16, 16, 16, 16]);
+    let arena = arena_of(&[key.clone(), key.clone()]);
+    let (high_src, low_src) = (
+        crate::solver::arena::NodeId(0),
+        crate::solver::arena::NodeId(1),
+    );
+    let _ = arena.get(high_src).joint_sig.set(Some(joint_sig(
+        key.clone(),
+        [120, -100],
+        [16, 16, 16, 16],
+        [0, 0],
+    )));
+    let _ = arena.get(low_src).joint_sig.set(Some(joint_sig(
+        key.clone(),
+        [80, -100],
+        [16, 16, 16, 16],
+        [0, 0],
+    )));
+    let watcher_sig = joint_sig(key, [100, -100], [16, 16, 16, 16], [0, 0]);
+    let store = JointShardStore::new();
+    assert!(store.register(&arena, None, high_src));
+    assert!(store.register(&arena, None, low_src));
+    assert!(store.register_lazy_watcher(
+        &watcher_sig,
+        crate::solver::arena::NodeId(0),
+        0,
+        1,
+        1,
+        0,
+        false,
+        -1.0,
+        1.0,
+    ));
+    assert!(store.register_lazy_watcher(
+        &watcher_sig,
+        crate::solver::arena::NodeId(0),
+        0,
+        2,
+        2,
+        0,
+        false,
+        -1.0,
+        1.0,
+    ));
+
+    // high_src ([120, -100]) cannot lower-dominate watcher ([100, -100]), so envelope skips kind=1;
+    // it DOES upper-dominate watcher ([100, -100]), waking only kind=2.
+    arena.get(high_src).bound.update_lower(0.2, 2, 0, false);
+    arena.get(high_src).bound.update_upper(0.6, 2, 0, false);
+    let mut out = PropagationOutput::default();
+    store.propagate(&arena, high_src, None, &mut out);
+    assert_eq!(out.lazy_wakes.len(), 1);
+    assert_eq!(out.lazy_wakes[0].kind, 2);
+    assert_eq!(out.lazy_wakes[0].upper.map(|u| u.0), Some(0.6));
+
+    // low_src ([80, -100]) lower-dominates watcher ([100, -100]), waking only kind=1.
+    arena.get(low_src).bound.update_lower(0.5, 2, 0, false);
+    out.clear();
+    store.propagate(&arena, low_src, None, &mut out);
+    assert_eq!(out.lazy_wakes.len(), 1);
+    assert_eq!(out.lazy_wakes[0].kind, 1);
+    assert_eq!(out.lazy_wakes[0].lower.map(|l| l.0), Some(0.5));
+}
