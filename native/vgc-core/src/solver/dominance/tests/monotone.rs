@@ -205,3 +205,48 @@ fn pp_and_hp_bounds_cross_in_both_directions() {
     index.propagate(&arena, c, None, &mut out);
     assert_eq!(bound(arena.get(a)).upper, 0.5);
 }
+
+#[test]
+fn two_d_scratch_query_enforces_both_hp_directions_soundly() {
+    use crate::solver::arena::DEFAULT_LOWER;
+    use crate::solver::dominance::Bounds;
+    use crate::solver::signatures::MonotoneAnalyzer;
+    use crate::state::PersistentState;
+
+    let ctx = test_ctx();
+    let analyzer = MonotoneAnalyzer::new(&ctx);
+    let mut base = state(100, [16, 16, 16, 16]);
+    base.canonicalize_in_place(&ctx);
+    let arena = arena_of(std::slice::from_ref(&base));
+    let n0 = NodeId(0);
+    let sig = analyzer
+        .monotone_signature(&ctx, &base)
+        .expect("2D signature");
+    assert_eq!(sig.kind, MonotoneKind::TwoD);
+    arena.get(n0).mono_sig.set(Some(sig)).unwrap();
+
+    let store = MonotoneShardStore::new();
+    assert!(store.register(&arena, None, n0));
+    arena.get(n0).bound.update_lower(0.5, 2, 0, false);
+    arena.get(n0).bound.update_upper(0.7, 2, 0, false);
+    prop(&store, &arena, n0);
+
+    let mut scratch = PersistentState::default();
+    let check = |h1: u16, h2: u16, scratch: &mut PersistentState| {
+        let mut s = base.clone();
+        s.sides[0].pokemon[0].hp = h1;
+        s.sides[1].pokemon[0].hp = h2;
+        let mut b = Bounds::unbounded();
+        store.query(&analyzer, &ctx, &arena, &s, &mut b, (0, false, 0, false), scratch);
+        (b.lower, b.upper)
+    };
+
+    // Better for P1 (h1 >= 100, h2 <= 100): inherits lower only.
+    assert_eq!(check(120, 80, &mut scratch), (0.5, DEFAULT_UPPER));
+    // Worse for P1 (h1 <= 100, h2 >= 100): inherits upper only.
+    assert_eq!(check(80, 120, &mut scratch), (DEFAULT_LOWER, 0.7));
+    // Incomparable (h1 > 100, h2 > 100): must inherit neither bound.
+    assert_eq!(check(120, 120, &mut scratch), (DEFAULT_LOWER, DEFAULT_UPPER));
+    // Incomparable (h1 < 100, h2 < 100): must inherit neither bound.
+    assert_eq!(check(80, 80, &mut scratch), (DEFAULT_LOWER, DEFAULT_UPPER));
+}

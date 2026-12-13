@@ -1,7 +1,25 @@
-use super::{HpDist, PersistentState};
+use super::{HpDist, PendingQueuedAction, PersistentState};
 use crate::engine::damage::{DamageCacheKey, DamageRollResult};
 use crate::engine::invariance::ActionObservation;
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+
+pub type MergeKeyEntry = (
+    u64,
+    PersistentState,
+    [SideTurnTransient; 2],
+    SmallVec<[PendingQueuedAction; 4]>,
+);
+
+/// Reusable scratch buffers for `merge_active_branches` (eliminates per-call
+/// HashMap, Vec, and `PersistentState` heap allocations).
+#[derive(Debug, Default)]
+pub struct MergeScratch {
+    pub keys: Vec<MergeKeyEntry>,
+    pub index: FxHashMap<u64, SmallVec<[usize; 2]>>,
+    pub exact_map: FxHashMap<[u64; 4], usize>,
+    pub group_map: FxHashMap<[u64; 4], SmallVec<[usize; 4]>>,
+}
 
 /// Intra-turn transient state for a single active slot (never stored in DAG).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -59,6 +77,8 @@ pub struct TurnScratch {
     /// Reusable state buffers for zero-allocation mid-turn branch key comparison.
     pub mid_turn_state: PersistentState,
     pub mid_turn_state2: PersistentState,
+    /// Reusable scratch pool for mid-turn branch merging.
+    pub merge: MergeScratch,
 }
 
 impl Default for TurnScratch {
@@ -81,6 +101,7 @@ impl TurnScratch {
             branch_probs: Vec::with_capacity(32),
             mid_turn_state: PersistentState::default(),
             mid_turn_state2: PersistentState::default(),
+            merge: MergeScratch::default(),
         }
     }
 

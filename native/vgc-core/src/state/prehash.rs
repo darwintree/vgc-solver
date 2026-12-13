@@ -120,6 +120,14 @@ impl<K: Eq, V> PreHashedBucketMap<K, V> {
     }
 
     #[inline]
+    pub fn get_by<F: FnMut(&K) -> bool>(&self, hash: u64, mut eq: F) -> Option<&V> {
+        match self.inner.get(&hash)? {
+            Bucket::Single(k, v) => eq(k).then_some(v),
+            Bucket::Many(items) => items.iter().find(|(k, _)| eq(k)).map(|(_, v)| v),
+        }
+    }
+
+    #[inline]
     pub fn get_mut<Q>(&mut self, hash: u64, key: &Q) -> Option<&mut V>
     where
         K: Borrow<Q>,
@@ -335,5 +343,34 @@ mod tests {
         assert_eq!(dst, src);
         assert_eq!(dst.sides[0].pokemon.as_ptr(), ptr0);
         assert_eq!(dst.sides[1].pokemon.as_ptr(), ptr1);
+    }
+
+    #[test]
+    fn copy_from_masked_clears_active_hp_dist_without_affecting_bench() {
+        let mut src = crate::state::PersistentState::default();
+        src.sides[0].active_len = 1;
+        src.sides[0].active = [0, -1];
+        let mut dist = crate::state::HpDist::new();
+        dist.push(crate::state::HpEntry { hp: 50, prob: 0.5 });
+        dist.push(crate::state::HpEntry { hp: 60, prob: 0.5 });
+        src.sides[0].pokemon = vec![
+            crate::state::PokemonState {
+                hp: 50,
+                hp_dist: Some(Box::new(dist.clone())),
+                ..crate::state::PokemonState::default()
+            },
+            crate::state::PokemonState {
+                hp: 90,
+                hp_dist: Some(Box::new(dist)),
+                ..crate::state::PokemonState::default()
+            },
+        ];
+
+        let mut dst = crate::state::PersistentState::default();
+        dst.copy_from_masked(&src, true);
+        assert_eq!(dst.sides[0].pokemon[0].hp, 0);
+        assert!(dst.sides[0].pokemon[0].hp_dist.is_none());
+        assert_eq!(dst.sides[0].pokemon[1].hp, 90);
+        assert_eq!(dst.sides[0].pokemon[1].hp_dist.as_ref().unwrap().len(), 2);
     }
 }

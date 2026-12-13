@@ -343,12 +343,27 @@ impl DominanceIndex {
             }
         }
         if bounds.upper - bounds.lower > 1e-9 {
-            self.monotone
-                .query(analyzer, ctx, arena, snapshot, &mut bounds, req);
-        }
-        if bounds.upper - bounds.lower > 1e-9 {
-            self.pp
-                .query(analyzer, ctx, arena, snapshot, &mut bounds, req);
+            thread_local! {
+                static QUERY_SCRATCH: std::cell::RefCell<PersistentState> =
+                    std::cell::RefCell::new(PersistentState::default());
+            }
+            QUERY_SCRATCH.with(|cell| {
+                let mut fallback;
+                let mut guard = cell.try_borrow_mut().ok();
+                let scratch = match guard.as_deref_mut() {
+                    Some(s) => s,
+                    None => {
+                        fallback = PersistentState::default();
+                        &mut fallback
+                    }
+                };
+                self.monotone
+                    .query(analyzer, ctx, arena, snapshot, &mut bounds, req, scratch);
+                if bounds.upper - bounds.lower > 1e-9 {
+                    self.pp
+                        .query(analyzer, ctx, arena, snapshot, &mut bounds, req, scratch);
+                }
+            });
         }
         LazySnapshotBounds {
             node: None,

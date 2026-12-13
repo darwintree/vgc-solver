@@ -25,8 +25,8 @@ pub use box_outcome::{
     ViolatedSide, ViolationInfo,
 };
 pub use keys::{
-    canonical_masked_state, JointGroupKey, JointMonoPpSignature, MonotoneKind, MonotoneSignature,
-    PpSignature,
+    canonical_masked_state, canonical_masked_state_into, JointGroupKey, JointMonoPpSignature,
+    MonotoneKind, MonotoneSignature, PpSignature,
 };
 pub use protect_info::{
     protect_contraction_info, ProtectContractionInfo, ProtectOutcomeInspection,

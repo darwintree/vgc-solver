@@ -249,7 +249,9 @@ impl MonotoneShardStore {
         touched
     }
 
-    /// Read-only frontier and peer lookup for an unmaterialized state.
+    /// Read-only frontier and peer lookup for an unmaterialized state, reusing `scratch`
+    /// to avoid per-query `PersistentState` heap allocations.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn query(
         &self,
         analyzer: &MonotoneAnalyzer,
@@ -258,25 +260,83 @@ impl MonotoneShardStore {
         snapshot: &PersistentState,
         bounds: &mut Bounds,
         req: (u16, bool, u16, bool),
+        scratch: &mut PersistentState,
     ) {
-        let Some(sig) = analyzer.monotone_signature(ctx, snapshot) else {
-            return;
-        };
-        let Some(group_arc) = self.get_group(&sig) else {
-            return;
-        };
-        let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
-        if group.kind != sig.kind {
+        if !matches!(snapshot.phase, crate::state::BattlePhase::Turn) {
             return;
         }
-        match sig.kind {
-            MonotoneKind::ND => query::query_nd(&group, &sig.vec, bounds, req),
+        let mut mask_hp_bits = 0u16;
+        let mut vec: smallvec::SmallVec<[i16; 12]> = smallvec::SmallVec::new();
+        let mut s0_count = 0u8;
+        let mut s1_count = 0u8;
+        let mut s0_hp = 0u16;
+        let mut s1_hp = 0u16;
+        for s in 0..2 {
+            for (i, p) in snapshot.sides[s].pokemon.iter().enumerate() {
+                if p.fainted {
+                    continue;
+                }
+                if p.hp_dist.is_some() {
+                    return;
+                }
+                if analyzer.classify_poke_hp(ctx, snapshot, s, i, p.hp)
+                    == crate::solver::signatures::AxisMonoMode::Unconditional
+                {
+                    mask_hp_bits |= 1u16 << (s * 6 + i);
+                    if s == 0 {
+                        vec.push(p.hp as i16);
+                        s0_count += 1;
+                        s0_hp = p.hp;
+                    } else {
+                        vec.push(-(p.hp as i16));
+                        s1_count += 1;
+                        s1_hp = p.hp;
+                    }
+                }
+            }
+        }
+        if vec.is_empty() {
+            return;
+        }
+        crate::solver::signatures::canonical_masked_state_into(
+            ctx,
+            snapshot,
+            scratch,
+            false,
+            mask_hp_bits,
+            0,
+            false,
+            false,
+        );
+        let group_hash = crate::state::fx_hash(scratch);
+        let group_arc = {
+            let shard = self.groups.read_hash(group_hash);
+            shard.get(group_hash, scratch).cloned()
+        };
+        let Some(group_arc) = group_arc else {
+            return;
+        };
+        let kind = if s0_count <= 1 && s1_count <= 1 {
+            match (s0_count == 1, s1_count == 1) {
+                (true, true) => MonotoneKind::TwoD,
+                (true, false) => MonotoneKind::H1,
+                (false, true) => MonotoneKind::H2,
+                (false, false) => return,
+            }
+        } else {
+            MonotoneKind::ND
+        };
+        let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
+        if group.kind != kind {
+            return;
+        }
+        match kind {
+            MonotoneKind::ND => query::query_nd(&group, &vec, bounds, req),
             MonotoneKind::TwoD => {
-                query::query_2d(&group, sig.h1.unwrap_or(0), sig.h2.unwrap_or(0), bounds, req)
+                query::query_2d(&group, s0_hp as i16, s1_hp as i16, bounds, req)
             }
-            MonotoneKind::H1 | MonotoneKind::H2 => {
-                query::query_1d(arena, &group, coord(&sig), bounds, req)
-            }
+            MonotoneKind::H1 => query::query_1d(arena, &group, s0_hp as i16, bounds, req),
+            MonotoneKind::H2 => query::query_1d(arena, &group, -(s1_hp as i16), bounds, req),
         }
         bounds.clamp();
     }

@@ -441,26 +441,18 @@ fn poke_reads_exact_damage(sp: &StaticPokemonData) -> bool {
     })
 }
 
-/// Binary key for mid-turn branch deduplication (ZERO string allocations).
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct MidTurnKey {
-    state: PersistentState,
-    transient: [TransientSide; 2],
-    remaining: SmallVec<[PendingQueuedAction; 4]>,
-}
-
 fn build_mid_turn_key_into(
     ctx: &StaticContext,
     b: &WorkingBranch,
     mask_active_hp: bool,
     state: &mut PersistentState,
 ) -> ([TransientSide; 2], SmallVec<[PendingQueuedAction; 4]>) {
-    state.copy_from(&b.state);
+    state.copy_from_masked(&b.state, mask_active_hp);
     state.canonicalize_in_place(ctx);
     let mut trans = b.transient;
     if !matches!(state.phase, BattlePhase::Ended { .. }) {
         for (s, side_tr) in trans.iter_mut().enumerate() {
-            let side = &mut state.sides[s];
+            let side = &state.sides[s];
             for sl in 0..(side.active_len as usize).min(2) {
                 let idx = side.active[sl];
                 if idx < 0 {
@@ -473,10 +465,6 @@ fn build_mid_turn_key_into(
                 }
                 st_tr.damaged_by_side = -1;
                 st_tr.damaged_by_slot = -1;
-                if mask_active_hp && !side.pokemon[ui].fainted {
-                    side.pokemon[ui].hp = 0;
-                    side.pokemon[ui].hp_dist = None;
-                }
             }
         }
     }
@@ -488,47 +476,59 @@ fn build_mid_turn_key_into(
     (trans, remaining)
 }
 
-/// Zero-copy fast-reject for two unmasked mid-turn branches: checks only fields
-/// preserved identically by `canonicalize_in_place`.
+/// Zero-copy fast check for two mid-turn branches: returns `None` if they cannot
+/// share an active-HP-masked key or differ on >1 alive active slot's HP;
+/// `Some(None)` if all HP/HpDists are identical; `Some(Some((s, idx)))` if they
+/// differ on exactly one alive active slot's HP (eligible for in-place HpDist fold).
 #[inline]
-fn mid_turn_pair_plausibly_equal(a: &WorkingBranch, b: &WorkingBranch) -> bool {
+fn pair_hp_diff(a: &WorkingBranch, b: &WorkingBranch) -> Option<Option<(usize, usize)>> {
     if a.remaining_actions.len() != b.remaining_actions.len() {
-        return false;
+        return None;
     }
     if std::mem::discriminant(&a.state.phase) != std::mem::discriminant(&b.state.phase) {
-        return false;
+        return None;
     }
     if let (BattlePhase::Ended { winner: wa }, BattlePhase::Ended { winner: wb }) =
         (&a.state.phase, &b.state.phase)
     {
-        return wa == wb;
+        return (wa == wb).then_some(None);
     }
+    let mut diff_slot: Option<(usize, usize)> = None;
     for s in 0..2 {
         let sa = &a.state.sides[s];
         let sb = &b.state.sides[s];
+        let act_n = (sa.active_len as usize).min(2);
         if sa.active_len != sb.active_len
-            || sa.active[..(sa.active_len as usize).min(2)]
-                != sb.active[..(sb.active_len as usize).min(2)]
+            || sa.active[..act_n] != sb.active[..act_n]
             || sa.pokemon.len() != sb.pokemon.len()
         {
-            return false;
+            return None;
         }
-        for (pa, pb) in sa.pokemon.iter().zip(&sb.pokemon) {
+        let a0 = if act_n > 0 { sa.active[0] } else { -1 };
+        let a1 = if act_n > 1 { sa.active[1] } else { -1 };
+        for (i, (pa, pb)) in sa.pokemon.iter().zip(&sb.pokemon).enumerate() {
             if pa.fainted != pb.fainted {
-                return false;
+                return None;
             }
-            if !pa.fainted
-                && (pa.hp != pb.hp
-                    || pa.status != pb.status
-                    || pa.boosts[0] != pb.boosts[0]
-                    || pa.boosts[1] != pb.boosts[1]
-                    || pa.hp_dist.is_some() != pb.hp_dist.is_some())
+            if pa.fainted {
+                continue;
+            }
+            if pa.status != pb.status
+                || pa.boosts[0] != pb.boosts[0]
+                || pa.boosts[1] != pb.boosts[1]
             {
-                return false;
+                return None;
+            }
+            if pa.hp != pb.hp || pa.hp_dist.as_deref() != pb.hp_dist.as_deref() {
+                let is_active = i as i8 == a0 || i as i8 == a1;
+                if !is_active || diff_slot.is_some() {
+                    return None;
+                }
+                diff_slot = Some((s, i));
             }
         }
     }
-    true
+    Some(diff_slot)
 }
 
 #[inline]
@@ -542,8 +542,47 @@ fn hash_poke_hp(p: &PokemonState) -> u64 {
     h.finish()
 }
 
-/// Merges identical mid-turn `WorkingBranch`es using base-key-first bucketing,
-/// a 2-item fast path, binary `MidTurnKey` hashing, and single-slot HP distribution folding.
+#[inline]
+fn active_hp_sig(b: &WorkingBranch, active_list: &[(usize, usize)]) -> [u64; 4] {
+    let mut sig = [0u64; 4];
+    for (k, &(s, idx)) in active_list.iter().enumerate() {
+        sig[k] = hash_poke_hp(&b.state.sides[s].pokemon[idx]);
+    }
+    sig
+}
+
+fn fold_slot_hp_indices(
+    branches: &mut [WorkingBranch],
+    indices: &[usize],
+    s: usize,
+    idx: usize,
+    scratch: &mut TurnScratch,
+) {
+    let total_p: f64 = indices.iter().map(|&bi| branches[bi].prob).sum();
+    let inv_total = 1.0 / total_p;
+    let mut merged: SmallVec<[HpEntry; 32]> = SmallVec::new();
+    for &bi in indices {
+        let w = branches[bi].prob * inv_total;
+        let pk = &branches[bi].state.sides[s].pokemon[idx];
+        match pk.hp_dist {
+            Some(ref dist) => {
+                for &e in dist.iter() {
+                    merged.push(HpEntry {
+                        hp: e.hp,
+                        prob: e.prob * w,
+                    });
+                }
+            }
+            None => merged.push(HpEntry { hp: pk.hp, prob: w }),
+        }
+    }
+    let rep = indices[0];
+    branches[rep].prob = total_p;
+    set_normalized_hp_dist(&mut branches[rep].state.sides[s].pokemon[idx], &merged, scratch);
+}
+
+/// Merges identical mid-turn `WorkingBranch`es in place using scratch-pooled
+/// base-key bucketing, 2-branch exact + single-slot HP folding, and stack HP signatures.
 pub fn merge_active_branches(
     ctx: &StaticContext,
     mut branches: Vec<WorkingBranch>,
@@ -556,13 +595,16 @@ pub fn merge_active_branches(
     if branches.len() == 2 {
         if branches[0].prob <= EPS {
             branches.remove(0);
+            if branches[0].prob <= EPS {
+                branches.clear();
+            }
             return branches;
         }
         if branches[1].prob <= EPS {
             branches.pop();
             return branches;
         }
-        if !mid_turn_pair_plausibly_equal(&branches[0], &branches[1]) {
+        if !matches!(pair_hp_diff(&branches[0], &branches[1]), Some(None)) {
             return branches;
         }
         let (t0, r0) =
@@ -576,143 +618,193 @@ pub fn merge_active_branches(
         return branches;
     }
 
-    let mut active_mask: u16 = 0;
-    let mut active_list: SmallVec<[(usize, usize); 4]> = SmallVec::new();
-    for b in &branches {
-        if b.prob <= EPS || matches!(b.state.phase, BattlePhase::Ended { .. }) {
+    let n = branches.len();
+    let use_hash_index = n > 8;
+    if use_hash_index {
+        scratch.merge.index.clear();
+    }
+    let mut keys_used = 0usize;
+    let mut buckets: SmallVec<[SmallVec<[usize; 4]>; 8]> = SmallVec::new();
+
+    for (bi, b) in branches.iter().enumerate() {
+        if b.prob <= EPS {
             continue;
         }
-        for s in 0..2 {
-            let side = &b.state.sides[s];
-            for sl in 0..(side.active_len as usize).min(2) {
-                let idx = side.active[sl];
-                if idx >= 0 {
-                    let bit = 1u16 << (s * 6 + idx as usize);
-                    if (active_mask & bit) == 0 {
-                        active_mask |= bit;
-                        active_list.push((s, idx as usize));
+        if keys_used == scratch.merge.keys.len() {
+            scratch.merge.keys.push((
+                0,
+                PersistentState::default(),
+                [TransientSide::default(), TransientSide::default()],
+                SmallVec::new(),
+            ));
+        }
+        let (trans, rem) =
+            build_mid_turn_key_into(ctx, b, true, &mut scratch.merge.keys[keys_used].1);
+        let mut hasher = FxHasher::default();
+        scratch.merge.keys[keys_used].1.hash(&mut hasher);
+        trans.hash(&mut hasher);
+        rem.hash(&mut hasher);
+        let h = hasher.finish();
+
+        let (prefix, tail) = scratch.merge.keys.split_at(keys_used);
+        let cand_state = &tail[0].1;
+        let mut found: Option<usize> = None;
+        if use_hash_index {
+            if let Some(cands) = scratch.merge.index.get(&h) {
+                for &ki in cands {
+                    let k = &prefix[ki];
+                    if k.2 == trans && k.3 == rem && k.1 == *cand_state {
+                        found = Some(ki);
+                        break;
+                    }
+                }
+            }
+        } else {
+            for (ki, k) in prefix.iter().enumerate() {
+                if k.0 == h && k.2 == trans && k.3 == rem && k.1 == *cand_state {
+                    found = Some(ki);
+                    break;
+                }
+            }
+        }
+
+        if let Some(ki) = found {
+            buckets[ki].push(bi);
+        } else {
+            let slot = &mut scratch.merge.keys[keys_used];
+            slot.0 = h;
+            slot.2 = trans;
+            slot.3 = rem;
+            if use_hash_index {
+                scratch.merge.index.entry(h).or_default().push(keys_used);
+            }
+            let mut list = SmallVec::new();
+            list.push(bi);
+            buckets.push(list);
+            keys_used += 1;
+        }
+    }
+
+    let mut alive: SmallVec<[bool; 32]> = SmallVec::from_elem(false, n);
+    for bucket in buckets {
+        if bucket.len() == 1 {
+            alive[bucket[0]] = true;
+            continue;
+        }
+        let mut active_list: SmallVec<[(usize, usize); 4]> = SmallVec::new();
+        if !matches!(branches[bucket[0]].state.phase, BattlePhase::Ended { .. }) {
+            let mut active_mask: u16 = 0;
+            for s in 0..2 {
+                let side = &branches[bucket[0]].state.sides[s];
+                for sl in 0..(side.active_len as usize).min(2) {
+                    let idx = side.active[sl];
+                    if idx >= 0 {
+                        let bit = 1u16 << (s * 6 + idx as usize);
+                        if (active_mask & bit) == 0 {
+                            active_mask |= bit;
+                            active_list.push((s, idx as usize));
+                        }
                     }
                 }
             }
         }
-    }
-
-    type MidTurnBucket = SmallVec<[(MidTurnKey, Vec<WorkingBranch>); 1]>;
-    let mut by_base: FxHashMap<u64, MidTurnBucket> =
-        FxHashMap::with_capacity_and_hasher(branches.len(), Default::default());
-    for b in branches {
-        if b.prob > EPS {
-            let (trans, rem) = build_mid_turn_key_into(ctx, &b, true, &mut scratch.mid_turn_state);
-            let mut hasher = FxHasher::default();
-            scratch.mid_turn_state.hash(&mut hasher);
-            trans.hash(&mut hasher);
-            rem.hash(&mut hasher);
-            let h = hasher.finish();
-            let entry = by_base.entry(h).or_default();
-            if let Some((_, list)) = entry.iter_mut().find(|(k, _)| {
-                k.transient == trans && k.remaining == rem && k.state == scratch.mid_turn_state
-            }) {
-                list.push(b);
-            } else {
-                entry.push((
-                    MidTurnKey {
-                        state: scratch.mid_turn_state.clone(),
-                        transient: trans,
-                        remaining: rem,
-                    },
-                    vec![b],
-                ));
+        if matches!(branches[bucket[0]].state.phase, BattlePhase::Ended { .. })
+            || active_list.is_empty()
+        {
+            let rep = bucket[0];
+            for &bi in &bucket[1..] {
+                branches[rep].prob += branches[bi].prob;
             }
-        }
-    }
-
-    let mut out = Vec::with_capacity(by_base.len());
-    for (_, group_list) in by_base {
-        for (_, mut bucket) in group_list {
-        if bucket.len() == 1 {
-            out.push(bucket.pop().unwrap());
+            alive[rep] = true;
             continue;
         }
-        if matches!(bucket[0].state.phase, BattlePhase::Ended { .. }) || active_list.is_empty() {
-            let mut first = bucket.remove(0);
-            for b in bucket {
-                first.prob += b.prob;
+        if bucket.len() == 2 {
+            let (i0, i1) = (bucket[0], bucket[1]);
+            let sig0 = active_hp_sig(&branches[i0], &active_list);
+            let sig1 = active_hp_sig(&branches[i1], &active_list);
+            let mut diff_count = 0usize;
+            let mut diff_slot = (0usize, 0usize);
+            for (k, &(s, idx)) in active_list.iter().enumerate() {
+                if sig0[k] != sig1[k] {
+                    diff_count += 1;
+                    diff_slot = (s, idx);
+                }
             }
-            out.push(first);
+            if diff_count == 0 {
+                branches[i0].prob += branches[i1].prob;
+                alive[i0] = true;
+            } else if diff_count == 1
+                && !branches[i0].state.sides[diff_slot.0].pokemon[diff_slot.1].fainted
+                && branches[i0].state.sides[diff_slot.0].pokemon[diff_slot.1].hp > 0
+                && !branches[i1].state.sides[diff_slot.0].pokemon[diff_slot.1].fainted
+                && branches[i1].state.sides[diff_slot.0].pokemon[diff_slot.1].hp > 0
+            {
+                fold_slot_hp_indices(&mut branches, &[i0, i1], diff_slot.0, diff_slot.1, scratch);
+                alive[i0] = true;
+            } else {
+                alive[i0] = true;
+                alive[i1] = true;
+            }
             continue;
         }
 
-        let mut exact: FxHashMap<SmallVec<[u64; 4]>, WorkingBranch> = FxHashMap::default();
-        for b in bucket {
-            let mut hp_sig: SmallVec<[u64; 4]> = SmallVec::with_capacity(active_list.len());
-            for &(s, idx) in &active_list {
-                hp_sig.push(hash_poke_hp(&b.state.sides[s].pokemon[idx]));
-            }
-            if let Some(prev) = exact.get_mut(&hp_sig) {
-                prev.prob += b.prob;
+        scratch.merge.exact_map.clear();
+        let mut items: SmallVec<[usize; 8]> = SmallVec::with_capacity(bucket.len());
+        for bi in bucket {
+            let hp_sig = active_hp_sig(&branches[bi], &active_list);
+            if let Some(&rep) = scratch.merge.exact_map.get(&hp_sig) {
+                branches[rep].prob += branches[bi].prob;
             } else {
-                exact.insert(hp_sig, b);
+                scratch.merge.exact_map.insert(hp_sig, bi);
+                items.push(bi);
             }
         }
 
-        let mut items: Vec<WorkingBranch> = exact.into_values().collect();
-        for &(s, idx) in &active_list {
+        for (slot_k, &(s, idx)) in active_list.iter().enumerate() {
             if items.len() <= 1 {
                 break;
             }
-            let mut groups: FxHashMap<SmallVec<[u64; 4]>, Vec<WorkingBranch>> =
-                FxHashMap::default();
-            let mut passthrough = Vec::new();
-            for it in items {
-                let pk = &it.state.sides[s].pokemon[idx];
+            scratch.merge.group_map.clear();
+            let mut next_items: SmallVec<[usize; 8]> = SmallVec::with_capacity(items.len());
+            for &bi in &items {
+                let pk = &branches[bi].state.sides[s].pokemon[idx];
                 if pk.fainted || pk.hp == 0 {
-                    passthrough.push(it);
+                    next_items.push(bi);
                     continue;
                 }
-                let mut other_sig: SmallVec<[u64; 4]> = SmallVec::with_capacity(active_list.len());
-                for &(os, oidx) in &active_list {
-                    other_sig.push(if os == s && oidx == idx {
-                        0
-                    } else {
-                        hash_poke_hp(&it.state.sides[os].pokemon[oidx])
-                    });
-                }
-                groups.entry(other_sig).or_default().push(it);
+                let mut other_sig = active_hp_sig(&branches[bi], &active_list);
+                other_sig[slot_k] = 0;
+                scratch
+                    .merge
+                    .group_map
+                    .entry(other_sig)
+                    .or_default()
+                    .push(bi);
             }
-            let mut next_items = passthrough;
-            for (_, mut g) in groups {
+            let groups: SmallVec<[SmallVec<[usize; 4]>; 8]> =
+                scratch.merge.group_map.drain().map(|(_, g)| g).collect();
+            for g in groups {
                 if g.len() == 1 {
-                    next_items.push(g.pop().unwrap());
-                    continue;
+                    next_items.push(g[0]);
+                } else {
+                    fold_slot_hp_indices(&mut branches, &g, s, idx, scratch);
+                    next_items.push(g[0]);
                 }
-                let total_p: f64 = g.iter().map(|x| x.prob).sum();
-                let mut merged: SmallVec<[HpEntry; 32]> = SmallVec::new();
-                for x in &g {
-                    let w = x.prob / total_p;
-                    let pk = &x.state.sides[s].pokemon[idx];
-                    match pk.hp_dist {
-                        Some(ref dist) => {
-                            for &e in dist.iter() {
-                                merged.push(HpEntry {
-                                    hp: e.hp,
-                                    prob: e.prob * w,
-                                });
-                            }
-                        }
-                        None => merged.push(HpEntry { hp: pk.hp, prob: w }),
-                    }
-                }
-                let mut rep = g.remove(0);
-                rep.prob = total_p;
-                set_normalized_hp_dist(&mut rep.state.sides[s].pokemon[idx], &merged, scratch);
-                next_items.push(rep);
             }
             items = next_items;
         }
-        out.extend(items);
+        for bi in items {
+            alive[bi] = true;
         }
     }
-    out
+
+    let mut idx = 0usize;
+    branches.retain(|_| {
+        let keep = alive[idx];
+        idx += 1;
+        keep
+    });
+    branches
 }
 
 /// Collapses all `HpDist`s in a `PersistentState` directly into `(PersistentState, prob)`

@@ -228,7 +228,9 @@ impl PpShardStore {
         touched
     }
 
-    /// Read-only PP peer lookup for an unmaterialized state.
+    /// Read-only PP peer lookup for an unmaterialized state, reusing `scratch`
+    /// to avoid per-query `PersistentState` heap allocations.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn query(
         &self,
         analyzer: &MonotoneAnalyzer,
@@ -237,16 +239,40 @@ impl PpShardStore {
         snapshot: &PersistentState,
         bounds: &mut Bounds,
         req: (u16, bool, u16, bool),
+        scratch: &mut PersistentState,
     ) {
-        let Some(sig) = analyzer.pp_signature(ctx, snapshot) else {
+        if !analyzer.pp_linear_safe || !matches!(snapshot.phase, crate::state::BattlePhase::Turn) {
             return;
-        };
+        }
+        let mut pp: SmallVec<[u8; 24]> = SmallVec::new();
+        for s in 0..2 {
+            for p in &snapshot.sides[s].pokemon {
+                if p.fainted {
+                    continue;
+                }
+                if p.hp_dist.is_some() {
+                    return;
+                }
+                let len = (p.pp_len as usize).min(4);
+                for &v in &p.pp[..len] {
+                    pp.push(v);
+                }
+            }
+        }
+        crate::solver::signatures::canonical_masked_state_into(
+            ctx, snapshot, scratch, true, 0, 0, false, false,
+        );
+        let group_hash = crate::state::fx_hash(scratch);
         let (lo_faint, lo_drain, hi_faint, hi_drain) = req;
-        let Some(group_arc) = self.get_group(&sig) else {
+        let group_arc = {
+            let shard = self.groups.read_hash(group_hash);
+            shard.get(group_hash, scratch).cloned()
+        };
+        let Some(group_arc) = group_arc else {
             return;
         };
         let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
-        let lost = sig.max_pp_loss_per_turn as u16;
+        let lost = analyzer.max_pp_loss_per_turn as u16;
         for entry in &group.nodes {
             let peer = arena.get(entry.id).bound.read();
             if peer.lower > bounds.lower + EPSILON
@@ -258,7 +284,7 @@ impl PpShardStore {
                     lo_faint,
                     lo_drain,
                 )
-                && pp_vectors_compatible(&sig.pp, &entry.pp, lost * peer.lower_depth)
+                && pp_vectors_compatible(&pp, &entry.pp, lost * peer.lower_depth)
             {
                 bounds.lower = peer.lower.min(bounds.upper);
                 bounds.lower_depth = peer.lower_depth;
@@ -274,7 +300,7 @@ impl PpShardStore {
                     hi_faint,
                     hi_drain,
                 )
-                && pp_vectors_compatible(&sig.pp, &entry.pp, lost * peer.upper_depth)
+                && pp_vectors_compatible(&pp, &entry.pp, lost * peer.upper_depth)
             {
                 bounds.upper = peer.upper.max(bounds.lower);
                 bounds.upper_depth = peer.upper_depth;

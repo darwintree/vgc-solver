@@ -4,15 +4,17 @@
 //! instantiatePpState). Only PP is masked in the key, so cached transitions are
 //! replayed by adding the recorded per-Pokemon PP deltas.
 
+use std::hash::{Hash, Hasher};
 use std::sync::RwLock;
 
+use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 
 use crate::context::StaticContext;
 use crate::engine::{terminal_utility, ActionObservation, StepOutcome, StepResult};
 use crate::solver::signatures::canonical_masked_state;
 use crate::state::{
-    fx_hash, shard_for_hash, BattlePhase, PersistentState, PreHashedBucketMap, SideAction,
+    shard_for_hash, BattlePhase, PersistentState, PreHashedBucketMap, SideAction,
 };
 
 /// Per-Pokemon PP deltas. None means "leave the template slot untouched".
@@ -73,18 +75,29 @@ impl PpTemplateCache {
         Self { shards }
     }
 
-    /// Replays a cached transition against in_state. Returns None when the key is
-    /// missing or when any applied PP step would leave the u8 range.
-    pub fn lookup_and_instantiate(
+    #[inline]
+    pub fn hash_parts(masked_state: &PersistentState, p1: &SideAction, p2: &SideAction) -> u64 {
+        let mut h = FxHasher::default();
+        masked_state.hash(&mut h);
+        p1.hash(&mut h);
+        p2.hash(&mut h);
+        h.finish()
+    }
+
+    /// Replays a cached transition against in_state without allocating a key.
+    pub fn lookup_by_ref(
         &self,
-        key: &PpTemplateKey,
+        masked_state: &PersistentState,
+        p1: &SideAction,
+        p2: &SideAction,
         in_state: &PersistentState,
     ) -> Option<StepResult> {
-        let hash = fx_hash(key);
+        let hash = Self::hash_parts(masked_state, p1, p2);
         let shard = self.shards[shard_for_hash(hash, Self::NUM_SHARDS)]
             .read()
             .unwrap_or_else(|e| e.into_inner());
-        let entry = shard.get(hash, key)?;
+        let entry =
+            shard.get_by(hash, |k| k.p1 == *p1 && k.p2 == *p2 && k.masked_state == *masked_state)?;
         let mut outcomes = Vec::with_capacity(entry.entries.len());
         for cached in &entry.entries {
             let state = instantiate_state(&cached.state, in_state, &cached.dpp)?;
@@ -102,6 +115,68 @@ impl PpTemplateCache {
         })
     }
 
+    /// Replays a cached transition against in_state. Returns None when the key is
+    /// missing or when any applied PP step would leave the u8 range.
+    pub fn lookup_and_instantiate(
+        &self,
+        key: &PpTemplateKey,
+        in_state: &PersistentState,
+    ) -> Option<StepResult> {
+        self.lookup_by_ref(&key.masked_state, &key.p1, &key.p2, in_state)
+    }
+
+    /// Stores a template entry, cloning key parts only when actually inserting.
+    pub fn store_by_ref(
+        &self,
+        masked_state: &PersistentState,
+        p1: &SideAction,
+        p2: &SideAction,
+        in_state: &PersistentState,
+        result: &StepResult,
+        complete: bool,
+    ) {
+        let hash = Self::hash_parts(masked_state, p1, p2);
+        let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
+        if !complete {
+            let map = shard.read().unwrap_or_else(|e| e.into_inner());
+            if map
+                .get_by(hash, |k| {
+                    k.p1 == *p1 && k.p2 == *p2 && k.masked_state == *masked_state
+                })
+                .is_some_and(|existing| existing.complete)
+            {
+                return;
+            }
+        }
+        let Some(entries) = build_entries(in_state, result) else {
+            return;
+        };
+        let key = PpTemplateKey {
+            masked_state: masked_state.clone(),
+            p1: p1.clone(),
+            p2: p2.clone(),
+        };
+        let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(hash, &key) {
+            if existing.complete && !complete {
+                return;
+            }
+        }
+        if map.len() >= Self::PER_SHARD_LIMIT {
+            map.clear();
+        }
+        map.insert(
+            hash,
+            key,
+            PpTemplateEntry {
+                entries,
+                remaining_mass: result.remaining_mass,
+                complete,
+                obs: result.obs,
+            },
+        );
+    }
+
     pub fn store(
         &self,
         key: PpTemplateKey,
@@ -109,11 +184,17 @@ impl PpTemplateCache {
         result: &StepResult,
         complete: bool,
     ) {
+        let hash = Self::hash_parts(&key.masked_state, &key.p1, &key.p2);
+        let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
+        if !complete {
+            let map = shard.read().unwrap_or_else(|e| e.into_inner());
+            if map.get(hash, &key).is_some_and(|existing| existing.complete) {
+                return;
+            }
+        }
         let Some(entries) = build_entries(in_state, result) else {
             return;
         };
-        let hash = fx_hash(&key);
-        let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
         let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = map.get(hash, &key) {
             if existing.complete && !complete {

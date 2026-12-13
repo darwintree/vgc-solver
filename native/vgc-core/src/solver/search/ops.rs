@@ -189,24 +189,57 @@ fn run_transition(
 ) -> Option<crate::engine::StepResult> {
     let (actions1, actions2) = (node.actions1.get()?, node.actions2.get()?);
     let (action1, action2) = (actions1.get(i)?, actions2.get(j)?);
-    let key = solver
-        .analyzer
-        .can_use_pp_template_cache
-        .then(|| PpTemplateKey::new(&solver.ctx, &node.state, action1, action2));
-    if let Some(cached) = key
-        .as_ref()
-        .and_then(|key| solver.pp_cache.lookup_and_instantiate(key, &node.state))
-    {
-        solver.stats.pp_cache_hits.fetch_add(1, Ordering::Relaxed);
-        return Some(cached);
+    let use_cache = solver.analyzer.can_use_pp_template_cache;
+    let cached_masked = use_cache
+        .then(|| node.pp_sig.get().and_then(|s| s.as_ref()).map(|s| &s.group_key))
+        .flatten();
+    if use_cache {
+        let hit = if let Some(masked) = cached_masked {
+            solver
+                .pp_cache
+                .lookup_by_ref(masked, action1, action2, &node.state)
+        } else {
+            crate::solver::signatures::canonical_masked_state_into(
+                &solver.ctx,
+                &node.state,
+                &mut turn_scratch.mid_turn_state,
+                true,
+                0,
+                0,
+                false,
+                false,
+            );
+            solver.pp_cache.lookup_by_ref(
+                &turn_scratch.mid_turn_state,
+                action1,
+                action2,
+                &node.state,
+            )
+        };
+        if let Some(cached) = hit {
+            solver.stats.pp_cache_hits.fetch_add(1, Ordering::Relaxed);
+            return Some(cached);
+        }
     }
 
     let mut step = step_battle_dist(&solver.ctx, &node.state, action1, action2, turn_scratch);
     super::forced_switch::resolve_forced_switches(&solver.ctx, &mut step, turn_scratch);
-    if let Some(key) = key {
-        solver
-            .pp_cache
-            .store(key, &node.state, &step, step.remaining_mass == 0.0);
+    if use_cache {
+        if let Some(masked) = cached_masked {
+            solver.pp_cache.store_by_ref(
+                masked,
+                action1,
+                action2,
+                &node.state,
+                &step,
+                step.remaining_mass == 0.0,
+            );
+        } else {
+            let key = PpTemplateKey::new(&solver.ctx, &node.state, action1, action2);
+            solver
+                .pp_cache
+                .store(key, &node.state, &step, step.remaining_mass == 0.0);
+        }
     }
     Some(step)
 }

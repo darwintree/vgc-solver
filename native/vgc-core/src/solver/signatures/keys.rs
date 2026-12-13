@@ -55,21 +55,24 @@ pub struct JointMonoPpSignature {
     pub max_pp_loss_per_turn: u8,
 }
 
-/// Clone + canonicalize, then apply the same feature masks as `canonicalStateKey`.
-pub fn canonical_masked_state(
+/// Copies `state` into `dst` (reusing `Vec<PokemonState>` buffers), canonicalizes,
+/// and applies the same feature masks as `canonicalStateKey`.
+#[allow(clippy::too_many_arguments)]
+pub fn canonical_masked_state_into(
     ctx: &StaticContext,
     state: &PersistentState,
+    dst: &mut PersistentState,
     mask_pp: bool,
     mask_hp_bits: u16,
     mask_protect_bits: u16,
     mask_equal_tailwind: bool,
     mask_inert_terrain: bool,
-) -> PersistentState {
-    let mut st = state.clone();
-    st.canonicalize_in_place(ctx);
+) {
+    dst.copy_from(state);
+    dst.canonicalize_in_place(ctx);
 
     if mask_pp {
-        for side in &mut st.sides {
+        for side in &mut dst.sides {
             for p in side.pokemon.iter_mut() {
                 if p.fainted {
                     continue;
@@ -85,7 +88,7 @@ pub fn canonical_masked_state(
     }
 
     if mask_hp_bits != 0 {
-        for (s, side) in st.sides.iter_mut().enumerate() {
+        for (s, side) in dst.sides.iter_mut().enumerate() {
             for (i, p) in side.pokemon.iter_mut().enumerate() {
                 if p.fainted {
                     continue;
@@ -99,7 +102,7 @@ pub fn canonical_masked_state(
     }
 
     if mask_protect_bits != 0 {
-        for (s, side) in st.sides.iter_mut().enumerate() {
+        for (s, side) in dst.sides.iter_mut().enumerate() {
             for (i, p) in side.pokemon.iter_mut().enumerate() {
                 if (mask_protect_bits & (1u16 << (s * 6 + i))) != 0 {
                     p.protect_streak = 0;
@@ -109,13 +112,36 @@ pub fn canonical_masked_state(
     }
 
     if mask_equal_tailwind {
-        st.sides[0].tailwind_turns = 0;
-        st.sides[1].tailwind_turns = 0;
+        dst.sides[0].tailwind_turns = 0;
+        dst.sides[1].tailwind_turns = 0;
     }
     if mask_inert_terrain {
-        st.field.terrain = crate::context::TerrainId::None;
-        st.field.terrain_turns = 0;
+        dst.field.terrain = crate::context::TerrainId::None;
+        dst.field.terrain_turns = 0;
     }
+}
+
+/// Clone + canonicalize, then apply the same feature masks as `canonicalStateKey`.
+pub fn canonical_masked_state(
+    ctx: &StaticContext,
+    state: &PersistentState,
+    mask_pp: bool,
+    mask_hp_bits: u16,
+    mask_protect_bits: u16,
+    mask_equal_tailwind: bool,
+    mask_inert_terrain: bool,
+) -> PersistentState {
+    let mut st = PersistentState::default();
+    canonical_masked_state_into(
+        ctx,
+        state,
+        &mut st,
+        mask_pp,
+        mask_hp_bits,
+        mask_protect_bits,
+        mask_equal_tailwind,
+        mask_inert_terrain,
+    );
     st
 }
 
