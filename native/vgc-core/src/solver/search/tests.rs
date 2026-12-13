@@ -398,5 +398,65 @@ fn max_nodes_stops_cleanly_without_false_convergence() {
     assert!(result.upper_bound - result.lower_bound > 1e-3);
 }
 
+#[test]
+fn pure_chain_backup_has_zero_width_drift_past_ten_plies() {
+    use crate::solver::arena::{BoundedOutcome, NodeMatrix};
+    use crate::solver::backup::{refresh_node, BackupScratch};
+    use crate::state::SideAction;
+
+    let hit = make_move(
+        b"tackle",
+        TypeId::Normal,
+        MoveCategory::Physical,
+        20,
+        100,
+        MoveSpecialKind::Standard,
+    );
+    let ctx = make_ctx(
+        vec![poke(b"a", 100, 100, 80, vec![hit.clone()])],
+        vec![poke(b"b", 100, 90, 80, vec![hit])],
+    );
+    let base = make_state(&ctx);
+    let (solver, _, _) = super::prepare(ctx, base.clone(), options(100, 1e-3));
+    let root = solver.root_id;
+    let mut nodes = vec![root];
+    for depth in 1..16u16 {
+        let mut st = base.clone();
+        st.sides[0].pokemon[0].hp = 100 - depth;
+        let id = solver.arena.alloc(st, None).unwrap();
+        nodes.push(id);
+    }
+    for &id in &nodes {
+        let node = solver.arena.get(id);
+        let _ = node.actions1.set(vec![SideAction::new()]);
+        let _ = node.actions2.set(vec![SideAction::new()]);
+        node.publish_initialized();
+        let _ = node
+            .matrix
+            .set(std::sync::RwLock::new(NodeMatrix::new(1, 1)));
+    }
+    for i in 0..16 {
+        let outcome = if i + 1 < 16 {
+            BoundedOutcome::concrete_interned(1.0, nodes[i + 1], 0)
+        } else {
+            BoundedOutcome::terminal(1.0, 1.0, 0)
+        };
+        let node = solver.arena.get(nodes[i]);
+        let mut m = node.matrix.get().unwrap().write().unwrap();
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![outcome]);
+        m.mark_group_dirty(gid);
+        node.mark_dirty();
+    }
+    let mut scratch = BackupScratch::new();
+    for &id in nodes.iter().rev() {
+        refresh_node(&solver, id, &mut scratch, false);
+    }
+    let root_bound = solver.arena.get(root).bound.read();
+    assert_eq!(root_bound.lower, 1.0);
+    assert_eq!(root_bound.upper, 1.0);
+    assert_eq!(root_bound.width(), 0.0);
+}
+
 mod certificates;
 mod switches;

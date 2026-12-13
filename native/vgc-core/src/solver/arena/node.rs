@@ -1,11 +1,14 @@
 //! Search nodes, chunked node arena and the sharded transposition table.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
+use crate::solver::dominance::joint::JointGroup;
+use crate::solver::dominance::monotone::MonotoneGroup;
+use crate::solver::dominance::pp::PpGroup;
 use crate::solver::signatures::{
     JointMonoPpSignature, MonotoneSignature, PpSignature, ProtectContractionInfo,
 };
@@ -79,6 +82,9 @@ pub struct SearchNode {
     pub mono_sig: OnceLock<Option<MonotoneSignature>>,
     pub pp_sig: OnceLock<Option<PpSignature>>,
     pub joint_sig: OnceLock<Option<JointMonoPpSignature>>,
+    pub(crate) mono_group: OnceLock<Arc<RwLock<MonotoneGroup>>>,
+    pub(crate) pp_group: OnceLock<Arc<RwLock<PpGroup>>>,
+    pub(crate) joint_group: OnceLock<Arc<JointGroup>>,
     pub protect_info: OnceLock<Option<ProtectContractionInfo>>,
 }
 
@@ -108,6 +114,9 @@ impl SearchNode {
             mono_sig: OnceLock::new(),
             pp_sig: OnceLock::new(),
             joint_sig: OnceLock::new(),
+            mono_group: OnceLock::new(),
+            pp_group: OnceLock::new(),
+            joint_group: OnceLock::new(),
             protect_info: OnceLock::new(),
         }
     }

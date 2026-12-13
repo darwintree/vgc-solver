@@ -214,3 +214,116 @@ fn joint_split_emits_directional_target_for_one_sided_survive_self_box() {
     }
     assert_eq!((lowers, uppers), (3, 1));
 }
+
+#[test]
+fn cycle_cell_is_skipped_in_favor_of_non_cycle_sibling() {
+    let arena = ChunkedArena::new();
+    let root = node_with_matrix(&arena, 1, 1, 100);
+    let child = node_with_matrix(&arena, 1, 2, 90);
+    {
+        let mut m = arena.get(root).matrix.get().unwrap().write().unwrap();
+        set_cell(&mut m, 0, 0, -1.0, 1.0);
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_interned(1.0, child, 0)]);
+        policy::refresh_axis_stats(&mut m);
+    }
+    {
+        let mut m = arena.get(child).matrix.get().unwrap().write().unwrap();
+        // (0, 0) has wider gap but cycles back to root; (0, 1) is unexpanded.
+        set_cell(&mut m, 0, 0, -1.0, 1.0);
+        set_cell(&mut m, 0, 1, -0.5, 0.5);
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_interned(1.0, root, 0)]);
+        policy::refresh_axis_stats(&mut m);
+    }
+    let cfg = FrontierConfig {
+        selection_policy: SelectionPolicy::Joint,
+        ..FrontierConfig::default()
+    };
+    let mut scratch = FrontierScratch::new();
+    assert_eq!(
+        select_frontier(&arena, root, &cfg, &mut scratch),
+        Some(FrontierAction::ExpandCell {
+            node: child,
+            i: 0,
+            j: 1,
+            group_id: None,
+        })
+    );
+}
+
+#[test]
+fn find_any_frontier_descends_unresolved_box_corner_before_splitting() {
+    let arena = ChunkedArena::new();
+    let root = node_with_matrix(&arena, 1, 1, 100);
+    let corner = arena.alloc(state(80), None).expect("alloc");
+    let entries: SmallVec<[HpEntry; 16]> = (0..4)
+        .map(|i| HpEntry {
+            hp: 80 + i,
+            prob: 0.25,
+        })
+        .collect();
+    let box_data = Arc::new(MonotoneBoxData {
+        prob: 1.0,
+        faint_mask: 0,
+        lower_req_no_faint_mask: 0,
+        lower_req_no_drain: false,
+        upper_req_no_faint_mask: 0,
+        upper_req_no_drain: false,
+        base_state: Arc::new(state(80)),
+        parent_fainted_mask: 0,
+        axes: vec![MultiHpAxis {
+            side: 0,
+            poke_idx: 0,
+            entries,
+            mode: AxisMonoMode::Unconditional,
+            no_lower_cond: false,
+            no_upper_cond: false,
+        }],
+        can_lower: true,
+        can_upper: true,
+        tail: None,
+    });
+    let mut outcome = BoundedOutcome::monotone_box(box_data);
+    outcome.child = Some(corner);
+    outcome.upper_child = Some(corner);
+    {
+        let mut m = arena.get(root).matrix.get().unwrap().write().unwrap();
+        set_cell(&mut m, 0, 0, -1.0, 1.0);
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![outcome]);
+    }
+    let mut path = Vec::new();
+    assert_eq!(
+        descend::find_any_frontier(&arena, root, &mut path),
+        Some(FrontierAction::Initialize { node: corner })
+    );
+}
+
+#[test]
+fn stale_solved_child_emits_refresh_instead_of_none() {
+    let arena = ChunkedArena::new();
+    let root = node_with_matrix(&arena, 1, 1, 100);
+    let child = node_with_matrix(&arena, 1, 1, 90);
+    // Child was already solved concurrently, while root's cell still looks wide.
+    arena.get(child).bound.update_lower(1.0, 1, 0, false);
+    arena.get(root).take_dirty();
+    {
+        let mut m = arena.get(root).matrix.get().unwrap().write().unwrap();
+        set_cell(&mut m, 0, 0, -1.0, 1.0);
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_interned(1.0, child, 0)]);
+        policy::refresh_axis_stats(&mut m);
+    }
+    let cfg = FrontierConfig {
+        selection_policy: SelectionPolicy::Joint,
+        ..FrontierConfig::default()
+    };
+    let mut scratch = FrontierScratch::new();
+    let mut path = Vec::new();
+    assert_eq!(
+        select_frontier_with_path(&arena, root, &cfg, &mut scratch, &mut path),
+        Some(FrontierAction::RefreshOnly { node: root })
+    );
+    assert!(arena.get(root).is_dirty());
+}

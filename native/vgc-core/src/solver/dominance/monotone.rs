@@ -4,6 +4,8 @@
 //! a masked persistent state. One-dimensional groups keep nodes sorted by HP
 //! coordinate, two-dimensional and ND groups keep Pareto frontiers.
 
+use std::sync::{Arc, RwLock};
+
 use smallvec::SmallVec;
 
 use crate::context::StaticContext;
@@ -70,7 +72,7 @@ impl MonotoneGroup {
 }
 
 pub(crate) struct MonotoneShardStore {
-    groups: ShardedMap<PersistentState, MonotoneGroup>,
+    groups: ShardedMap<PersistentState, Arc<RwLock<MonotoneGroup>>>,
 }
 
 pub(crate) fn signature(node: &SearchNode) -> Option<&MonotoneSignature> {
@@ -99,6 +101,26 @@ impl MonotoneShardStore {
         }
     }
 
+    #[inline]
+    fn get_group(&self, sig: &MonotoneSignature) -> Option<Arc<RwLock<MonotoneGroup>>> {
+        let map = self.groups.read_hash(sig.group_hash);
+        map.get(sig.group_hash, &sig.group_key).cloned()
+    }
+
+    fn get_or_create_group(&self, sig: &MonotoneSignature) -> Arc<RwLock<MonotoneGroup>> {
+        if let Some(group) = self.get_group(sig) {
+            return group;
+        }
+        let mut map = self.groups.write_hash(sig.group_hash);
+        map.get_or_insert_with(
+            sig.group_hash,
+            &sig.group_key,
+            || sig.group_key.clone(),
+            || Arc::new(RwLock::new(MonotoneGroup::new(sig.kind))),
+        )
+        .clone()
+    }
+
     /// Registers a node and pulls existing group bounds into it.
     pub(crate) fn register(
         &self,
@@ -110,23 +132,19 @@ impl MonotoneShardStore {
         let Some(sig) = signature(node) else {
             return false;
         };
-        let mut map = self.groups.write_hash(sig.group_hash);
-        let group = map.get_or_insert_with(
-            sig.group_hash,
-            &sig.group_key,
-            || sig.group_key.clone(),
-            || MonotoneGroup::new(sig.kind),
-        );
+        let group_arc = self.get_or_create_group(sig);
+        let mut group = group_arc.write().unwrap_or_else(|e| e.into_inner());
         if group.kind != sig.kind {
             return false;
         }
+        let _ = node.mono_group.set(Arc::clone(&group_arc));
         if group.nodes.iter().any(|entry| entry.id == node_id) {
             return false;
         }
         if !is_root(node_id, root_id) {
-            pull_initial(arena, node_id, sig, group);
+            pull_initial(arena, node_id, sig, &group);
         }
-        insert_node(node_id, sig, group);
+        insert_node(node_id, sig, &mut group);
         true
     }
 
@@ -148,12 +166,20 @@ impl MonotoneShardStore {
         if !can_lower && !can_upper {
             return Vec::new();
         }
+        let fetched;
+        let group_arc: &RwLock<MonotoneGroup> = match source.mono_group.get() {
+            Some(g) => g,
+            None => {
+                let Some(g) = self.get_group(sig) else {
+                    return Vec::new();
+                };
+                fetched = g;
+                &fetched
+            }
+        };
         if matches!(sig.kind, MonotoneKind::H1 | MonotoneKind::H2) {
-            let map = self.groups.read_hash(sig.group_hash);
-            let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
-                return Vec::new();
-            };
-            if group.kind != sig.kind {
+            let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
+            if group.kind != sig.kind || group.nodes.len() <= 1 {
                 return Vec::new();
             }
             let mut touched = Vec::new();
@@ -162,17 +188,37 @@ impl MonotoneShardStore {
                 source_id,
                 coord(sig),
                 (can_lower, can_upper),
-                group,
+                &group,
                 root_id,
                 out,
                 &mut touched,
             );
             return touched;
         }
-        let mut map = self.groups.write_hash(sig.group_hash);
-        let Some(group) = map.get_mut(sig.group_hash, &sig.group_key) else {
-            return Vec::new();
+        // Fast read-only dominance rejection avoids taking the group write lock
+        // when the source bound is already covered by the Pareto frontier.
+        let (try_lo, try_hi) = {
+            let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
+            if group.kind != sig.kind {
+                return Vec::new();
+            }
+            match sig.kind {
+                MonotoneKind::ND => {
+                    prop::would_insert_nd(&snap, &sig.vec, (can_lower, can_upper), &group)
+                }
+                MonotoneKind::TwoD => prop::would_insert_2d(
+                    &snap,
+                    (sig.h1.unwrap_or(0), sig.h2.unwrap_or(0)),
+                    (can_lower, can_upper),
+                    &group,
+                ),
+                MonotoneKind::H1 | MonotoneKind::H2 => unreachable!(),
+            }
         };
+        if !try_lo && !try_hi {
+            return Vec::new();
+        }
+        let mut group = group_arc.write().unwrap_or_else(|e| e.into_inner());
         if group.kind != sig.kind {
             return Vec::new();
         }
@@ -182,8 +228,8 @@ impl MonotoneShardStore {
                 arena,
                 source_id,
                 &sig.vec,
-                (can_lower, can_upper),
-                group,
+                (try_lo, try_hi),
+                &mut group,
                 root_id,
                 out,
                 &mut touched,
@@ -192,8 +238,8 @@ impl MonotoneShardStore {
                 arena,
                 source_id,
                 (sig.h1.unwrap_or(0), sig.h2.unwrap_or(0)),
-                (can_lower, can_upper),
-                group,
+                (try_lo, try_hi),
+                &mut group,
                 root_id,
                 out,
                 &mut touched,
@@ -216,20 +262,20 @@ impl MonotoneShardStore {
         let Some(sig) = analyzer.monotone_signature(ctx, snapshot) else {
             return;
         };
-        let map = self.groups.read_hash(sig.group_hash);
-        let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
+        let Some(group_arc) = self.get_group(&sig) else {
             return;
         };
+        let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
         if group.kind != sig.kind {
             return;
         }
         match sig.kind {
-            MonotoneKind::ND => query::query_nd(group, &sig.vec, bounds, req),
+            MonotoneKind::ND => query::query_nd(&group, &sig.vec, bounds, req),
             MonotoneKind::TwoD => {
-                query::query_2d(group, sig.h1.unwrap_or(0), sig.h2.unwrap_or(0), bounds, req)
+                query::query_2d(&group, sig.h1.unwrap_or(0), sig.h2.unwrap_or(0), bounds, req)
             }
             MonotoneKind::H1 | MonotoneKind::H2 => {
-                query::query_1d(arena, group, coord(&sig), bounds, req)
+                query::query_1d(arena, &group, coord(&sig), bounds, req)
             }
         }
         bounds.clamp();

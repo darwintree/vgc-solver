@@ -10,6 +10,7 @@
 //! - `register_node` subscribes before reading witnesses, and `propagate` writes
 //!   witnesses before notifying subscribers, guaranteeing zero missed wakeups.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use smallvec::SmallVec;
@@ -139,6 +140,7 @@ pub(crate) struct JointGroup {
     pub view: JointGroupView,
     pub witnesses: RwLock<JointWitnesses>,
     pub subscribers: Mutex<JointSubscribers>,
+    pub watcher_count: AtomicUsize,
 }
 
 impl JointGroup {
@@ -153,6 +155,7 @@ impl JointGroup {
             },
             witnesses: RwLock::new(JointWitnesses::default()),
             subscribers: Mutex::new(JointSubscribers::new(dims)),
+            watcher_count: AtomicUsize::new(0),
         }
     }
 }
@@ -238,6 +241,7 @@ impl JointShardStore {
         if group.view.sides.len() != sig.vec.len() {
             return false;
         }
+        let _ = node.joint_group.set(Arc::clone(&group));
         let is_root = Some(node_id) == root_id;
         if !is_root {
             let mut subs = group.subscribers.lock().unwrap_or_else(|e| e.into_inner());
@@ -345,11 +349,16 @@ impl JointShardStore {
             return false;
         }
         let group = self.get_or_create_group(sig);
-        if group.view.sides.len() != sig.vec.len() {
+        if group.view.sides.len() != sig.vec.len()
+            || group.watcher_count.load(Ordering::Relaxed) >= MAX_JOINT_LAZY_WATCHERS
+        {
             return false;
         }
         let mut subs = group.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         if subs.total_watchers() >= MAX_JOINT_LAZY_WATCHERS {
+            group
+                .watcher_count
+                .store(subs.total_watchers(), Ordering::Relaxed);
             return false;
         }
         let watcher = JointLazyWatcher {
@@ -389,6 +398,9 @@ impl JointShardStore {
                 subs.upper_watchers.push(watcher);
             }
         }
+        group
+            .watcher_count
+            .store(subs.total_watchers(), Ordering::Relaxed);
         true
     }
 
@@ -414,8 +426,16 @@ impl JointShardStore {
         if !can_lower && !can_upper {
             return Vec::new();
         }
-        let Some(group) = self.get_group(sig) else {
-            return Vec::new();
+        let fetched;
+        let group: &JointGroup = match source.joint_group.get() {
+            Some(g) => g,
+            None => {
+                let Some(g) = self.get_group(sig) else {
+                    return Vec::new();
+                };
+                fetched = g;
+                &fetched
+            }
         };
         let lower_cand = can_lower.then(|| JointWitness {
             vec: sig.vec.clone(),
@@ -514,6 +534,9 @@ impl JointShardStore {
                 );
             }
         }
+        group
+            .watcher_count
+            .store(subs.total_watchers(), Ordering::Relaxed);
         touched
     }
 

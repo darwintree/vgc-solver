@@ -1,8 +1,10 @@
 //! Cell bounds, expandability and virtual-loss score adjustment.
 
+use rustc_hash::FxHashSet;
+
 use crate::solver::arena::{
-    BoundedOutcome, CellConcurrency, ChunkedArena, NodeMatrix, CELL_EXPANDING, DEFAULT_LOWER,
-    DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
+    BoundedOutcome, CellConcurrency, ChunkedArena, NodeId, NodeMatrix, CELL_EXPANDING,
+    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
 };
 
 use super::FrontierConfig;
@@ -88,6 +90,7 @@ pub(crate) fn can_expand_cell(
     matrix: &NodeMatrix,
     i: usize,
     j: usize,
+    path: &FxHashSet<NodeId>,
 ) -> bool {
     let (lo, hi) = cell_bounds(matrix, i, j);
     if hi - lo <= 1e-9 {
@@ -107,14 +110,27 @@ pub(crate) fn can_expand_cell(
         if outcome.utility.is_some() {
             continue;
         }
-        if outcome.box_data.is_some() {
+        if let Some(box_data) = outcome.box_data.as_ref() {
             if box_live_gap(arena, outcome) <= 1e-9 {
                 continue;
             }
-            return true;
+            let lo_live = outcome
+                .child
+                .is_some_and(|id| !path.contains(&id) && arena.get(id).bound.read().width() > 1e-9)
+                || (outcome.child.is_none() && outcome.lazy_lower_snapshot.is_some());
+            let hi_live = outcome
+                .upper_child
+                .is_some_and(|id| !path.contains(&id) && arena.get(id).bound.read().width() > 1e-9)
+                || (outcome.upper_child.is_none() && outcome.lazy_upper_snapshot.is_some());
+            let splittable =
+                box_data.tail.is_some() || box_data.axes.iter().any(|a| a.entries.len() > 1);
+            if lo_live || hi_live || splittable {
+                return true;
+            }
+            continue;
         }
         if let Some(child_id) = outcome.child {
-            if arena.get(child_id).bound.read().width() > 1e-9 {
+            if !path.contains(&child_id) && arena.get(child_id).bound.read().width() > 1e-9 {
                 return true;
             }
         } else if outcome.lazy_snapshot.is_some() {

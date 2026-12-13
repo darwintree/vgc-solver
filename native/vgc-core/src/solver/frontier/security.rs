@@ -3,9 +3,11 @@
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use rustc_hash::FxHashSet;
+
 use crate::solver::arena::{
-    BoundSnapshot, CellConcurrency, ChunkedArena, NodeMatrix, CELL_EXPANDING, DEFAULT_LOWER,
-    DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON as TIE,
+    BoundSnapshot, CellConcurrency, ChunkedArena, NodeId, NodeMatrix, CELL_EXPANDING,
+    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON as TIE,
 };
 
 use super::joint;
@@ -224,6 +226,7 @@ impl<'a> Axis<'a> {
         config: &FrontierConfig,
         conc: Option<&CellConcurrency>,
         axis: usize,
+        path: &FxHashSet<NodeId>,
     ) -> Option<Candidate> {
         let matrix = self.matrix;
         let eps = if self.large { 1e-7 } else { TIE };
@@ -323,7 +326,7 @@ impl<'a> Axis<'a> {
                     (prev.score, tie_break(config, prev.i, prev.j)),
                 )
             });
-            if better && can_expand_cell(arena, matrix, i, j) {
+            if better && can_expand_cell(arena, matrix, i, j, path) {
                 best = Some(Candidate { i, j, score, gap });
                 best_endpoint = endpoint;
                 best_round = round;
@@ -390,7 +393,7 @@ pub(crate) fn choose(
     );
     let opt = axis.signed(axis.optimistic[a]);
     let chosen = if opt > axis.signed(axis.floor[a]) + TIE {
-        axis.response(arena, config, conc, a)
+        axis.response(arena, config, conc, a, &scratch.child_scratch.path)
     } else {
         None
     };
@@ -530,18 +533,19 @@ mod tests {
                 ..FrontierConfig::default()
             };
 
+            let empty = FxHashSet::default();
             let target = if lower { (0, 1) } else { (1, 0) };
-            let idle = axis.response(&arena, &cfg, Some(&conc), 0).unwrap();
+            let idle = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
             assert_eq!((idle.i, idle.j), target);
 
             {
                 let _busy = conc.enter_in_flight(target.0, target.1);
-                let diverted = axis.response(&arena, &cfg, Some(&conc), 0).unwrap();
+                let diverted = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
                 assert_ne!((diverted.i, diverted.j), target);
             }
 
             assert!(conc.try_claim_expand(target.0, target.1));
-            let diverted_expand = axis.response(&arena, &cfg, Some(&conc), 0).unwrap();
+            let diverted_expand = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
             assert_ne!((diverted_expand.i, diverted_expand.j), target);
         }
     }

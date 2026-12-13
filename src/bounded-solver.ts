@@ -1362,7 +1362,8 @@ class BoundedSearch {
         }
         if (sum < lowerSecurity) lowerSecurity = sum;
       }
-      const lowerValue = lowerSecurity - 1e-10;
+      const lowerSlack = sup1.length <= 1 ? 0 : 1e-12;
+      const lowerValue = lowerSecurity - lowerSlack;
       const boundedLower = Math.max(DEFAULT_LOWER, Math.min(DEFAULT_UPPER, lowerValue));
       if (boundedLower > node.lower + EPSILON) {
         let nextLowerDepth = 0;
@@ -1425,7 +1426,8 @@ class BoundedSearch {
         }
         if (sum > upperSecurity) upperSecurity = sum;
       }
-      const upperValue = upperSecurity + 1e-10;
+      const upperSlack = sup2.length <= 1 ? 0 : 1e-12;
+      const upperValue = upperSecurity + upperSlack;
       const boundedUpper = Math.max(DEFAULT_LOWER, Math.min(DEFAULT_UPPER, upperValue));
       if (boundedUpper < node.upper - EPSILON) {
         let nextUpperDepth = 0;

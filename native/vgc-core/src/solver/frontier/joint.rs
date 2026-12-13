@@ -1,7 +1,9 @@
 //! Joint (strategy-support) frontier selection.
 
+use rustc_hash::FxHashSet;
+
 use crate::solver::arena::{
-    CellConcurrency, ChunkedArena, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
+    CellConcurrency, ChunkedArena, NodeId, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
     FRONTIER_TIE_EPSILON,
 };
 
@@ -141,12 +143,13 @@ pub(crate) fn choose(
     if let Some(found) = unexpanded(config, matrix, m * n > 25, conc, &active) {
         return Some(found);
     }
-    if let Some(found) = choose_support(arena, config, matrix, conc, &active) {
+    let path = &scratch.child_scratch.path;
+    if let Some(found) = choose_support(arena, config, matrix, conc, &active, path) {
         if found.score > EPSILON {
             return Some(found);
         }
     }
-    widest_gap(arena, config, matrix, conc)
+    widest_gap(arena, config, matrix, conc, path)
 }
 
 fn active_pairs(
@@ -169,6 +172,7 @@ fn choose_support(
     matrix: &NodeMatrix,
     conc: Option<&CellConcurrency>,
     [rows, cols]: &[Support; 2],
+    path: &FxHashSet<NodeId>,
 ) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
     for &(i, rw) in rows {
@@ -189,7 +193,7 @@ fn choose_support(
                                     && prefers(matrix, config, i, j, *b))))
                 }
             };
-            if better && can_expand_cell(arena, matrix, i, j) {
+            if better && can_expand_cell(arena, matrix, i, j, path) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }
@@ -286,6 +290,7 @@ pub(crate) fn widest_gap(
     config: &FrontierConfig,
     matrix: &NodeMatrix,
     conc: Option<&CellConcurrency>,
+    path: &FxHashSet<NodeId>,
 ) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
     for i in 0..matrix.m {
@@ -303,7 +308,7 @@ pub(crate) fn widest_gap(
                         || ((score - b.score).abs() <= EPSILON && prefers(matrix, config, i, j, *b))
                 }
             };
-            if better && can_expand_cell(arena, matrix, i, j) {
+            if better && can_expand_cell(arena, matrix, i, j, path) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }

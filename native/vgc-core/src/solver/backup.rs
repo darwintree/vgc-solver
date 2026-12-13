@@ -333,7 +333,12 @@ fn solve_side(
         };
     }
 
-    let bounded = clamp_bound(security + [-1e-10, 1e-10][k]);
+    let slack = if scratch.sup_idx.len() <= 1 {
+        0.0
+    } else {
+        1e-12
+    };
+    let bounded = clamp_bound(security + if k == LOWER { -slack } else { slack });
     let candidate = Some((bounded, depth, faint, drain));
     if k == LOWER {
         node.bound.write_monotone(candidate, None, false);

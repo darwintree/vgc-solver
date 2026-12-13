@@ -579,6 +579,10 @@ fn search(
                 node
             }
             FrontierAction::RefreshOnly { node } => node,
+            FrontierAction::RefreshCell { node, i, j } => {
+                ops::mark_cell_dirty(solver, node, i, j);
+                node
+            }
         };
         backup_from(solver, &[node_id], &mut backup, false);
     }

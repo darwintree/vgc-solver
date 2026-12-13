@@ -515,6 +515,21 @@ pub fn split_outcome(
     true
 }
 
+/// Marks one cell's group dirty so backup refreshes stale concurrent child bounds.
+pub fn mark_cell_dirty(solver: &SharedSolver, node_id: NodeId, i: usize, j: usize) -> bool {
+    let node = solver.arena.get(node_id);
+    let Some(lock) = node.matrix.get() else {
+        return false;
+    };
+    let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
+    let Some(gid) = matrix.group_id(i, j) else {
+        return false;
+    };
+    matrix.mark_group_dirty(gid);
+    node.mark_dirty();
+    true
+}
+
 /// Bounds of a box corner: (value, faint_mask, used_drain), if present.
 fn corner_state(
     arena: &crate::solver::arena::ChunkedArena,

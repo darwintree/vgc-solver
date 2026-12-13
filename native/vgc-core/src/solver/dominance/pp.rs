@@ -4,6 +4,10 @@
 //! compatible when their PP vectors agree on every slot that is still above
 //! the finite-horizon threshold on both sides.
 
+use std::sync::{Arc, RwLock};
+
+use smallvec::SmallVec;
+
 use crate::context::StaticContext;
 use crate::solver::arena::{
     ChunkedArena, NodeId, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, MAX_PP_GROUP_NODES,
@@ -24,13 +28,19 @@ pub fn pp_vectors_compatible(a: &[u8], b: &[u8], threshold: u16) -> bool {
         .all(|(&x, &y)| x == y || (x as u16 > threshold && y as u16 > threshold))
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct PpNodeEntry {
+    pub id: NodeId,
+    pub pp: SmallVec<[u8; 24]>,
+}
+
 #[derive(Debug)]
 pub(crate) struct PpGroup {
-    pub nodes: Vec<NodeId>,
+    pub nodes: Vec<PpNodeEntry>,
 }
 
 pub(crate) struct PpShardStore {
-    groups: ShardedMap<PersistentState, PpGroup>,
+    groups: ShardedMap<PersistentState, Arc<RwLock<PpGroup>>>,
 }
 
 fn signature(node: &SearchNode) -> Option<&PpSignature> {
@@ -44,6 +54,26 @@ impl PpShardStore {
         }
     }
 
+    #[inline]
+    fn get_group(&self, sig: &PpSignature) -> Option<Arc<RwLock<PpGroup>>> {
+        let map = self.groups.read_hash(sig.group_hash);
+        map.get(sig.group_hash, &sig.group_key).cloned()
+    }
+
+    fn get_or_create_group(&self, sig: &PpSignature) -> Arc<RwLock<PpGroup>> {
+        if let Some(group) = self.get_group(sig) {
+            return group;
+        }
+        let mut map = self.groups.write_hash(sig.group_hash);
+        map.get_or_insert_with(
+            sig.group_hash,
+            &sig.group_key,
+            || sig.group_key.clone(),
+            || Arc::new(RwLock::new(PpGroup { nodes: Vec::new() })),
+        )
+        .clone()
+    }
+
     /// Registers a node and pulls compatible peer bounds into it.
     pub(crate) fn register(
         &self,
@@ -55,32 +85,25 @@ impl PpShardStore {
         let Some(sig) = signature(node) else {
             return false;
         };
-        let mut map = self.groups.write_hash(sig.group_hash);
-        let group = map.get_or_insert_with(
-            sig.group_hash,
-            &sig.group_key,
-            || sig.group_key.clone(),
-            || PpGroup { nodes: Vec::new() },
-        );
-        if group.nodes.contains(&node_id) {
+        let group_arc = self.get_or_create_group(sig);
+        let _ = node.pp_group.set(Arc::clone(&group_arc));
+        let mut group = group_arc.write().unwrap_or_else(|e| e.into_inner());
+        if group.nodes.iter().any(|e| e.id == node_id) {
             return false;
         }
         let before = node.bound.read();
         let lost = sig.max_pp_loss_per_turn as u16;
         let is_root = Some(node_id) == root_id;
-        for &peer_id in group.nodes.iter().filter(|_| !is_root) {
+        for entry in group.nodes.iter().filter(|_| !is_root) {
+            let peer_id = entry.id;
             if Some(peer_id) == root_id {
                 continue;
             }
-            let peer_node = arena.get(peer_id);
-            let Some(peer_sig) = signature(peer_node) else {
-                continue;
-            };
-            let peer = peer_node.bound.read();
+            let peer = arena.get(peer_id).bound.read();
             if peer.lower > before.lower + EPSILON
                 && peer.lower_depth > 0
                 && peer.lower_depth <= MAX_PP_PROP_DEPTH
-                && pp_vectors_compatible(&sig.pp, &peer_sig.pp, lost * peer.lower_depth)
+                && pp_vectors_compatible(&sig.pp, &entry.pp, lost * peer.lower_depth)
             {
                 node.bound.update_lower(
                     peer.lower,
@@ -92,7 +115,7 @@ impl PpShardStore {
             if peer.upper < before.upper - EPSILON
                 && peer.upper_depth > 0
                 && peer.upper_depth <= MAX_PP_PROP_DEPTH
-                && pp_vectors_compatible(&sig.pp, &peer_sig.pp, lost * peer.upper_depth)
+                && pp_vectors_compatible(&sig.pp, &entry.pp, lost * peer.upper_depth)
             {
                 node.bound.update_upper(
                     peer.upper,
@@ -103,7 +126,10 @@ impl PpShardStore {
             }
         }
         if group.nodes.len() < MAX_PP_GROUP_NODES {
-            group.nodes.push(node_id);
+            group.nodes.push(PpNodeEntry {
+                id: node_id,
+                pp: sig.pp.clone(),
+            });
         }
         true
     }
@@ -130,27 +156,36 @@ impl PpShardStore {
         if !can_lower && !can_upper {
             return Vec::new();
         }
+        let fetched;
+        let group_arc: &RwLock<PpGroup> = match source.pp_group.get() {
+            Some(g) => g,
+            None => {
+                let Some(g) = self.get_group(sig) else {
+                    return Vec::new();
+                };
+                fetched = g;
+                &fetched
+            }
+        };
         let lost = sig.max_pp_loss_per_turn as u16;
         let lower_thr = lost * snap.lower_depth;
         let upper_thr = lost * snap.upper_depth;
-        let map = self.groups.read_hash(sig.group_hash);
-        let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
+        let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
+        if group.nodes.len() <= 1 {
             return Vec::new();
-        };
+        }
         let mut touched = Vec::new();
-        for &peer_id in &group.nodes {
+        for entry in &group.nodes {
+            let peer_id = entry.id;
             if peer_id == source_id || Some(peer_id) == root_id {
                 continue;
             }
             let peer_node = arena.get(peer_id);
-            let Some(peer_sig) = signature(peer_node) else {
-                continue;
-            };
             let peer = peer_node.bound.read();
             let mut hit = false;
             if can_lower
                 && peer.lower < snap.lower - EPSILON
-                && pp_vectors_compatible(&sig.pp, &peer_sig.pp, lower_thr)
+                && pp_vectors_compatible(&sig.pp, &entry.pp, lower_thr)
                 && peer_node
                     .bound
                     .update_lower(
@@ -166,7 +201,7 @@ impl PpShardStore {
             }
             if can_upper
                 && peer.upper > snap.upper + EPSILON
-                && pp_vectors_compatible(&sig.pp, &peer_sig.pp, upper_thr)
+                && pp_vectors_compatible(&sig.pp, &entry.pp, upper_thr)
                 && peer_node
                     .bound
                     .update_upper(
@@ -202,17 +237,13 @@ impl PpShardStore {
             return;
         };
         let (lo_faint, lo_drain, hi_faint, hi_drain) = req;
-        let map = self.groups.read_hash(sig.group_hash);
-        let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
+        let Some(group_arc) = self.get_group(&sig) else {
             return;
         };
-        for &peer_id in &group.nodes {
-            let peer_node = arena.get(peer_id);
-            let Some(peer_sig) = signature(peer_node) else {
-                continue;
-            };
-            let peer = peer_node.bound.read();
-            let lost = sig.max_pp_loss_per_turn as u16;
+        let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
+        let lost = sig.max_pp_loss_per_turn as u16;
+        for entry in &group.nodes {
+            let peer = arena.get(entry.id).bound.read();
             if peer.lower > bounds.lower + EPSILON
                 && peer.lower_depth > 0
                 && peer.lower_depth <= MAX_PP_PROP_DEPTH
@@ -222,7 +253,7 @@ impl PpShardStore {
                     lo_faint,
                     lo_drain,
                 )
-                && pp_vectors_compatible(&sig.pp, &peer_sig.pp, lost * peer.lower_depth)
+                && pp_vectors_compatible(&sig.pp, &entry.pp, lost * peer.lower_depth)
             {
                 bounds.lower = peer.lower.min(bounds.upper);
                 bounds.lower_depth = peer.lower_depth;
@@ -238,7 +269,7 @@ impl PpShardStore {
                     hi_faint,
                     hi_drain,
                 )
-                && pp_vectors_compatible(&sig.pp, &peer_sig.pp, lost * peer.upper_depth)
+                && pp_vectors_compatible(&sig.pp, &entry.pp, lost * peer.upper_depth)
             {
                 bounds.upper = peer.upper.max(bounds.lower);
                 bounds.upper_depth = peer.upper_depth;

@@ -11,7 +11,7 @@ use crate::solver::signatures::SplitTarget;
 
 use super::joint;
 use super::policy::{choose_direction, refresh_axis_stats};
-use super::scan::{box_live_gap, cell_bounds, is_unexpanded};
+use super::scan::{box_live_gap, can_expand_cell, cell_bounds, is_unexpanded};
 use super::security;
 use super::{Candidate, FrontierAction, FrontierConfig, FrontierScratch, Next, SelectionPolicy};
 
@@ -116,7 +116,49 @@ pub(super) fn plan_node(
         .or_else(|| joint::choose(arena, config, &matrix, conc, scratch))
     } else {
         joint::choose(arena, config, &matrix, conc, scratch)
-    }?;
+    };
+    let Some(cand) = cand else {
+        if bound.width() > 1e-9 {
+            // Every cell returned `can_expand_cell == false` while this node's
+            // bound is still wide: check for stale cached groups whose children
+            // were already solved concurrently, and refresh them directly.
+            let empty = FxHashSet::default();
+            let stale: smallvec::SmallVec<[crate::solver::arena::CellGroupId; 8]> = matrix
+                .groups
+                .iter()
+                .enumerate()
+                .filter_map(|(gid, g)| {
+                    let outcomes = g.outcomes.as_ref()?;
+                    let threshold = (outcomes.len() as f64 + 1.0) * 1e-8;
+                    let c = g.coords.first()?;
+                    (g.upper - g.lower > threshold
+                        && !can_expand_cell(arena, &matrix, c.i as usize, c.j as usize, &empty))
+                    .then_some(gid as crate::solver::arena::CellGroupId)
+                })
+                .collect();
+            if !stale.is_empty() {
+                drop(matrix);
+                let mut w = guard.write().unwrap_or_else(|e| e.into_inner());
+                for gid in stale {
+                    w.mark_group_dirty(gid);
+                }
+                cur.mark_dirty();
+                return Some(Next::Action(FrontierAction::RefreshOnly { node: cur_id }));
+            }
+        }
+        if !at_root {
+            if let Some(&(parent, pi, pj)) = path_out.last() {
+                if cur.bound.read().width() <= 1e-9 || arena.get(parent).is_dirty() {
+                    return Some(Next::Action(FrontierAction::RefreshCell {
+                        node: parent,
+                        i: pi,
+                        j: pj,
+                    }));
+                }
+            }
+        }
+        return None;
+    };
     if cand.gap <= 1e-9 {
         return None;
     }
@@ -254,7 +296,19 @@ pub(super) fn plan_node(
             }
             Some(Next::Descend(node_id))
         }
-        ChildSelection::None { .. } => None,
+        ChildSelection::None { .. } => {
+            let empty = FxHashSet::default();
+            if !scratch.child_scratch.limit_reached
+                && !can_expand_cell(arena, &matrix, cand.i, cand.j, &empty)
+            {
+                return Some(Next::Action(FrontierAction::RefreshCell {
+                    node: cur_id,
+                    i: cand.i,
+                    j: cand.j,
+                }));
+            }
+            None
+        }
     }
 }
 
@@ -338,6 +392,8 @@ pub(crate) fn find_any_frontier(
     path.clear();
     let mut stack = vec![root_id];
     let mut seen: FxHashSet<NodeId> = FxHashSet::default();
+    let mut deferred_split: Option<(NodeId, usize, usize, crate::solver::arena::CellGroupId, usize)> =
+        None;
     while let Some(id) = stack.pop() {
         if !seen.insert(id) {
             continue;
@@ -420,22 +476,22 @@ pub(crate) fn find_any_frontier(
                                 kind: 2,
                             });
                         }
-                        if outcome.box_data.as_ref().is_some_and(|b| {
-                            b.tail.is_some() || b.axes.iter().any(|a| a.entries.len() > 1)
-                        }) {
-                            path.push((id, i, j));
-                            return Some(FrontierAction::SplitOutcome {
-                                node: id,
-                                group_id: gid,
-                                outcome_idx: k,
-                                target: SplitTarget::Any,
-                            });
-                        }
                         if let Some(child) = outcome.child {
-                            stack.push(child);
+                            if arena.get(child).bound.read().width() > 1e-9 {
+                                stack.push(child);
+                            }
                         }
                         if let Some(upper) = outcome.upper_child {
-                            stack.push(upper);
+                            if arena.get(upper).bound.read().width() > 1e-9 {
+                                stack.push(upper);
+                            }
+                        }
+                        if deferred_split.is_none()
+                            && outcome.box_data.as_ref().is_some_and(|b| {
+                                b.tail.is_some() || b.axes.iter().any(|a| a.entries.len() > 1)
+                            })
+                        {
+                            deferred_split = Some((id, i, j, gid, k));
                         }
                         continue;
                     }
@@ -459,6 +515,15 @@ pub(crate) fn find_any_frontier(
                 }
             }
         }
+    }
+    if let Some((id, i, j, gid, k)) = deferred_split {
+        path.push((id, i, j));
+        return Some(FrontierAction::SplitOutcome {
+            node: id,
+            group_id: gid,
+            outcome_idx: k,
+            target: SplitTarget::Any,
+        });
     }
     None
 }

@@ -2,7 +2,7 @@
 //! only touches peer `SeqlockBound` leaves and OnceLock signatures.
 
 use crate::solver::arena::{
-    ChunkedArena, NodeId, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, MAX_ND_FRONTIER,
+    BoundSnapshot, ChunkedArena, NodeId, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, MAX_ND_FRONTIER,
 };
 use crate::solver::signatures::{MonotoneKind, MonotoneSignature};
 
@@ -103,6 +103,35 @@ pub(super) fn propagate_1d(
             }
         }
     }
+}
+
+pub(super) fn would_insert_2d(
+    source: &BoundSnapshot,
+    hp: (i16, i16),
+    flags: (bool, bool),
+    group: &MonotoneGroup,
+) -> (bool, bool) {
+    let (h1, h2) = hp;
+    let (can_lower, can_upper) = flags;
+    let try_lo = can_lower
+        && !group.lower_frontier.iter().any(|f| {
+            f.h1 <= h1
+                && f.h2 >= h2
+                && f.val >= source.lower - EPSILON
+                && f.depth <= source.lower_depth
+                && (f.faint_mask & !source.lower_faint_mask) == 0
+                && (!f.used_drain || source.lower_used_drain)
+        });
+    let try_hi = can_upper
+        && !group.upper_frontier.iter().any(|f| {
+            f.h1 >= h1
+                && f.h2 <= h2
+                && f.val <= source.upper + EPSILON
+                && f.depth <= source.upper_depth
+                && (f.faint_mask & !source.upper_faint_mask) == 0
+                && (!f.used_drain || source.upper_used_drain)
+        });
+    (try_lo, try_hi)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -233,6 +262,32 @@ pub(super) fn propagate_2d(
             }
         }
     }
+}
+
+pub(super) fn would_insert_nd(
+    source: &BoundSnapshot,
+    vec: &[i16],
+    flags: (bool, bool),
+    group: &MonotoneGroup,
+) -> (bool, bool) {
+    let (can_lower, can_upper) = flags;
+    let try_lo = can_lower
+        && !group.lower_frontier_nd.iter().any(|f| {
+            f.val >= source.lower - EPSILON
+                && f.depth <= source.lower_depth
+                && (f.faint_mask & !source.lower_faint_mask) == 0
+                && (!f.used_drain || source.lower_used_drain)
+                && vec_dominates(vec, &f.vec)
+        });
+    let try_hi = can_upper
+        && !group.upper_frontier_nd.iter().any(|f| {
+            f.val <= source.upper + EPSILON
+                && f.depth <= source.upper_depth
+                && (f.faint_mask & !source.upper_faint_mask) == 0
+                && (!f.used_drain || source.upper_used_drain)
+                && vec_dominates(&f.vec, vec)
+        });
+    (try_lo, try_hi)
 }
 
 #[allow(clippy::too_many_arguments)]

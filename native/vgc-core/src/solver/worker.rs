@@ -115,6 +115,7 @@ fn worker_loop(
     let mut last_root = solver.root_bound();
     let mut last_progress = global_progress(solver);
     let mut repeats = 0u32;
+    let mut consecutive_none = 0u32;
     let mut repeat_start = Instant::now();
 
     loop {
@@ -127,9 +128,27 @@ fn worker_loop(
             backup_from(solver, &[root_id], &mut backup, false);
         }
 
-        let action =
-            select_frontier_with_path(&solver.arena, root_id, &config, &mut frontier, &mut path)
-                .or_else(|| scan_with_path(&solver.arena, root_id, &mut path));
+        let selected =
+            select_frontier_with_path(&solver.arena, root_id, &config, &mut frontier, &mut path);
+        let action = if let Some(act) = selected {
+            consecutive_none = 0;
+            Some(act)
+        } else {
+            consecutive_none += 1;
+            // Under multi-threaded search, a single None during descent usually
+            // means a sibling just solved a leaf before its parent refreshed.
+            // Retry the primary frontier (flushing a dirty root if needed)
+            // before falling back to the unguided graph scan.
+            if consecutive_none < 3 {
+                if solver.arena.get(root_id).is_dirty() {
+                    backup_from(solver, &[root_id], &mut backup, true);
+                } else {
+                    std::thread::yield_now();
+                }
+                continue;
+            }
+            scan_with_path(&solver.arena, root_id, &mut path)
+        };
 
         let Some(action) = action else {
             // No visible frontier. Step aside so siblings still in flight can
@@ -172,9 +191,12 @@ fn worker_loop(
 
         let (node_id, did_work) = execute_action(solver, action, &path, &mut turn, &mut backup);
         if did_work {
-            // RefreshOnly already observed dirty groups. Wait for their
-            // publisher instead of selecting the same pending refresh again.
-            let coalesce = !matches!(action, FrontierAction::RefreshOnly { .. });
+            // RefreshOnly / RefreshCell already observed dirty groups. Wait for
+            // their publisher instead of selecting the same pending refresh again.
+            let coalesce = !matches!(
+                action,
+                FrontierAction::RefreshOnly { .. } | FrontierAction::RefreshCell { .. }
+            );
             backup_from(solver, &[node_id], &mut backup, coalesce);
         } else {
             std::thread::yield_now();
@@ -244,6 +266,9 @@ fn execute_action(
                 ops::materialize_lazy(solver, node, group_id, outcome_idx, kind, backup),
             ),
             FrontierAction::RefreshOnly { node } => (node, true),
+            FrontierAction::RefreshCell { node, i, j } => {
+                (node, ops::mark_cell_dirty(solver, node, i, j))
+            }
         };
         // Guards are released here, before any backup pass takes a lock.
         drop(guards);

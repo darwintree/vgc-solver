@@ -85,6 +85,11 @@ pub enum FrontierAction {
     RefreshOnly {
         node: NodeId,
     },
+    RefreshCell {
+        node: NodeId,
+        i: usize,
+        j: usize,
+    },
 }
 
 /// Caller-owned scratch for repeated frontier passes.
@@ -174,6 +179,16 @@ fn traverse(
     loop {
         let cur = arena.get(cur_id);
         if cur.terminal.is_some() {
+            return None;
+        }
+        if cur_id != root_id && cur.bound.read().width() <= 1e-9 {
+            if let Some(&(parent, pi, pj)) = path_out.last() {
+                return Some(FrontierAction::RefreshCell {
+                    node: parent,
+                    i: pi,
+                    j: pj,
+                });
+            }
             return None;
         }
         if !cur.is_initialized() {
