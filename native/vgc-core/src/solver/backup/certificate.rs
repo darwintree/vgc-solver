@@ -1,7 +1,7 @@
 //! L4 best-response checks. The row minima and column maxima are rebuilt for
 //! every touched axis, including every coordinate of a folded group.
 
-use crate::solver::arena::EPSILON;
+use crate::solver::arena::{SparseSupport, EPSILON};
 use crate::solver::matrix::MatrixSolution;
 use smallvec::SmallVec;
 
@@ -31,6 +31,44 @@ fn support(weights: &[f64], size: usize) -> Option<Support> {
 /// and strictly-better payoffs in `[v - EPSILON, v)` no longer defeat reuse.
 const CERT_ROUND_EPS: f64 = 1e-13;
 
+#[inline]
+fn all_rows_ok(v: f64, y: &[(usize, f64)], data: &[f64], m: usize, n: usize) -> bool {
+    (0..m).all(|i| {
+        let row = &data[i * n..(i + 1) * n];
+        let payoff: f64 = y.iter().map(|&(j, w)| row[j] * w).sum();
+        payoff <= v + CERT_ROUND_EPS
+    })
+}
+
+#[inline]
+fn all_cols_ok(v: f64, x: &[(usize, f64)], data: &[f64], n: usize) -> bool {
+    (0..n).all(|j| {
+        let payoff: f64 = x.iter().map(|&(i, w)| data[i * n + j] * w).sum();
+        payoff >= v - CERT_ROUND_EPS
+    })
+}
+
+/// Extracts and certifies the sparse positive support of a fresh solution once.
+pub(super) fn build_support(
+    solution: &MatrixSolution,
+    data: &[f64],
+    row_mins: &[f64],
+    col_maxs: &[f64],
+) -> Option<SparseSupport> {
+    let (m, n) = (row_mins.len(), col_maxs.len());
+    let p1 = support(&solution.p1, m)?;
+    let p2 = support(&solution.p2, n)?;
+    let v = solution.value;
+    let cert_tight = if !v.is_finite() {
+        false
+    } else if let ([(i, 1.0)], [(j, 1.0)]) = (&p1[..], &p2[..]) {
+        row_mins[*i] == v && col_maxs[*j] == v
+    } else {
+        all_rows_ok(v, &p2, data, m, n) && all_cols_ok(v, &p1, data, n)
+    };
+    Some(SparseSupport { p1, p2, cert_tight })
+}
+
 /// Reuse only at the same value (up to `CERT_ROUND_EPS` dot-product rounding).
 /// A hit publishes no new bound or provenance; soundness is preserved by L4/L5.
 pub(super) fn reusable(
@@ -52,13 +90,71 @@ pub(super) fn reusable(
     }
     // Include even tiny positive weights. Off-support actions can become
     // profitable deviations, so both scans cover the full opponent axis.
-    (0..m).all(|i| {
-        let payoff: f64 = y.iter().map(|&(j, w)| data[i * n + j] * w).sum();
-        payoff <= v + CERT_ROUND_EPS
-    }) && (0..n).all(|j| {
-        let payoff: f64 = x.iter().map(|&(i, w)| data[i * n + j] * w).sum();
-        payoff >= v - CERT_ROUND_EPS
-    })
+    all_rows_ok(v, &y, data, m, n) && all_cols_ok(v, &x, data, n)
+}
+
+/// Incremental monotone certificate check using cached sparse supports.
+///
+/// For `k == 0` (LOWER), entries only increase (`new_lo > old_lo`), so
+/// `(x^T data)_j >= v - CERT_ROUND_EPS` is preserved automatically for all `j`,
+/// and `(data y)_i <= v + CERT_ROUND_EPS` can only fail on rows `i` touched at
+/// some `j in supp(y)`. Symmetrically for `k == 1` (UPPER), entries only
+/// decrease so only cols `j` touched at some `i in supp(x)` can fail.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reusable_incremental(
+    k: usize,
+    solution: &MatrixSolution,
+    sup: &SparseSupport,
+    data: &[f64],
+    row_mins: &[f64],
+    col_maxs: &[f64],
+    changed: &[(u16, u16)],
+    non_monotone: bool,
+) -> bool {
+    let v = solution.value;
+    if !v.is_finite() {
+        return false;
+    }
+    let (m, n) = (row_mins.len(), col_maxs.len());
+    if let ([(i, 1.0)], [(j, 1.0)]) = (&sup.p1[..], &sup.p2[..]) {
+        return row_mins[*i] == v && col_maxs[*j] == v;
+    }
+    if !sup.cert_tight || non_monotone {
+        return all_rows_ok(v, &sup.p2, data, m, n) && all_cols_ok(v, &sup.p1, data, n);
+    }
+    if changed.is_empty() {
+        return true;
+    }
+    if k == 0 {
+        for &(ci, cj) in changed {
+            let j = cj as usize;
+            if sup.p2.iter().any(|&(col, _)| col == j) {
+                let i = ci as usize;
+                let row = &data[i * n..(i + 1) * n];
+                let payoff: f64 = sup.p2.iter().map(|&(col, w)| row[col] * w).sum();
+                if payoff > v + CERT_ROUND_EPS {
+                    return false;
+                }
+            }
+        }
+        true
+    } else {
+        for &(ci, cj) in changed {
+            let i = ci as usize;
+            if sup.p1.iter().any(|&(row, _)| row == i) {
+                let j = cj as usize;
+                let payoff: f64 = sup
+                    .p1
+                    .iter()
+                    .map(|&(row, w)| data[row * n + j] * w)
+                    .sum();
+                if payoff < v - CERT_ROUND_EPS {
+                    return false;
+                }
+            }
+        }
+        true
+    }
 }
 
 /// A new pure saddle needs no LP either. The two extrema must coincide
@@ -124,5 +220,85 @@ mod tests {
         // Real EPSILON-level shift invalidates reuse.
         let shifted = [1.0 + 3.0 * EPSILON, 0.0, 0.0, 0.5];
         assert!(!reusable(&s, &shifted, &[0.0, 0.0], &[1.0, 0.5]));
+    }
+
+    #[test]
+    fn incremental_reusable_matches_full_check_on_monotone_updates() {
+        let s = MatrixSolution {
+            value: 0.0,
+            p1: vec![0.5, 0.5, 0.0],
+            p2: vec![0.5, 0.5, 0.0],
+        };
+        let mut a = [1., -1., 0.25, -1., 1., 0.25, -0.25, -0.25, 0.];
+        let sup = build_support(&s, &a, &[-1.0; 3], &[1.0; 3]).unwrap();
+        assert!(sup.cert_tight);
+
+        // LOWER (k = 0): raising an off-support column (j = 2) keeps certificate valid.
+        a[8] = 1.0;
+        assert!(reusable_incremental(
+            0,
+            &s,
+            &sup,
+            &a,
+            &[-1.0; 3],
+            &[1.0; 3],
+            &[(2, 2)],
+            false
+        ));
+        assert!(reusable(&s, &a, &[-1.0; 3], &[1.0; 3]));
+
+        // LOWER (k = 0): raising (2, 0) on support col 0 within v stays valid,
+        // raising (2, 1) above v invalidates just like full check.
+        a[6] = 0.2;
+        assert!(reusable_incremental(
+            0,
+            &s,
+            &sup,
+            &a,
+            &[-1.0; 3],
+            &[1.0; 3],
+            &[(2, 0)],
+            false
+        ));
+        a[7] = -0.2 + EPSILON;
+        assert!(!reusable_incremental(
+            0,
+            &s,
+            &sup,
+            &a,
+            &[-1.0; 3],
+            &[1.0; 3],
+            &[(2, 1)],
+            false
+        ));
+        assert!(!reusable(&s, &a, &[-1.0; 3], &[1.0; 3]));
+
+        // UPPER (k = 1): lowering off-support row (i = 2) keeps certificate valid,
+        // lowering (1, 2) on support row 1 below v invalidates.
+        let mut u = [1., -1., 0.25, -1., 1., 0.25, -0.25, -0.25, 0.];
+        let usup = build_support(&s, &u, &[-1.0; 3], &[1.0; 3]).unwrap();
+        u[8] = -1.0;
+        assert!(reusable_incremental(
+            1,
+            &s,
+            &usup,
+            &u,
+            &[-1.0; 3],
+            &[1.0; 3],
+            &[(2, 2)],
+            false
+        ));
+        u[5] = -0.25 - EPSILON;
+        assert!(!reusable_incremental(
+            1,
+            &s,
+            &usup,
+            &u,
+            &[-1.0; 3],
+            &[1.0; 3],
+            &[(1, 2)],
+            false
+        ));
+        assert!(!reusable(&s, &u, &[-1.0; 3], &[1.0; 3]));
     }
 }

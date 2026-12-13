@@ -3,9 +3,10 @@
 use rustc_hash::FxHashSet;
 
 use crate::solver::arena::{
-    CellConcurrency, ChunkedArena, NodeId, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
-    FRONTIER_TIE_EPSILON,
+    CellConcurrency, ChunkedArena, NodeId, NodeMatrix, SparseSupport, DEFAULT_LOWER, DEFAULT_UPPER,
+    EPSILON, FRONTIER_TIE_EPSILON,
 };
+use crate::solver::matrix::MatrixSolution;
 
 use super::scan::{adjust_score, can_expand_cell, cell_bounds, is_unexpanded, tie_break};
 use super::{Candidate, FrontierConfig, FrontierScratch};
@@ -14,6 +15,21 @@ use super::{Candidate, FrontierConfig, FrontierScratch};
 // uses this cutoff; the LP certificate still sees every positive weight.
 type Support = smallvec::SmallVec<[(usize, f64); 4]>;
 
+enum SupportRef<'a> {
+    Borrowed(&'a [(usize, f64)]),
+    Owned(Support),
+}
+
+impl SupportRef<'_> {
+    #[inline]
+    fn as_slice(&self) -> &[(usize, f64)] {
+        match self {
+            Self::Borrowed(s) => s,
+            Self::Owned(v) => v.as_slice(),
+        }
+    }
+}
+
 fn support(weights: &[f64]) -> Support {
     weights
         .iter()
@@ -21,6 +37,24 @@ fn support(weights: &[f64]) -> Support {
         .enumerate()
         .filter(|&(_, w)| w > 1e-15)
         .collect()
+}
+
+fn cached_or_scan<'a>(
+    sol: Option<&'a MatrixSolution>,
+    cached: Option<&'a SparseSupport>,
+    is_p1: bool,
+    limit: usize,
+) -> SupportRef<'a> {
+    if let Some(sup) = cached {
+        return SupportRef::Borrowed(if is_p1 { &sup.p1 } else { &sup.p2 });
+    }
+    match sol {
+        Some(s) => {
+            let weights = if is_p1 { &s.p1 } else { &s.p2 };
+            SupportRef::Owned(support(&weights[..weights.len().min(limit)]))
+        }
+        None => SupportRef::Borrowed(&[]),
+    }
 }
 
 fn prefers(
@@ -39,6 +73,99 @@ fn prefers(
     tie_break(config, i, j) > tie_break(config, prev.i, prev.j)
 }
 
+fn strategy_sides(config: &FrontierConfig, matrix: &NodeMatrix) -> (bool, bool) {
+    let m = matrix.m;
+    let n = matrix.n;
+    let is_large = m * n > 25;
+    let clean = matrix.flat_synced && matrix.dirty_groups.is_empty() && !matrix.full_refresh_needed;
+    let upper_val = matrix
+        .upper_solution
+        .as_ref()
+        .map_or(DEFAULT_UPPER, |s| s.value);
+    let lower_val = matrix
+        .lower_solution
+        .as_ref()
+        .map_or(DEFAULT_LOWER, |s| s.value);
+    let flat_upper = upper_val >= DEFAULT_UPPER - EPSILON;
+    let flat_lower = lower_val <= DEFAULT_LOWER + EPSILON;
+
+    let mut use_lower_p1 = false;
+    if flat_upper && !flat_lower && matrix.lower_solution.is_some() {
+        let active_ref = cached_or_scan(
+            matrix.lower_solution.as_ref(),
+            matrix.lower_support.as_ref(),
+            true,
+            m,
+        );
+        let active = active_ref.as_slice();
+        let min_opt_ev = if clean && active.len() == 1 && active[0].1 > 1e-15 {
+            active[0].1 * matrix.row_opt_floor[active[0].0]
+        } else {
+            let mut min_ev = f64::INFINITY;
+            for j in 0..n {
+                let mut ev = 0.0;
+                for &(i, w) in active {
+                    if w > 1e-15 {
+                        let hi = if clean {
+                            matrix.upper_matrix[i * n + j]
+                        } else {
+                            cell_bounds(matrix, i, j).1
+                        };
+                        ev += w * hi;
+                    }
+                }
+                if ev < min_ev {
+                    min_ev = ev;
+                }
+            }
+            min_ev
+        };
+        let close_target = upper_val - config.scheduler_width.max(EPSILON);
+        let tighten_floor = lower_val + (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON);
+        use_lower_p1 = min_opt_ev >= upper_val - EPSILON
+            || (is_large && (min_opt_ev >= close_target || min_opt_ev > tighten_floor));
+    }
+
+    let mut use_upper_p2 = false;
+    if flat_lower && !flat_upper && matrix.upper_solution.is_some() {
+        let active_ref = cached_or_scan(
+            matrix.upper_solution.as_ref(),
+            matrix.upper_support.as_ref(),
+            false,
+            n,
+        );
+        let active = active_ref.as_slice();
+        let max_opt_ev = if clean && active.len() == 1 && active[0].1 > 1e-15 {
+            active[0].1 * matrix.col_opt_ceil[active[0].0]
+        } else {
+            let mut max_ev = f64::NEG_INFINITY;
+            for i in 0..m {
+                let mut ev = 0.0;
+                let row_off = i * n;
+                for &(j, w) in active {
+                    if w > 1e-15 {
+                        let lo = if clean {
+                            matrix.lower_matrix[row_off + j]
+                        } else {
+                            cell_bounds(matrix, i, j).0
+                        };
+                        ev += lo * w;
+                    }
+                }
+                if ev > max_ev {
+                    max_ev = ev;
+                }
+            }
+            max_ev
+        };
+        let close_target = lower_val + config.scheduler_width.max(EPSILON);
+        let tighten_ceil = upper_val - (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON);
+        use_upper_p2 = max_opt_ev <= lower_val + EPSILON
+            || (is_large && (max_opt_ev <= close_target || max_opt_ev < tighten_ceil));
+    }
+    (use_lower_p1, use_upper_p2)
+}
+
 /// Per-node joint strategies matching `src/bounded/frontier-selector.ts` lines 242-295:
 /// normally `row = upper_solution.p1` (optimistic P1) and `col = lower_solution.p2`
 /// (pessimistic P2), switching to `lower_solution.p1` / `upper_solution.p2` under
@@ -54,63 +181,7 @@ pub(crate) fn node_strategies<'a>(
             scratch.col_strategy.as_deref(),
         );
     }
-    let m = matrix.m;
-    let n = matrix.n;
-    let is_large = m * n > 25;
-    let upper_val = matrix
-        .upper_solution
-        .as_ref()
-        .map_or(DEFAULT_UPPER, |s| s.value);
-    let lower_val = matrix
-        .lower_solution
-        .as_ref()
-        .map_or(DEFAULT_LOWER, |s| s.value);
-    let flat_upper = upper_val >= DEFAULT_UPPER - EPSILON;
-    let flat_lower = lower_val <= DEFAULT_LOWER + EPSILON;
-
-    let mut use_lower_p1 = false;
-    if flat_upper && !flat_lower {
-        if let Some(ls) = &matrix.lower_solution {
-            let active = support(&ls.p1);
-            let mut min_opt_ev = f64::INFINITY;
-            for j in 0..n {
-                let mut ev = 0.0;
-                for &(i, w) in &active {
-                    ev += w * cell_bounds(matrix, i, j).1;
-                }
-                if ev < min_opt_ev {
-                    min_opt_ev = ev;
-                }
-            }
-            let close_target = upper_val - config.scheduler_width.max(EPSILON);
-            let tighten_floor =
-                lower_val + (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON);
-            use_lower_p1 = min_opt_ev >= upper_val - EPSILON
-                || (is_large && (min_opt_ev >= close_target || min_opt_ev > tighten_floor));
-        }
-    }
-
-    let mut use_upper_p2 = false;
-    if flat_lower && !flat_upper {
-        if let Some(us) = &matrix.upper_solution {
-            let active = support(&us.p2);
-            let mut max_opt_ev = f64::NEG_INFINITY;
-            for i in 0..m {
-                let mut ev = 0.0;
-                for &(j, w) in &active {
-                    ev += cell_bounds(matrix, i, j).0 * w;
-                }
-                if ev > max_opt_ev {
-                    max_opt_ev = ev;
-                }
-            }
-            let close_target = lower_val + config.scheduler_width.max(EPSILON);
-            let tighten_ceil = upper_val - (config.scheduler_width * 0.5).max(FRONTIER_TIE_EPSILON);
-            use_upper_p2 = max_opt_ev <= lower_val + EPSILON
-                || (is_large && (max_opt_ev <= close_target || max_opt_ev < tighten_ceil));
-        }
-    }
-
+    let (use_lower_p1, use_upper_p2) = strategy_sides(config, matrix);
     let row = if use_lower_p1 {
         matrix.lower_solution.as_ref().map(|s| s.p1.as_slice())
     } else {
@@ -140,11 +211,12 @@ pub(crate) fn choose(
     // One strategy selection per locked visit, even when all supported
     // cells are populated and the next action must descend.
     let active = active_pairs(config, matrix, scratch);
-    if let Some(found) = unexpanded(config, matrix, m * n > 25, conc, &active) {
+    let active_slices = [active[0].as_slice(), active[1].as_slice()];
+    if let Some(found) = unexpanded(config, matrix, m * n > 25, conc, &active_slices) {
         return Some(found);
     }
     let path = &scratch.child_scratch.path;
-    if let Some(found) = choose_support(arena, config, matrix, conc, &active, path) {
+    if let Some(found) = choose_support(arena, config, matrix, conc, &active_slices, path) {
         if found.score > EPSILON {
             return Some(found);
         }
@@ -152,18 +224,57 @@ pub(crate) fn choose(
     widest_gap(arena, config, matrix, conc, path)
 }
 
-fn active_pairs(
+fn active_pairs<'a>(
     config: &FrontierConfig,
-    matrix: &NodeMatrix,
-    scratch: &FrontierScratch,
-) -> [Support; 2] {
-    let (rows, cols) = node_strategies(config, matrix, scratch);
-    [
-        rows.map(|w| support(&w[..w.len().min(matrix.m)]))
-            .unwrap_or_default(),
-        cols.map(|w| support(&w[..w.len().min(matrix.n)]))
-            .unwrap_or_default(),
-    ]
+    matrix: &'a NodeMatrix,
+    scratch: &'a FrontierScratch,
+) -> [SupportRef<'a>; 2] {
+    if matrix.lower_solution.is_none() && matrix.upper_solution.is_none() {
+        return [
+            scratch
+                .row_strategy
+                .as_deref()
+                .map(|w| SupportRef::Owned(support(&w[..w.len().min(matrix.m)])))
+                .unwrap_or(SupportRef::Borrowed(&[])),
+            scratch
+                .col_strategy
+                .as_deref()
+                .map(|w| SupportRef::Owned(support(&w[..w.len().min(matrix.n)])))
+                .unwrap_or(SupportRef::Borrowed(&[])),
+        ];
+    }
+    let (use_lower_p1, use_upper_p2) = strategy_sides(config, matrix);
+    let row = if use_lower_p1 {
+        cached_or_scan(
+            matrix.lower_solution.as_ref(),
+            matrix.lower_support.as_ref(),
+            true,
+            matrix.m,
+        )
+    } else {
+        cached_or_scan(
+            matrix.upper_solution.as_ref(),
+            matrix.upper_support.as_ref(),
+            true,
+            matrix.m,
+        )
+    };
+    let col = if use_upper_p2 {
+        cached_or_scan(
+            matrix.upper_solution.as_ref(),
+            matrix.upper_support.as_ref(),
+            false,
+            matrix.n,
+        )
+    } else {
+        cached_or_scan(
+            matrix.lower_solution.as_ref(),
+            matrix.lower_support.as_ref(),
+            false,
+            matrix.n,
+        )
+    };
+    [row, col]
 }
 
 fn choose_support(
@@ -171,12 +282,18 @@ fn choose_support(
     config: &FrontierConfig,
     matrix: &NodeMatrix,
     conc: Option<&CellConcurrency>,
-    [rows, cols]: &[Support; 2],
+    &[rows, cols]: &[&[(usize, f64)]; 2],
     path: &FxHashSet<NodeId>,
 ) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
     for &(i, rw) in rows {
+        if rw <= 1e-15 {
+            continue;
+        }
         for &(j, cw) in cols {
+            if cw <= 1e-15 {
+                continue;
+            }
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
             if gap <= 1e-9 {
@@ -210,7 +327,8 @@ pub(crate) fn choose_unexpanded(
     scratch: &mut FrontierScratch,
 ) -> Option<Candidate> {
     let active = active_pairs(config, matrix, scratch);
-    unexpanded(config, matrix, require_support, conc, &active)
+    let active_slices = [active[0].as_slice(), active[1].as_slice()];
+    unexpanded(config, matrix, require_support, conc, &active_slices)
 }
 
 fn unexpanded(
@@ -218,7 +336,7 @@ fn unexpanded(
     matrix: &NodeMatrix,
     require_support: bool,
     conc: Option<&CellConcurrency>,
-    active: &[Support; 2],
+    active: &[&[(usize, f64)]; 2],
 ) -> Option<Candidate> {
     let m = matrix.m;
     let n = matrix.n;
@@ -256,11 +374,17 @@ fn choose_unexpanded_support(
     config: &FrontierConfig,
     conc: Option<&CellConcurrency>,
     matrix: &NodeMatrix,
-    [rows, cols]: &[Support; 2],
+    &[rows, cols]: &[&[(usize, f64)]; 2],
 ) -> Option<Candidate> {
     let mut best: Option<Candidate> = None;
     for &(i, rw) in rows {
+        if rw <= 1e-15 {
+            continue;
+        }
         for &(j, cw) in cols {
+            if cw <= 1e-15 {
+                continue;
+            }
             if !is_unexpanded(matrix, i, j) {
                 continue;
             }

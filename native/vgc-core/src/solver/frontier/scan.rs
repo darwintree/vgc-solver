@@ -9,8 +9,14 @@ use crate::solver::arena::{
 
 use super::FrontierConfig;
 
-/// Live bounds of one cell, preferring equivalence-group updates.
+/// Live bounds of one cell, preferring flat arrays once `refresh_node` has
+/// synced all dirty equivalence groups.
+#[inline]
 pub(crate) fn cell_bounds(matrix: &NodeMatrix, i: usize, j: usize) -> (f64, f64) {
+    if matrix.flat_synced && matrix.dirty_groups.is_empty() && !matrix.full_refresh_needed {
+        let idx = matrix.idx(i, j);
+        return (matrix.lower_matrix[idx], matrix.upper_matrix[idx]);
+    }
     match matrix.group_id(i, j) {
         Some(gid) => {
             let g = matrix.group(gid);

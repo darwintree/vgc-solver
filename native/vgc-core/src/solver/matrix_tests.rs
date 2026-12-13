@@ -219,6 +219,7 @@ fn check_fast(matrix: &[f64], rows: usize, cols: usize, exact: &MatrixSolution) 
         col_maxs: Some(&maxs),
         row_prior: Some(&row_prior),
         col_prior: Some(&col_prior),
+        ..FastSolveHints::default()
     };
     let warm =
         solve_matrix_fast(matrix, rows, cols, warm_hints, &mut MatrixScratch::new()).unwrap();

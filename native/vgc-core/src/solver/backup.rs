@@ -18,8 +18,9 @@ use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
 use crate::solver::arena::{
-    BoundSnapshot, CellGroupId, NodeId, NodeMatrix, ParentLink, SearchNode, DEFAULT_LOWER,
-    DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON, PROBABILITY_SUM_TOLERANCE, TW_P1_BIT, TW_P2_BIT,
+    BoundSnapshot, CellGroupId, NodeId, NodeMatrix, ParentLink, SearchNode, SparseSupport,
+    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON, PROBABILITY_SUM_TOLERANCE,
+    TW_P1_BIT, TW_P2_BIT,
 };
 use crate::solver::dominance::PropagationOutput;
 use crate::solver::matrix::{solve_matrix_fast, FastSolveHints, MatrixScratch, MatrixSolution};
@@ -62,6 +63,9 @@ pub struct BackupScratch {
     pub parent_links: SmallVec<[ParentLink; 8]>,
     pub sup_idx: Vec<usize>,
     pub sup_w: Vec<f64>,
+    pub dirty_groups: Vec<CellGroupId>,
+    pub changed_lower: Vec<(u16, u16)>,
+    pub changed_upper: Vec<(u16, u16)>,
 }
 
 impl BackupScratch {
@@ -87,6 +91,10 @@ fn tightened(k: usize, value: f64) -> bool {
 
 fn solution_slot(matrix: &mut NodeMatrix, k: usize) -> &mut Option<MatrixSolution> {
     [&mut matrix.lower_solution, &mut matrix.upper_solution][k]
+}
+
+fn support_slot(matrix: &mut NodeMatrix, k: usize) -> &mut Option<SparseSupport> {
+    [&mut matrix.lower_support, &mut matrix.upper_support][k]
 }
 
 /// Collapses a certified-exact node interval onto a single value.
@@ -129,7 +137,14 @@ struct CellChange {
 }
 
 /// Records one flat matrix cell change and updates axis accumulators.
-fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
+fn record_changed(
+    matrix: &mut NodeMatrix,
+    change: CellChange,
+    mask: &mut u8,
+    changed_lower: &mut Vec<(u16, u16)>,
+    changed_upper: &mut Vec<(u16, u16)>,
+    non_monotone: &mut [bool; 2],
+) {
     let CellChange {
         i,
         j,
@@ -143,6 +158,7 @@ fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
     if new_lo != old_lo {
         *mask |= 1;
         matrix.lower_matrix[idx] = new_lo;
+        changed_lower.push((i as u16, j as u16));
         if old_lo <= DEFAULT_LOWER + FRONTIER_TIE_EPSILON
             && new_lo > DEFAULT_LOWER + FRONTIER_TIE_EPSILON
         {
@@ -153,10 +169,23 @@ fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
         if delta > 1e-4 {
             matrix.row_stall_probes[i].store(0, Ordering::Relaxed);
         }
+        if new_lo > old_lo {
+            if new_lo > matrix.col_opt_ceil[j] {
+                matrix.col_opt_ceil[j] = new_lo;
+            }
+            if old_lo <= matrix.row_floor[i] {
+                matrix.mark_row_dirty(i);
+            }
+        } else {
+            non_monotone[LOWER] = true;
+            matrix.mark_row_dirty(i);
+            matrix.mark_col_dirty(j);
+        }
     }
     if new_hi != old_hi {
         *mask |= 2;
         matrix.upper_matrix[idx] = new_hi;
+        changed_upper.push((i as u16, j as u16));
         if old_hi >= DEFAULT_UPPER - FRONTIER_TIE_EPSILON
             && new_hi < DEFAULT_UPPER - FRONTIER_TIE_EPSILON
         {
@@ -167,6 +196,18 @@ fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
         if delta < -1e-4 {
             matrix.col_stall_probes[j].store(0, Ordering::Relaxed);
         }
+        if new_hi < old_hi {
+            if new_hi < matrix.row_opt_floor[i] {
+                matrix.row_opt_floor[i] = new_hi;
+            }
+            if old_hi >= matrix.col_ceil[j] {
+                matrix.mark_col_dirty(j);
+            }
+        } else {
+            non_monotone[UPPER] = true;
+            matrix.mark_row_dirty(i);
+            matrix.mark_col_dirty(j);
+        }
     }
     if probes > 0
         && old_lo <= DEFAULT_LOWER + EPSILON
@@ -176,57 +217,79 @@ fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
         matrix.row_opaque_probes[i].fetch_sub(probes as i32, Ordering::Relaxed);
         matrix.col_opaque_probes[j].fetch_sub(probes as i32, Ordering::Relaxed);
     }
-    matrix.mark_row_dirty(i);
-    matrix.mark_col_dirty(j);
 }
 
 /// Rebuilds row floors and column ceils touched since the last refresh.
-fn recompute_dirty_axes(matrix: &mut NodeMatrix) {
+fn recompute_dirty_axes(matrix: &mut NodeMatrix, non_monotone: [bool; 2]) {
     let (m, n) = (matrix.m, matrix.n);
-    for &row in std::mem::take(&mut matrix.dirty_row_list).iter() {
-        let i = row as usize;
+    for r_idx in 0..matrix.dirty_row_list.len() {
+        let i = matrix.dirty_row_list[r_idx] as usize;
         matrix.dirty_row_flags[i] = 0;
-        let (mut rf, mut rof) = (
-            matrix.lower_matrix[matrix.idx(i, 0)],
-            matrix.upper_matrix[matrix.idx(i, 0)],
-        );
-        for j in 1..n {
-            let idx = matrix.idx(i, j);
-            rf = rf.min(matrix.lower_matrix[idx]);
-            rof = rof.min(matrix.upper_matrix[idx]);
+        let row = &matrix.lower_matrix[i * n..(i + 1) * n];
+        let mut rf = row[0];
+        if rf > DEFAULT_LOWER {
+            for &v in &row[1..] {
+                rf = rf.min(v);
+                if rf <= DEFAULT_LOWER {
+                    break;
+                }
+            }
         }
         if rf > matrix.row_floor[i] + EPSILON {
             matrix.row_stall_probes[i].store(0, Ordering::Relaxed);
         }
         matrix.row_floor[i] = rf;
-        matrix.row_opt_floor[i] = rof;
+        if !non_monotone[LOWER] && rf > matrix.best_pure_row_floor {
+            matrix.best_pure_row_floor = rf;
+        }
+        if non_monotone[UPPER] {
+            let urow = &matrix.upper_matrix[i * n..(i + 1) * n];
+            let mut rof = urow[0];
+            for &v in &urow[1..] {
+                rof = rof.min(v);
+            }
+            matrix.row_opt_floor[i] = rof;
+        }
     }
-    for &col in std::mem::take(&mut matrix.dirty_col_list).iter() {
-        let j = col as usize;
+    matrix.dirty_row_list.clear();
+
+    for c_idx in 0..matrix.dirty_col_list.len() {
+        let j = matrix.dirty_col_list[c_idx] as usize;
         matrix.dirty_col_flags[j] = 0;
-        let (mut cc, mut coc) = (
-            matrix.upper_matrix[matrix.idx(0, j)],
-            matrix.lower_matrix[matrix.idx(0, j)],
-        );
-        for i in 1..m {
-            let idx = matrix.idx(i, j);
-            cc = cc.max(matrix.upper_matrix[idx]);
-            coc = coc.max(matrix.lower_matrix[idx]);
+        let mut cc = matrix.upper_matrix[j];
+        if cc < DEFAULT_UPPER {
+            for i in 1..m {
+                cc = cc.max(matrix.upper_matrix[i * n + j]);
+                if cc >= DEFAULT_UPPER {
+                    break;
+                }
+            }
         }
         if cc < matrix.col_ceil[j] - EPSILON {
             matrix.col_stall_probes[j].store(0, Ordering::Relaxed);
         }
         matrix.col_ceil[j] = cc;
-        matrix.col_opt_ceil[j] = coc;
+        if !non_monotone[UPPER] && cc < matrix.best_pure_col_ceil {
+            matrix.best_pure_col_ceil = cc;
+        }
+        if non_monotone[LOWER] {
+            let mut coc = matrix.lower_matrix[j];
+            for i in 1..m {
+                coc = coc.max(matrix.lower_matrix[i * n + j]);
+            }
+            matrix.col_opt_ceil[j] = coc;
+        }
     }
-    if m > 0 && matrix.dirty_row_flags.iter().all(|&f| f == 0) {
+    matrix.dirty_col_list.clear();
+
+    if non_monotone[LOWER] && m > 0 {
         matrix.best_pure_row_floor = matrix
             .row_floor
             .iter()
             .copied()
             .fold(f64::NEG_INFINITY, f64::max);
     }
-    if n > 0 && matrix.dirty_col_flags.iter().all(|&f| f == 0) {
+    if non_monotone[UPPER] && n > 0 {
         matrix.best_pure_col_ceil = matrix
             .col_ceil
             .iter()
@@ -242,16 +305,37 @@ fn solve_side(
     matrix: &mut NodeMatrix,
     k: usize,
     scratch: &mut BackupScratch,
+    non_monotone: bool,
 ) {
     let (m, n) = (matrix.m, matrix.n);
     let previous = [&matrix.lower_solution, &matrix.upper_solution][k].as_ref();
+    let prev_sup = [&matrix.lower_support, &matrix.upper_support][k].as_ref();
     let row_mins = [matrix.row_floor.as_slice(), matrix.row_opt_floor.as_slice()][k];
     let col_maxs = [matrix.col_opt_ceil.as_slice(), matrix.col_ceil.as_slice()][k];
     let data = [
         matrix.lower_matrix.as_slice(),
         matrix.upper_matrix.as_slice(),
     ][k];
-    if previous.is_some_and(|s| certificate::reusable(s, data, row_mins, col_maxs)) {
+    let changed = if k == LOWER {
+        scratch.changed_lower.as_slice()
+    } else {
+        scratch.changed_upper.as_slice()
+    };
+    let reused = match (previous, prev_sup) {
+        (Some(s), Some(sup)) => certificate::reusable_incremental(
+            k,
+            s,
+            sup,
+            data,
+            row_mins,
+            col_maxs,
+            changed,
+            non_monotone,
+        ),
+        (Some(s), None) => certificate::reusable(s, data, row_mins, col_maxs),
+        _ => false,
+    };
+    if reused {
         return;
     }
     let solution = if let Some(saddle) = certificate::saddle(row_mins, col_maxs) {
@@ -260,6 +344,8 @@ fn solve_side(
         let hints = FastSolveHints {
             prev_p1: previous.map(|s| s.p1.as_slice()),
             prev_p2: previous.map(|s| s.p2.as_slice()),
+            prev_p1_support: prev_sup.map(|s| s.p1.as_slice()),
+            prev_p2_support: prev_sup.map(|s| s.p2.as_slice()),
             row_mins: Some(row_mins),
             col_maxs: Some(col_maxs),
             ..FastSolveHints::default()
@@ -271,17 +357,26 @@ fn solve_side(
         solution
     };
 
-    let weights = if k == LOWER {
-        &solution.p1
-    } else {
-        &solution.p2
-    };
+    let built_sup = certificate::build_support(&solution, data, row_mins, col_maxs);
     scratch.sup_idx.clear();
     scratch.sup_w.clear();
-    for (idx, &weight) in weights.iter().enumerate() {
-        if weight > 0.0 {
+    if let Some(sup) = &built_sup {
+        let entries = if k == LOWER { &sup.p1 } else { &sup.p2 };
+        for &(idx, weight) in entries {
             scratch.sup_idx.push(idx);
             scratch.sup_w.push(weight);
+        }
+    } else {
+        let weights = if k == LOWER {
+            &solution.p1
+        } else {
+            &solution.p2
+        };
+        for (idx, &weight) in weights.iter().enumerate() {
+            if weight > 0.0 {
+                scratch.sup_idx.push(idx);
+                scratch.sup_w.push(weight);
+            }
         }
     }
 
@@ -346,6 +441,7 @@ fn solve_side(
         node.bound.write_monotone(None, candidate, false);
     }
     *solution_slot(matrix, k) = Some(solution);
+    *support_slot(matrix, k) = built_sup;
 }
 
 /// Refresh one node, mirroring _refresh.
@@ -401,7 +497,13 @@ pub fn refresh_node(
         }
     }
 
-    for gid in std::mem::take(&mut matrix.dirty_groups) {
+    scratch.changed_lower.clear();
+    scratch.changed_upper.clear();
+    let mut non_monotone = [false; 2];
+    scratch.dirty_groups.clear();
+    std::mem::swap(&mut matrix.dirty_groups, &mut scratch.dirty_groups);
+    for g_idx in 0..scratch.dirty_groups.len() {
+        let gid = scratch.dirty_groups[g_idx];
         let (new_lo, new_hi) = compute_cell_bounds(&solver.arena, matrix.group_mut(gid));
         for ci in 0..matrix.group(gid).coords.len() {
             let (i, j, probes) = {
@@ -429,6 +531,9 @@ pub fn refresh_node(
                     probes,
                 },
                 &mut mask,
+                &mut scratch.changed_lower,
+                &mut scratch.changed_upper,
+                &mut non_monotone,
             );
             if probes > 0
                 && old_lo <= DEFAULT_LOWER + EPSILON
@@ -447,12 +552,14 @@ pub fn refresh_node(
         group.dirty = false;
         group.needs_sync = false;
     }
+    scratch.dirty_groups.clear();
+    matrix.flat_synced = true;
 
     if mask != 0 {
-        recompute_dirty_axes(matrix);
+        recompute_dirty_axes(matrix, non_monotone);
         for k in [LOWER, UPPER] {
             if mask & (1 << k) != 0 {
-                solve_side(solver, node, matrix, k, scratch);
+                solve_side(solver, node, matrix, k, scratch, non_monotone[k]);
             }
         }
     }

@@ -85,7 +85,19 @@ pub fn solve_matrix_fast(
     active_cols.push(best_col);
     in_rows[best_row] = 1;
     in_cols[best_col] = 1;
-    if let Some(previous) = hints.prev_p1.filter(|p| p.len() == rows) {
+    if let Some(sup) = hints.prev_p1_support {
+        let mut added = 0;
+        for &(i, weight) in sup {
+            if added >= 8 {
+                break;
+            }
+            if i < rows && weight > 1e-12 && in_rows[i] == 0 {
+                in_rows[i] = 1;
+                active_rows.push(i);
+                added += 1;
+            }
+        }
+    } else if let Some(previous) = hints.prev_p1.filter(|p| p.len() == rows) {
         let mut added = 0;
         for (i, &weight) in previous.iter().enumerate() {
             if added >= 8 {
@@ -98,7 +110,19 @@ pub fn solve_matrix_fast(
             }
         }
     }
-    if let Some(previous) = hints.prev_p2.filter(|p| p.len() == cols) {
+    if let Some(sup) = hints.prev_p2_support {
+        let mut added = 0;
+        for &(j, weight) in sup {
+            if added >= 8 {
+                break;
+            }
+            if j < cols && weight > 1e-12 && in_cols[j] == 0 {
+                in_cols[j] = 1;
+                active_cols.push(j);
+                added += 1;
+            }
+        }
+    } else if let Some(previous) = hints.prev_p2.filter(|p| p.len() == cols) {
         let mut added = 0;
         for (j, &weight) in previous.iter().enumerate() {
             if added >= 8 {
@@ -166,10 +190,19 @@ pub fn solve_matrix_fast(
         let mut br_col = 0;
         let mut br_col_value = f64::INFINITY;
         let mut br_col_priority = f64::INFINITY;
-        for j in 0..cols {
-            let expected: f64 = (0..scratch.sup_r.len())
-                .map(|k| scratch.sup_rw[k] * matrix[scratch.sup_r[k] * cols + j])
-                .sum();
+        // Accumulate expected[j] = sum_k sup_rw[k] * matrix[sup_r[k], j] row-by-row
+        // so memory reads stay sequential in row-major order while preserving the exact
+        // k = 0..sup_r.len() summation order.
+        scratch.col_ev.clear();
+        scratch.col_ev.resize(cols, 0.0);
+        for k in 0..scratch.sup_r.len() {
+            let w = scratch.sup_rw[k];
+            let row = &matrix[scratch.sup_r[k] * cols..(scratch.sup_r[k] + 1) * cols];
+            for (ev, &val) in scratch.col_ev.iter_mut().zip(row.iter()) {
+                *ev += w * val;
+            }
+        }
+        for (j, &expected) in scratch.col_ev.iter().enumerate() {
             if expected < br_col_value - 1e-12 {
                 br_col_value = expected;
                 br_col = j;

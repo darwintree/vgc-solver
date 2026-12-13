@@ -305,6 +305,19 @@ impl CellConcurrency {
     }
 }
 
+/// Cached sparse positive support of a `MatrixSolution` stored on `NodeMatrix`.
+///
+/// Avoids rescanning dense `m`/`n` strategy vectors on every worker descent and
+/// every backup refresh.
+#[derive(Debug, Clone)]
+pub struct SparseSupport {
+    pub p1: SmallVec<[(usize, f64); 4]>,
+    pub p2: SmallVec<[(usize, f64); 4]>,
+    /// True when the stored solution satisfied `CERT_ROUND_EPS` on both axes at
+    /// creation, enabling exact O(|changed on support|) monotone reuse checks.
+    pub cert_tight: bool,
+}
+
 /// Flat row-major matrix of equivalence groups for one search node.
 #[derive(Debug)]
 pub struct NodeMatrix {
@@ -316,6 +329,8 @@ pub struct NodeMatrix {
     pub populated_cell_count: usize,
     pub dirty_groups: Vec<CellGroupId>,
     pub full_refresh_needed: bool,
+    /// True once `refresh_node` has synced `groups` into `lower_matrix`/`upper_matrix`.
+    pub flat_synced: bool,
     pub dirty_row_flags: Vec<u8>,
     pub dirty_row_list: Vec<u16>,
     pub dirty_col_flags: Vec<u8>,
@@ -341,6 +356,8 @@ pub struct NodeMatrix {
     pub best_pure_col_ceil: f64,
     pub lower_solution: Option<MatrixSolution>,
     pub upper_solution: Option<MatrixSolution>,
+    pub lower_support: Option<SparseSupport>,
+    pub upper_support: Option<SparseSupport>,
 }
 
 impl NodeMatrix {
@@ -354,6 +371,7 @@ impl NodeMatrix {
             populated_cell_count: 0,
             dirty_groups: Vec::new(),
             full_refresh_needed: false,
+            flat_synced: false,
             dirty_row_flags: vec![0; m],
             dirty_row_list: Vec::new(),
             dirty_col_flags: vec![0; n],
@@ -400,6 +418,8 @@ impl NodeMatrix {
             },
             lower_solution: None,
             upper_solution: None,
+            lower_support: None,
+            upper_support: None,
         }
     }
 

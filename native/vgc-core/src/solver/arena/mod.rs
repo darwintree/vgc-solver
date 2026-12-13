@@ -42,7 +42,7 @@ pub type CellGroupId = u32;
 
 pub use cell::{
     BoundedOutcome, CellConcurrency, CellCoord, CellEquivClass, InFlightGuard, NodeMatrix,
-    CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
+    SparseSupport, CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
 };
 pub use node::{ChunkedArena, ParentLink, ParentLinks, SearchNode, ShardedTT};
 pub use pp_cache::{PpDelta, PpTemplateCache, PpTemplateEntry, PpTemplateKey, PpTemplateOutcome};

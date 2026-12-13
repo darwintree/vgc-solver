@@ -37,6 +37,8 @@ impl std::error::Error for MatrixError {}
 pub struct FastSolveHints<'a> {
     pub prev_p1: Option<&'a [f64]>,
     pub prev_p2: Option<&'a [f64]>,
+    pub prev_p1_support: Option<&'a [(usize, f64)]>,
+    pub prev_p2_support: Option<&'a [(usize, f64)]>,
     pub row_mins: Option<&'a [f64]>,
     pub col_maxs: Option<&'a [f64]>,
     pub row_prior: Option<&'a [f32]>,
@@ -64,6 +66,7 @@ pub struct MatrixScratch {
     sup_rw: Vec<f64>,
     sup_c: Vec<usize>,
     sup_cw: Vec<f64>,
+    pub(super) col_ev: Vec<f64>,
     sub_matrix: Vec<f64>,
 }
 
