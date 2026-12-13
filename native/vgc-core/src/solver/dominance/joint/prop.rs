@@ -12,7 +12,10 @@ use super::super::{
     joint_lower_witness_dominates, joint_transfer_lower_mask, joint_transfer_upper_mask,
     joint_upper_witness_dominates,
 };
-use super::{extend_max, extend_min, JointGroupView, JointLazyWatcher, JointSubscribers, JointWitness};
+use super::{
+    extend_max, extend_min, joint_lower_witness_dominates_eps, joint_upper_witness_dominates_eps,
+    JointGroupView, JointLazyWatcher, JointSubscribers, JointWitness,
+};
 use crate::solver::dominance::{LazyWakeEvent, PropagationOutput};
 
 fn clean_req(w: &JointLazyWatcher, mask: u16, drain: bool) -> bool {
@@ -33,30 +36,61 @@ pub(super) fn would_insert_lower(
     witnesses: &[JointWitness],
     cand: &JointWitness,
     view: &JointGroupView,
+    delta: f64,
 ) -> bool {
-    !witnesses
+    if witnesses
         .iter()
-        .any(|w| joint_lower_witness_dominates(w, cand, view))
+        .any(|w| joint_lower_witness_dominates_eps(w, cand, view, delta))
+    {
+        return false;
+    }
+    if witnesses.len() < MAX_JOINT_WITNESSES {
+        return true;
+    }
+    if witnesses
+        .iter()
+        .any(|w| joint_lower_witness_dominates(cand, w, view))
+    {
+        return true;
+    }
+    let w = &witnesses[weakest_lower(witnesses)];
+    cand.val > w.val + delta || ((cand.val - w.val).abs() <= EPSILON && cand.depth < w.depth)
 }
 
 pub(super) fn would_insert_upper(
     witnesses: &[JointWitness],
     cand: &JointWitness,
     view: &JointGroupView,
+    delta: f64,
 ) -> bool {
-    !witnesses
+    if witnesses
         .iter()
-        .any(|w| joint_upper_witness_dominates(w, cand, view))
+        .any(|w| joint_upper_witness_dominates_eps(w, cand, view, delta))
+    {
+        return false;
+    }
+    if witnesses.len() < MAX_JOINT_WITNESSES {
+        return true;
+    }
+    if witnesses
+        .iter()
+        .any(|w| joint_upper_witness_dominates(cand, w, view))
+    {
+        return true;
+    }
+    let w = &witnesses[weakest_upper(witnesses)];
+    cand.val < w.val - delta || ((cand.val - w.val).abs() <= EPSILON && cand.depth < w.depth)
 }
 
 pub(super) fn insert_lower(
     witnesses: &mut Vec<JointWitness>,
     cand: &JointWitness,
     view: &JointGroupView,
+    delta: f64,
 ) -> bool {
     if witnesses
         .iter()
-        .any(|w| joint_lower_witness_dominates(w, cand, view))
+        .any(|w| joint_lower_witness_dominates_eps(w, cand, view, delta))
     {
         return false;
     }
@@ -67,7 +101,7 @@ pub(super) fn insert_lower(
     }
     let weak = weakest_lower(witnesses);
     let w = &witnesses[weak];
-    if cand.val > w.val + EPSILON || ((cand.val - w.val).abs() <= EPSILON && cand.depth < w.depth) {
+    if cand.val > w.val + delta || ((cand.val - w.val).abs() <= EPSILON && cand.depth < w.depth) {
         witnesses[weak] = cand.clone();
         return true;
     }
@@ -78,10 +112,11 @@ pub(super) fn insert_upper(
     witnesses: &mut Vec<JointWitness>,
     cand: &JointWitness,
     view: &JointGroupView,
+    delta: f64,
 ) -> bool {
     if witnesses
         .iter()
-        .any(|w| joint_upper_witness_dominates(w, cand, view))
+        .any(|w| joint_upper_witness_dominates_eps(w, cand, view, delta))
     {
         return false;
     }
@@ -92,7 +127,7 @@ pub(super) fn insert_upper(
     }
     let weak = weakest_upper(witnesses);
     let w = &witnesses[weak];
-    if cand.val < w.val - EPSILON || ((cand.val - w.val).abs() <= EPSILON && cand.depth < w.depth) {
+    if cand.val < w.val - delta || ((cand.val - w.val).abs() <= EPSILON && cand.depth < w.depth) {
         witnesses[weak] = cand.clone();
         return true;
     }
@@ -110,76 +145,112 @@ pub(super) fn notify_lower(
     out: &mut PropagationOutput,
     touched: &mut Vec<NodeId>,
 ) {
-    subs.active_nodes.retain(|&peer_id| {
-        if peer_id == source_id || Some(peer_id) == root_id {
-            return arena.get(peer_id).bound.read().width() > 1e-9;
+    if !subs.active_nodes.is_empty()
+        && cand.val > subs.min_active_lower + EPSILON
+        && !cand_exceeds_max(&cand.vec, &subs.active_max_vec)
+    {
+        let mut removed = false;
+        let mut changed_bound = false;
+        subs.active_nodes.retain_mut(|e| {
+            let peer_id = e.id;
+            if peer_id == source_id || Some(peer_id) == root_id {
+                return true;
+            }
+            if e.cached_lower >= cand.val - EPSILON {
+                return true;
+            }
+            let Some(mask) = joint_transfer_lower_mask(cand, &e.vec, &e.pp, view) else {
+                return true;
+            };
+            let peer_node = arena.get(peer_id);
+            let peer = peer_node.bound.read();
+            e.cached_lower = peer.lower;
+            e.cached_upper = peer.upper;
+            if peer.width() <= 1e-9 {
+                removed = true;
+                return false;
+            }
+            if peer.lower >= cand.val - EPSILON {
+                changed_bound = true;
+                return true;
+            }
+            let res = peer_node
+                .bound
+                .update_lower(cand.val, cand.depth, mask, cand.used_drain);
+            if res.lower_improved {
+                out.pp_updates += 1;
+                out.updated_nodes.push(peer_id);
+                touched.push(peer_id);
+                let after = peer_node.bound.read();
+                e.cached_lower = after.lower;
+                e.cached_upper = after.upper;
+                changed_bound = true;
+                if after.width() <= 1e-9 {
+                    removed = true;
+                    return false;
+                }
+            }
+            true
+        });
+        if removed {
+            rebuild_active_envelopes(subs);
+        } else if changed_bound {
+            subs.min_active_lower = subs
+                .active_nodes
+                .iter()
+                .fold(DEFAULT_UPPER, |m, e| m.min(e.cached_lower));
         }
-        let peer_node = arena.get(peer_id);
-        let peer = peer_node.bound.read();
-        if peer.width() <= 1e-9 {
-            return false;
-        }
-        if peer.lower >= cand.val - EPSILON {
-            return true;
-        }
-        let Some(peer_sig) = peer_node.joint_sig.get().and_then(|s| s.as_ref()) else {
-            return true;
-        };
-        let Some(mask) = joint_transfer_lower_mask(cand, &peer_sig.vec, &peer_sig.pp, view) else {
-            return true;
-        };
-        let res = peer_node
-            .bound
-            .update_lower(cand.val, cand.depth, mask, cand.used_drain);
-        if res.lower_improved {
-            out.pp_updates += 1;
-            out.updated_nodes.push(peer_id);
-            touched.push(peer_id);
-            return peer_node.bound.read().width() > 1e-9;
-        }
-        true
-    });
+    }
 
     if !subs.concrete_watchers.is_empty()
         && cand.val > subs.min_concrete_lower + EPSILON
         && !cand_exceeds_max(&cand.vec, &subs.concrete_max_vec)
     {
-        let mut next_min = DEFAULT_UPPER;
-        subs.concrete_max_vec.fill(i16::MIN);
-        subs.concrete_min_vec.fill(i16::MAX);
-        let mut next_max_u = DEFAULT_LOWER;
-        let max_vec = &mut subs.concrete_max_vec;
-        let min_vec = &mut subs.concrete_min_vec;
+        let mut removed = false;
+        let mut changed = false;
         subs.concrete_watchers.retain_mut(|w| {
+            let before = w.cached_lower;
             let keep = lower_concrete_watcher(w, cand, view, &mut out.lazy_wakes);
-            if keep {
-                next_min = next_min.min(w.cached_lower);
-                next_max_u = next_max_u.max(w.cached_upper);
-                extend_max(max_vec, &w.vec);
-                extend_min(min_vec, &w.vec);
+            if !keep {
+                removed = true;
+            } else if w.cached_lower != before {
+                changed = true;
             }
             keep
         });
-        subs.min_concrete_lower = next_min;
-        subs.max_concrete_upper = next_max_u;
+        if removed {
+            rebuild_concrete_envelopes(subs);
+        } else if changed {
+            subs.min_concrete_lower = subs
+                .concrete_watchers
+                .iter()
+                .fold(DEFAULT_UPPER, |m, w| m.min(w.cached_lower));
+        }
     }
 
     if !subs.lower_watchers.is_empty()
         && cand.val > subs.min_lower_only + EPSILON
         && !cand_exceeds_max(&cand.vec, &subs.lower_max_vec)
     {
+        let mut removed = false;
         let mut next_min = DEFAULT_UPPER;
-        subs.lower_max_vec.fill(i16::MIN);
-        let max_vec = &mut subs.lower_max_vec;
         subs.lower_watchers.retain_mut(|w| {
             let (keep, eff_lo) = lower_corner_watcher(w, cand, view, &mut out.lazy_wakes);
             if keep {
                 next_min = next_min.min(eff_lo);
-                extend_max(max_vec, &w.vec);
+            } else {
+                removed = true;
             }
             keep
         });
         subs.min_lower_only = next_min;
+        if removed {
+            subs.lower_max_vec.fill(i16::MIN);
+            let max_vec = &mut subs.lower_max_vec;
+            for w in &subs.lower_watchers {
+                extend_max(max_vec, &w.vec);
+            }
+        }
     }
 }
 
@@ -194,77 +265,147 @@ pub(super) fn notify_upper(
     out: &mut PropagationOutput,
     touched: &mut Vec<NodeId>,
 ) {
-    subs.active_nodes.retain(|&peer_id| {
-        if peer_id == source_id || Some(peer_id) == root_id {
-            return arena.get(peer_id).bound.read().width() > 1e-9;
+    if !subs.active_nodes.is_empty()
+        && cand.val < subs.max_active_upper - EPSILON
+        && !cand_below_min(&cand.vec, &subs.active_min_vec)
+    {
+        let mut removed = false;
+        let mut changed_bound = false;
+        subs.active_nodes.retain_mut(|e| {
+            let peer_id = e.id;
+            if peer_id == source_id || Some(peer_id) == root_id {
+                return true;
+            }
+            if e.cached_upper <= cand.val + EPSILON {
+                return true;
+            }
+            let Some(mask) = joint_transfer_upper_mask(cand, &e.vec, &e.pp, view) else {
+                return true;
+            };
+            let peer_node = arena.get(peer_id);
+            let peer = peer_node.bound.read();
+            e.cached_lower = peer.lower;
+            e.cached_upper = peer.upper;
+            if peer.width() <= 1e-9 {
+                removed = true;
+                return false;
+            }
+            if peer.upper <= cand.val + EPSILON {
+                changed_bound = true;
+                return true;
+            }
+            let res = peer_node
+                .bound
+                .update_upper(cand.val, cand.depth, mask, cand.used_drain);
+            if res.upper_improved {
+                out.pp_updates += 1;
+                out.updated_nodes.push(peer_id);
+                touched.push(peer_id);
+                let after = peer_node.bound.read();
+                e.cached_lower = after.lower;
+                e.cached_upper = after.upper;
+                changed_bound = true;
+                if after.width() <= 1e-9 {
+                    removed = true;
+                    return false;
+                }
+            }
+            true
+        });
+        if removed {
+            rebuild_active_envelopes(subs);
+        } else if changed_bound {
+            subs.max_active_upper = subs
+                .active_nodes
+                .iter()
+                .fold(DEFAULT_LOWER, |m, e| m.max(e.cached_upper));
         }
-        let peer_node = arena.get(peer_id);
-        let peer = peer_node.bound.read();
-        if peer.width() <= 1e-9 {
-            return false;
-        }
-        if peer.upper <= cand.val + EPSILON {
-            return true;
-        }
-        let Some(peer_sig) = peer_node.joint_sig.get().and_then(|s| s.as_ref()) else {
-            return true;
-        };
-        let Some(mask) = joint_transfer_upper_mask(cand, &peer_sig.vec, &peer_sig.pp, view) else {
-            return true;
-        };
-        let res = peer_node
-            .bound
-            .update_upper(cand.val, cand.depth, mask, cand.used_drain);
-        if res.upper_improved {
-            out.pp_updates += 1;
-            out.updated_nodes.push(peer_id);
-            touched.push(peer_id);
-            return peer_node.bound.read().width() > 1e-9;
-        }
-        true
-    });
+    }
 
     if !subs.concrete_watchers.is_empty()
         && cand.val < subs.max_concrete_upper - EPSILON
         && !cand_below_min(&cand.vec, &subs.concrete_min_vec)
     {
-        let mut next_max = DEFAULT_LOWER;
-        let mut next_min_l = DEFAULT_UPPER;
-        subs.concrete_max_vec.fill(i16::MIN);
-        subs.concrete_min_vec.fill(i16::MAX);
-        let max_vec = &mut subs.concrete_max_vec;
-        let min_vec = &mut subs.concrete_min_vec;
+        let mut removed = false;
+        let mut changed = false;
         subs.concrete_watchers.retain_mut(|w| {
+            let before = w.cached_upper;
             let keep = upper_concrete_watcher(w, cand, view, &mut out.lazy_wakes);
-            if keep {
-                next_max = next_max.max(w.cached_upper);
-                next_min_l = next_min_l.min(w.cached_lower);
-                extend_max(max_vec, &w.vec);
-                extend_min(min_vec, &w.vec);
+            if !keep {
+                removed = true;
+            } else if w.cached_upper != before {
+                changed = true;
             }
             keep
         });
-        subs.max_concrete_upper = next_max;
-        subs.min_concrete_lower = next_min_l;
+        if removed {
+            rebuild_concrete_envelopes(subs);
+        } else if changed {
+            subs.max_concrete_upper = subs
+                .concrete_watchers
+                .iter()
+                .fold(DEFAULT_LOWER, |m, w| m.max(w.cached_upper));
+        }
     }
 
     if !subs.upper_watchers.is_empty()
         && cand.val < subs.max_upper_only - EPSILON
         && !cand_below_min(&cand.vec, &subs.upper_min_vec)
     {
+        let mut removed = false;
         let mut next_max = DEFAULT_LOWER;
-        subs.upper_min_vec.fill(i16::MAX);
-        let min_vec = &mut subs.upper_min_vec;
         subs.upper_watchers.retain_mut(|w| {
             let (keep, eff_hi) = upper_corner_watcher(w, cand, view, &mut out.lazy_wakes);
             if keep {
                 next_max = next_max.max(eff_hi);
-                extend_min(min_vec, &w.vec);
+            } else {
+                removed = true;
             }
             keep
         });
         subs.max_upper_only = next_max;
+        if removed {
+            subs.upper_min_vec.fill(i16::MAX);
+            let min_vec = &mut subs.upper_min_vec;
+            for w in &subs.upper_watchers {
+                extend_min(min_vec, &w.vec);
+            }
+        }
     }
+}
+
+fn rebuild_active_envelopes(subs: &mut JointSubscribers) {
+    let mut next_min_l = DEFAULT_UPPER;
+    let mut next_max_u = DEFAULT_LOWER;
+    subs.active_max_vec.fill(i16::MIN);
+    subs.active_min_vec.fill(i16::MAX);
+    let max_vec = &mut subs.active_max_vec;
+    let min_vec = &mut subs.active_min_vec;
+    for e in &subs.active_nodes {
+        next_min_l = next_min_l.min(e.cached_lower);
+        next_max_u = next_max_u.max(e.cached_upper);
+        extend_max(max_vec, &e.vec);
+        extend_min(min_vec, &e.vec);
+    }
+    subs.min_active_lower = next_min_l;
+    subs.max_active_upper = next_max_u;
+}
+
+fn rebuild_concrete_envelopes(subs: &mut JointSubscribers) {
+    let mut next_min_l = DEFAULT_UPPER;
+    let mut next_max_u = DEFAULT_LOWER;
+    subs.concrete_max_vec.fill(i16::MIN);
+    subs.concrete_min_vec.fill(i16::MAX);
+    let max_vec = &mut subs.concrete_max_vec;
+    let min_vec = &mut subs.concrete_min_vec;
+    for w in &subs.concrete_watchers {
+        next_min_l = next_min_l.min(w.cached_lower);
+        next_max_u = next_max_u.max(w.cached_upper);
+        extend_max(max_vec, &w.vec);
+        extend_min(min_vec, &w.vec);
+    }
+    subs.min_concrete_lower = next_min_l;
+    subs.max_concrete_upper = next_max_u;
 }
 
 fn weakest_lower(witnesses: &[JointWitness]) -> usize {

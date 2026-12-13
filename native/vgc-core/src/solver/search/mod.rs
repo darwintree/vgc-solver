@@ -458,7 +458,7 @@ fn prepare(
         analyzer,
         arena: ChunkedArena::new(),
         tt: ShardedTT::new(),
-        dominance: DominanceIndex::new(),
+        dominance: DominanceIndex::with_tolerance(options.tolerance),
         pp_cache: PpTemplateCache::new(),
         root_id: NodeId(0),
         root_is_large_matrix: AtomicBool::new(false),

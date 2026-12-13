@@ -29,6 +29,7 @@ pub use transfer::{
     joint_lower_witness_dominates, joint_transfer_lower_mask, joint_transfer_upper_mask,
     joint_upper_witness_dominates,
 };
+pub(crate) use transfer::{joint_lower_witness_dominates_eps, joint_upper_witness_dominates_eps};
 
 /// Immutable group-level part of a joint signature.
 #[derive(Debug, Clone)]
@@ -76,12 +77,25 @@ pub(crate) struct JointWitnesses {
     pub upper: Vec<JointWitness>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveNodeEntry {
+    pub id: NodeId,
+    pub vec: SmallVec<[i16; 12]>,
+    pub pp: SmallVec<[u8; 24]>,
+    pub cached_lower: f64,
+    pub cached_upper: f64,
+}
+
 #[derive(Debug)]
 pub(crate) struct JointSubscribers {
-    pub active_nodes: Vec<NodeId>,
+    pub active_nodes: Vec<ActiveNodeEntry>,
     pub concrete_watchers: Vec<JointLazyWatcher>,
     pub lower_watchers: Vec<JointLazyWatcher>,
     pub upper_watchers: Vec<JointLazyWatcher>,
+    pub min_active_lower: f64,
+    pub max_active_upper: f64,
+    pub active_max_vec: SmallVec<[i16; 12]>,
+    pub active_min_vec: SmallVec<[i16; 12]>,
     pub min_concrete_lower: f64,
     pub max_concrete_upper: f64,
     pub min_lower_only: f64,
@@ -99,6 +113,10 @@ impl JointSubscribers {
             concrete_watchers: Vec::new(),
             lower_watchers: Vec::new(),
             upper_watchers: Vec::new(),
+            min_active_lower: DEFAULT_UPPER,
+            max_active_upper: DEFAULT_LOWER,
+            active_max_vec: SmallVec::from_elem(i16::MIN, dims),
+            active_min_vec: SmallVec::from_elem(i16::MAX, dims),
             min_concrete_lower: DEFAULT_UPPER,
             max_concrete_upper: DEFAULT_LOWER,
             min_lower_only: DEFAULT_UPPER,
@@ -141,6 +159,8 @@ impl JointGroup {
 
 pub(crate) struct JointShardStore {
     groups: ShardedMap<JointGroupKey, Arc<JointGroup>>,
+    tight_tol: f64,
+    prop_delta: f64,
 }
 
 fn signature(node: &SearchNode) -> Option<&JointMonoPpSignature> {
@@ -166,9 +186,17 @@ fn extend_min(dst: &mut [i16], src: &[i16]) {
 }
 
 impl JointShardStore {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
+        Self::with_tolerance(0.0)
+    }
+
+    pub(crate) fn with_tolerance(tolerance: f64) -> Self {
+        let tol = tolerance.max(0.0);
         Self {
             groups: ShardedMap::new(),
+            tight_tol: tol,
+            prop_delta: (tol * 0.05).clamp(0.0, 0.002),
         }
     }
 
@@ -213,13 +241,24 @@ impl JointShardStore {
         let is_root = Some(node_id) == root_id;
         if !is_root {
             let mut subs = group.subscribers.lock().unwrap_or_else(|e| e.into_inner());
-            if subs.active_nodes.contains(&node_id) {
+            if subs.active_nodes.iter().any(|e| e.id == node_id) {
                 return false;
             }
-            if node.bound.read().width() > 1e-9 {
+            let init_snap = node.bound.read();
+            if init_snap.width() > 1e-9 {
                 compact_active(&mut subs, arena);
                 if subs.active_nodes.len() < MAX_JOINT_ACTIVE_NODES {
-                    subs.active_nodes.push(node_id);
+                    subs.min_active_lower = subs.min_active_lower.min(init_snap.lower);
+                    subs.max_active_upper = subs.max_active_upper.max(init_snap.upper);
+                    extend_max(&mut subs.active_max_vec, &sig.vec);
+                    extend_min(&mut subs.active_min_vec, &sig.vec);
+                    subs.active_nodes.push(ActiveNodeEntry {
+                        id: node_id,
+                        vec: sig.vec.clone(),
+                        pp: sig.pp.clone(),
+                        cached_lower: init_snap.lower,
+                        cached_upper: init_snap.upper,
+                    });
                 }
             }
         }
@@ -395,15 +434,20 @@ impl JointShardStore {
             used_drain: snap.upper_used_drain,
         });
 
+        let delta = if snap.width() <= self.tight_tol + EPSILON {
+            EPSILON
+        } else {
+            self.prop_delta.max(EPSILON)
+        };
         // Fast read-only dominance rejection avoids taking any write/subscriber locks.
         let (try_lower, try_upper) = {
             let witnesses = group.witnesses.read().unwrap_or_else(|e| e.into_inner());
             let tl = lower_cand
                 .as_ref()
-                .is_some_and(|c| prop::would_insert_lower(&witnesses.lower, c, &group.view));
+                .is_some_and(|c| prop::would_insert_lower(&witnesses.lower, c, &group.view, delta));
             let tu = upper_cand
                 .as_ref()
-                .is_some_and(|c| prop::would_insert_upper(&witnesses.upper, c, &group.view));
+                .is_some_and(|c| prop::would_insert_upper(&witnesses.upper, c, &group.view, delta));
             (tl, tu)
         };
         if !try_lower && !try_upper {
@@ -415,11 +459,11 @@ impl JointShardStore {
             let il = try_lower
                 && lower_cand
                     .as_ref()
-                    .is_some_and(|c| prop::insert_lower(&mut witnesses.lower, c, &group.view));
+                    .is_some_and(|c| prop::insert_lower(&mut witnesses.lower, c, &group.view, delta));
             let iu = try_upper
                 && upper_cand
                     .as_ref()
-                    .is_some_and(|c| prop::insert_upper(&mut witnesses.upper, c, &group.view));
+                    .is_some_and(|c| prop::insert_upper(&mut witnesses.upper, c, &group.view, delta));
             (il, iu)
         };
         if !inserted_lower && !inserted_upper {
@@ -510,6 +554,25 @@ fn compact_active(subs: &mut JointSubscribers, arena: &ChunkedArena) {
     if subs.active_nodes.len() < MAX_JOINT_ACTIVE_NODES {
         return;
     }
-    subs.active_nodes
-        .retain(|&id| arena.get(id).bound.read().width() > 1e-9);
+    let mut next_min_l = DEFAULT_UPPER;
+    let mut next_max_u = DEFAULT_LOWER;
+    subs.active_max_vec.fill(i16::MIN);
+    subs.active_min_vec.fill(i16::MAX);
+    let max_vec = &mut subs.active_max_vec;
+    let min_vec = &mut subs.active_min_vec;
+    subs.active_nodes.retain_mut(|e| {
+        let snap = arena.get(e.id).bound.read();
+        e.cached_lower = snap.lower;
+        e.cached_upper = snap.upper;
+        let keep = snap.width() > 1e-9;
+        if keep {
+            next_min_l = next_min_l.min(e.cached_lower);
+            next_max_u = next_max_u.max(e.cached_upper);
+            extend_max(max_vec, &e.vec);
+            extend_min(min_vec, &e.vec);
+        }
+        keep
+    });
+    subs.min_active_lower = next_min_l;
+    subs.max_active_upper = next_max_u;
 }

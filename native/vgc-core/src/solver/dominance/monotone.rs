@@ -142,17 +142,38 @@ impl MonotoneShardStore {
         let Some(sig) = signature(source) else {
             return Vec::new();
         };
+        let snap = source.bound.read();
+        let can_lower = snap.lower > crate::solver::arena::DEFAULT_LOWER + EPSILON;
+        let can_upper = snap.upper < crate::solver::arena::DEFAULT_UPPER - EPSILON;
+        if !can_lower && !can_upper {
+            return Vec::new();
+        }
+        if matches!(sig.kind, MonotoneKind::H1 | MonotoneKind::H2) {
+            let map = self.groups.read_hash(sig.group_hash);
+            let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
+                return Vec::new();
+            };
+            if group.kind != sig.kind {
+                return Vec::new();
+            }
+            let mut touched = Vec::new();
+            prop::propagate_1d(
+                arena,
+                source_id,
+                coord(sig),
+                (can_lower, can_upper),
+                group,
+                root_id,
+                out,
+                &mut touched,
+            );
+            return touched;
+        }
         let mut map = self.groups.write_hash(sig.group_hash);
         let Some(group) = map.get_mut(sig.group_hash, &sig.group_key) else {
             return Vec::new();
         };
         if group.kind != sig.kind {
-            return Vec::new();
-        }
-        let snap = source.bound.read();
-        let can_lower = snap.lower > crate::solver::arena::DEFAULT_LOWER + EPSILON;
-        let can_upper = snap.upper < crate::solver::arena::DEFAULT_UPPER - EPSILON;
-        if !can_lower && !can_upper {
             return Vec::new();
         }
         let mut touched = Vec::new();
@@ -177,16 +198,7 @@ impl MonotoneShardStore {
                 out,
                 &mut touched,
             ),
-            MonotoneKind::H1 | MonotoneKind::H2 => prop::propagate_1d(
-                arena,
-                source_id,
-                coord(sig),
-                (can_lower, can_upper),
-                group,
-                root_id,
-                out,
-                &mut touched,
-            ),
+            MonotoneKind::H1 | MonotoneKind::H2 => unreachable!(),
         }
         touched
     }

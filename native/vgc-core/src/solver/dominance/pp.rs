@@ -133,8 +133,8 @@ impl PpShardStore {
         let lost = sig.max_pp_loss_per_turn as u16;
         let lower_thr = lost * snap.lower_depth;
         let upper_thr = lost * snap.upper_depth;
-        let mut map = self.groups.write_hash(sig.group_hash);
-        let Some(group) = map.get_mut(sig.group_hash, &sig.group_key) else {
+        let map = self.groups.read_hash(sig.group_hash);
+        let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
             return Vec::new();
         };
         let mut touched = Vec::new();

@@ -85,13 +85,14 @@ pub fn joint_transfer_upper_mask(
     Some(out_faint)
 }
 
-/// True when lower witness e covers every target c covers, no stronger.
-pub fn joint_lower_witness_dominates(
+/// True when lower witness e covers every target c covers, within `val_eps`.
+pub(crate) fn joint_lower_witness_dominates_eps(
     e: &JointWitness,
     c: &JointWitness,
     group: &JointGroupView,
+    val_eps: f64,
 ) -> bool {
-    if e.val < c.val - EPSILON || e.depth > c.depth {
+    if e.val < c.val - val_eps || e.depth > c.depth {
         return false;
     }
     if (e.faint_mask & !c.faint_mask) != 0 {
@@ -127,13 +128,23 @@ pub fn joint_lower_witness_dominates(
     true
 }
 
-/// True when upper witness e covers every target c covers, no weaker.
-pub fn joint_upper_witness_dominates(
+/// True when lower witness e covers every target c covers, no stronger.
+pub fn joint_lower_witness_dominates(
     e: &JointWitness,
     c: &JointWitness,
     group: &JointGroupView,
 ) -> bool {
-    if e.val > c.val + EPSILON || e.depth > c.depth {
+    joint_lower_witness_dominates_eps(e, c, group, EPSILON)
+}
+
+/// True when upper witness e covers every target c covers, within `val_eps`.
+pub(crate) fn joint_upper_witness_dominates_eps(
+    e: &JointWitness,
+    c: &JointWitness,
+    group: &JointGroupView,
+    val_eps: f64,
+) -> bool {
+    if e.val > c.val + val_eps || e.depth > c.depth {
         return false;
     }
     if (e.faint_mask & !c.faint_mask) != 0 {
@@ -167,4 +178,13 @@ pub fn joint_upper_witness_dominates(
         }
     }
     true
+}
+
+/// True when upper witness e covers every target c covers, no weaker.
+pub fn joint_upper_witness_dominates(
+    e: &JointWitness,
+    c: &JointWitness,
+    group: &JointGroupView,
+) -> bool {
+    joint_upper_witness_dominates_eps(e, c, group, EPSILON)
 }

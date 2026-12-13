@@ -265,3 +265,54 @@ fn joint_split_watchers_and_envelope_filter_wake_exact_targets() {
     assert_eq!(out.lazy_wakes[0].kind, 1);
     assert_eq!(out.lazy_wakes[0].lower.map(|l| l.0), Some(0.5));
 }
+
+#[test]
+fn joint_delta_coalesces_non_tight_micro_ticks_but_flushes_tight_bounds() {
+    let key = state(100, [16, 16, 16, 16]);
+    let arena = arena_of(&[key.clone(), key.clone()]);
+    let (a, b) = (
+        crate::solver::arena::NodeId(0),
+        crate::solver::arena::NodeId(1),
+    );
+    let _ = arena.get(a).joint_sig.set(Some(joint_sig(
+        key.clone(),
+        [100, -100],
+        [16, 16, 16, 16],
+        [0, 0],
+    )));
+    let _ = arena
+        .get(b)
+        .joint_sig
+        .set(Some(joint_sig(key, [100, -100], [16, 16, 16, 16], [0, 0])));
+    let store = JointShardStore::with_tolerance(0.04);
+    assert!(store.register(&arena, None, a));
+    assert!(store.register(&arena, None, b));
+
+    let mut out = PropagationOutput::default();
+    arena.get(a).bound.update_lower(0.500, 2, 0, false);
+    store.propagate(&arena, a, None, &mut out);
+    assert!((arena.get(b).bound.read().lower - 0.500).abs() <= EPSILON);
+
+    // Non-tight micro-tick (< prop_delta = 0.002) is coalesced without subscriber lock.
+    out.clear();
+    arena.get(a).bound.update_lower(0.501, 2, 0, false);
+    store.propagate(&arena, a, None, &mut out);
+    assert_eq!(out.pp_updates, 0);
+    assert!((arena.get(b).bound.read().lower - 0.500).abs() <= EPSILON);
+
+    // Meaningful step (> 0.002) propagates immediately.
+    out.clear();
+    arena.get(a).bound.update_lower(0.505, 2, 0, false);
+    store.propagate(&arena, a, None, &mut out);
+    assert_eq!(out.pp_updates, 1);
+    assert!((arena.get(b).bound.read().lower - 0.505).abs() <= EPSILON);
+
+    // Tight/converged node (width <= 0.04) flushes even a < 0.002 step at full precision.
+    out.clear();
+    arena.get(a).bound.update_lower(0.506, 2, 0, false);
+    arena.get(a).bound.update_upper(0.520, 2, 0, false);
+    store.propagate(&arena, a, None, &mut out);
+    let peer = arena.get(b).bound.read();
+    assert!((peer.lower - 0.506).abs() <= EPSILON);
+    assert!((peer.upper - 0.520).abs() <= EPSILON);
+}

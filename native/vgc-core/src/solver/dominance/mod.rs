@@ -209,10 +209,14 @@ pub struct DominanceIndex {
 
 impl DominanceIndex {
     pub fn new() -> Self {
+        Self::with_tolerance(0.0)
+    }
+
+    pub fn with_tolerance(tolerance: f64) -> Self {
         Self {
             monotone: MonotoneShardStore::new(),
             pp: PpShardStore::new(),
-            joint: JointShardStore::new(),
+            joint: JointShardStore::with_tolerance(tolerance),
             exact: ExactWatcherStore::new(),
         }
     }

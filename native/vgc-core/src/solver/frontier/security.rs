@@ -4,8 +4,8 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::solver::arena::{
-    BoundSnapshot, CellConcurrency, ChunkedArena, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER,
-    EPSILON, FRONTIER_TIE_EPSILON as TIE,
+    BoundSnapshot, CellConcurrency, ChunkedArena, NodeMatrix, CELL_EXPANDING, DEFAULT_LOWER,
+    DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON as TIE,
 };
 
 use super::joint;
@@ -230,6 +230,7 @@ impl<'a> Axis<'a> {
         let mut best: Option<Candidate> = None;
         let mut best_endpoint = f64::INFINITY;
         let mut best_round = u32::MAX;
+        let mut best_eff_gap = f64::INFINITY;
         let mut best_danger = f64::NEG_INFINITY;
         for b in 0..self.responses {
             let (i, j) = self.coords(axis, b);
@@ -258,6 +259,21 @@ impl<'a> Axis<'a> {
                 matrix.row_lower_sum[i] / matrix.n as f64
             };
             let score = adjust_score(config, conc, i, j, gap);
+            let eff_gap = if self.large && config.virtual_loss {
+                match conc {
+                    Some(c) => {
+                        let expanding = if c.load_state(i, j) == CELL_EXPANDING {
+                            4.0
+                        } else {
+                            0.0
+                        };
+                        gap + 2.0 * c.get_in_flight(i, j) as f64 + expanding
+                    }
+                    None => gap,
+                }
+            } else {
+                gap
+            };
             let better = best.is_none_or(|prev| {
                 if (endpoint - best_endpoint).abs() > eps {
                     return endpoint < best_endpoint;
@@ -265,10 +281,16 @@ impl<'a> Axis<'a> {
                 if round != best_round {
                     return round < best_round;
                 }
-                // Diversifying workers rank equally urgent responses by
-                // adjusted score. The pilot keeps the TS gap ordering.
-                if config.virtual_loss && (score - prev.score).abs() > TIE {
-                    return score > prev.score;
+                // On large matrices keep refutation-first (narrow gap first) while
+                // still pushing busy/expanding cells behind idle replies.
+                if config.virtual_loss {
+                    if self.large {
+                        if (eff_gap - best_eff_gap).abs() > TIE {
+                            return eff_gap < best_eff_gap;
+                        }
+                    } else if (score - prev.score).abs() > TIE {
+                        return score > prev.score;
+                    }
                 }
                 if (gap - prev.gap).abs() > EPSILON {
                     return if self.large {
@@ -305,6 +327,7 @@ impl<'a> Axis<'a> {
                 best = Some(Candidate { i, j, score, gap });
                 best_endpoint = endpoint;
                 best_round = round;
+                best_eff_gap = eff_gap;
                 best_danger = danger;
             }
         }
@@ -482,6 +505,44 @@ mod tests {
                 bound.upper = 0.1;
             }
             assert!(!Axis::new(&matrix, bound, lower, None).focused);
+        }
+    }
+
+    #[test]
+    fn large_matrix_virtual_loss_prefers_idle_refutation_and_diversifies_busy_cells() {
+        for lower in [true, false] {
+            let arena = ChunkedArena::new();
+            let mut matrix = NodeMatrix::new(6, 6);
+            if lower {
+                // Row 0 has a narrow refutation reply at col 1 ([-1.0, -0.84], gap = 0.16).
+                matrix.upper_matrix[1] = -0.84;
+            } else {
+                // Col 0 has a narrow refutation reply at row 1 ([0.84, 1.0], gap = 0.16).
+                matrix.lower_matrix[6] = 0.84;
+            }
+            refresh_axis_stats(&mut matrix);
+            let bound = BoundSnapshot::default_unbounded();
+            let axis = Axis::new(&matrix, bound, lower, None);
+            let conc = CellConcurrency::new(6, 6);
+            let cfg = FrontierConfig {
+                virtual_loss: true,
+                worker_id: 1,
+                ..FrontierConfig::default()
+            };
+
+            let target = if lower { (0, 1) } else { (1, 0) };
+            let idle = axis.response(&arena, &cfg, Some(&conc), 0).unwrap();
+            assert_eq!((idle.i, idle.j), target);
+
+            {
+                let _busy = conc.enter_in_flight(target.0, target.1);
+                let diverted = axis.response(&arena, &cfg, Some(&conc), 0).unwrap();
+                assert_ne!((diverted.i, diverted.j), target);
+            }
+
+            assert!(conc.try_claim_expand(target.0, target.1));
+            let diverted_expand = axis.response(&arena, &cfg, Some(&conc), 0).unwrap();
+            assert_ne!((diverted_expand.i, diverted_expand.j), target);
         }
     }
 }
