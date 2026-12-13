@@ -270,12 +270,16 @@ pub(crate) fn select(
             let (hi_val, hi_faint, hi_drain) = realized_upper(outcome, arena);
             let lo_bad = has_lower(outcome) && lower_violated(outcome, lo_val, lo_faint, lo_drain);
             let hi_bad = has_upper(outcome) && upper_violated(outcome, hi_val, hi_faint, hi_drain);
-            if (has_lower(outcome) && !lo_bad) || (has_upper(outcome) && !hi_bad) {
+            let lo_ok = has_lower(outcome) && !lo_bad;
+            let hi_ok = has_upper(outcome) && !hi_bad;
+            let has_wanted = if prefer_lower { lo_ok } else { hi_ok };
+            if has_wanted || (limit_reached && (lo_ok || hi_ok)) {
                 if score > best_corner_score + EPSILON {
                     best_corner_score = score;
                     best_corner = Some(idx);
                 }
-                if (lo_can || hi_can)
+                let wanted_can = if prefer_lower { lo_can } else { hi_can };
+                if wanted_can
                     && box_gap >= FULL_SPREAD - EPSILON
                     && outcome.probability > best_untouched
                 {
@@ -285,7 +289,7 @@ pub(crate) fn select(
                 best_opaque_score = score;
                 best_opaque = Some(idx);
                 best_opaque_prob = outcome.probability;
-                best_opaque_violated = lo_bad || hi_bad;
+                best_opaque_violated = if prefer_lower { lo_bad } else { hi_bad };
             }
             continue;
         }

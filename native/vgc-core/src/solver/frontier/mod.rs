@@ -17,6 +17,7 @@ mod tests;
 
 use crate::solver::arena::{CellGroupId, ChunkedArena, NodeId};
 use crate::solver::child::ChildSelectScratch;
+use crate::solver::signatures::SplitTarget;
 
 pub use policy::selection_policy_for_root;
 
@@ -71,6 +72,7 @@ pub enum FrontierAction {
         node: NodeId,
         group_id: CellGroupId,
         outcome_idx: usize,
+        target: SplitTarget,
     },
     MaterializeLazy {
         node: NodeId,

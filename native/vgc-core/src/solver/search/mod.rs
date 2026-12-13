@@ -564,8 +564,9 @@ fn search(
                 node,
                 group_id,
                 outcome_idx,
+                target,
             } => {
-                ops::split_outcome(solver, node, group_id, outcome_idx, &mut backup);
+                ops::split_outcome(solver, node, group_id, outcome_idx, target, &mut backup);
                 node
             }
             FrontierAction::MaterializeLazy {

@@ -41,29 +41,28 @@ pub(crate) fn box_side(
                 .then_some(lazy)
         }
     };
-    let Some((value, depth, faint, drain)) = raw else {
-        return (default, 0, 0, false);
-    };
-    let req_faint = [o.lower_req_no_faint_mask, o.upper_req_no_faint_mask][k];
-    let req_drain = [o.lower_req_no_drain, o.upper_req_no_drain][k];
-    let valid = (req_faint == 0 || faint & req_faint == 0) && (!req_drain || !drain);
-    let stored = [o.valid_box_lower, o.valid_box_upper][k];
-    let better = if k == LOWER {
-        value > stored.unwrap_or(DEFAULT_LOWER) + EPSILON
-    } else {
-        value < stored.unwrap_or(DEFAULT_UPPER) - EPSILON
-    };
-    if valid && tightened(k, value) && better {
-        if k == LOWER {
-            o.valid_box_lower = Some(value);
-            o.valid_box_lower_depth = depth;
-            o.valid_box_lower_faint_mask = faint;
-            o.valid_box_lower_used_drain = drain;
+    if let Some((value, depth, faint, drain)) = raw {
+        let req_faint = [o.lower_req_no_faint_mask, o.upper_req_no_faint_mask][k];
+        let req_drain = [o.lower_req_no_drain, o.upper_req_no_drain][k];
+        let valid = (req_faint == 0 || faint & req_faint == 0) && (!req_drain || !drain);
+        let stored = [o.valid_box_lower, o.valid_box_upper][k];
+        let better = if k == LOWER {
+            value > stored.unwrap_or(DEFAULT_LOWER) + EPSILON
         } else {
-            o.valid_box_upper = Some(value);
-            o.valid_box_upper_depth = depth;
-            o.valid_box_upper_faint_mask = faint;
-            o.valid_box_upper_used_drain = drain;
+            value < stored.unwrap_or(DEFAULT_UPPER) - EPSILON
+        };
+        if valid && tightened(k, value) && better {
+            if k == LOWER {
+                o.valid_box_lower = Some(value);
+                o.valid_box_lower_depth = depth;
+                o.valid_box_lower_faint_mask = faint;
+                o.valid_box_lower_used_drain = drain;
+            } else {
+                o.valid_box_upper = Some(value);
+                o.valid_box_upper_depth = depth;
+                o.valid_box_upper_faint_mask = faint;
+                o.valid_box_upper_used_drain = drain;
+            }
         }
     }
     let cache = [o.valid_box_lower, o.valid_box_upper][k].map(|stored| {

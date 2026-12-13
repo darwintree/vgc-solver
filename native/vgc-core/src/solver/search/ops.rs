@@ -8,12 +8,14 @@
 //! transposition table or the dominance index. Parent links are only written
 //! after the matrix lock is released.
 
+mod inherit;
 mod intern;
 mod lazy;
 pub use lazy::materialize_lazy;
 
 use std::sync::atomic::Ordering;
 
+use inherit::{apply_inherited_bounds, validated_box_bound};
 use intern::{intern_outcome, LazyWatch};
 
 use smallvec::SmallVec;
@@ -29,7 +31,7 @@ use crate::solver::backup::{backup_from, BackupScratch};
 use crate::solver::dominance::ExactWakeEvent;
 use crate::solver::search::SharedSolver;
 use crate::solver::signatures::{
-    format_step_outcomes, protect_contraction_info, MonotoneAnalyzer, ViolatedSide,
+    format_step_outcomes, protect_contraction_info, MonotoneAnalyzer, SplitTarget, ViolatedSide,
 };
 use crate::state::{PersistentState, SideAction, SlotAction, TurnScratch};
 
@@ -380,12 +382,14 @@ impl Drop for ClaimGuard<'_> {
     }
 }
 
-/// Splits one monotone box outcome in place.
+/// Splits one monotone box outcome in place, peeling axes blocking `target` first
+/// and inheriting any validated parent box bounds (with provenance) into subsets.
 pub fn split_outcome(
     solver: &SharedSolver,
     node_id: NodeId,
     group_id: CellGroupId,
     outcome_idx: usize,
+    target: SplitTarget,
     backup_scratch: &mut BackupScratch,
 ) -> bool {
     let node = solver.arena.get(node_id);
@@ -396,7 +400,7 @@ pub fn split_outcome(
         return false;
     };
     let use_lazy = solver.options.lazy_cells && solver.root_is_large_matrix.load(Ordering::Relaxed);
-    let (data, violated, target_uid) = {
+    let (data, violated, target_uid, inherit_lo, inherit_hi) = {
         let matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
         let Some(outcome) = matrix.outcome(group_id, outcome_idx) else {
             return false;
@@ -404,10 +408,24 @@ pub fn split_outcome(
         let Some(data) = outcome.box_data.as_ref() else {
             return false;
         };
-        (data.clone(), violated_side(solver, outcome), outcome.uid)
+        let (ilo, ihi) = if data.tail.is_none() {
+            (
+                validated_box_bound(&solver.arena, outcome, true),
+                validated_box_bound(&solver.arena, outcome, false),
+            )
+        } else {
+            (None, None)
+        };
+        (
+            data.clone(),
+            violated_side(solver, outcome),
+            outcome.uid,
+            ilo,
+            ihi,
+        )
     };
 
-    let replacements = data.split(&solver.ctx, violated);
+    let replacements = data.split_for(&solver.ctx, violated, target);
     if replacements.is_empty() {
         return false;
     }
@@ -416,7 +434,8 @@ pub fn split_outcome(
     let mut bounded: Vec<BoundedOutcome> = Vec::with_capacity(replacements.len());
     for r in replacements {
         let local_idx = bounded.len();
-        let Some(bo) = intern_outcome(solver, r, use_lazy, local_idx, &mut watches, backup_scratch)
+        let Some(mut bo) =
+            intern_outcome(solver, r, use_lazy, local_idx, &mut watches, backup_scratch)
         else {
             // Nothing has been published. Keep the original box and its bounds.
             return false;
@@ -424,6 +443,7 @@ pub fn split_outcome(
         if solver.limit_reached.load(Ordering::Acquire) {
             return false;
         }
+        apply_inherited_bounds(&mut bo, inherit_lo, inherit_hi);
         bounded.push(bo);
     }
     let mass = bounded.iter().map(|o| o.probability).sum::<f64>();

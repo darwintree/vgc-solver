@@ -7,6 +7,7 @@ use crate::solver::arena::{
     EPSILON,
 };
 use crate::solver::child::{select_for_proof, ChildSelection};
+use crate::solver::signatures::SplitTarget;
 
 use super::joint;
 use super::policy::{choose_direction, refresh_axis_stats};
@@ -201,10 +202,20 @@ pub(super) fn plan_node(
                     group_id: Some(gid),
                 }));
             }
+            let split_target = if node_policy == SelectionPolicy::Security {
+                if step_lower {
+                    SplitTarget::Lower
+                } else {
+                    SplitTarget::Upper
+                }
+            } else {
+                SplitTarget::Any
+            };
             Some(Next::Action(FrontierAction::SplitOutcome {
                 node: cur_id,
                 group_id: gid,
                 outcome_idx,
+                target: split_target,
             }))
         }
         ChildSelection::MaterializeLazy {
@@ -400,6 +411,7 @@ pub(crate) fn find_any_frontier(
                                 node: id,
                                 group_id: gid,
                                 outcome_idx: k,
+                                target: SplitTarget::Any,
                             });
                         }
                         if let Some(child) = outcome.child {

@@ -97,7 +97,14 @@ fn partially_allocated_split_preserves_the_whole_box() {
         matrix.group_mut(gid).outcomes = Some(vec![BoundedOutcome::monotone_box(data)]);
         gid
     };
-    assert!(!ops::split_outcome(&solver, id, gid, 0, &mut scratch));
+    assert!(!ops::split_outcome(
+        &solver,
+        id,
+        gid,
+        0,
+        crate::solver::signatures::SplitTarget::Any,
+        &mut scratch,
+    ));
     assert_eq!(solver.stop_reason().as_deref(), Some("max_nodes"));
     let matrix = lock.lock().unwrap();
     let outcomes = matrix.group(gid).outcomes.as_ref().unwrap();

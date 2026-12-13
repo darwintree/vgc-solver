@@ -219,9 +219,10 @@ fn execute_action(
                 node,
                 group_id,
                 outcome_idx,
+                target,
             } => (
                 node,
-                ops::split_outcome(solver, node, group_id, outcome_idx, backup),
+                ops::split_outcome(solver, node, group_id, outcome_idx, target, backup),
             ),
             FrontierAction::MaterializeLazy {
                 node,

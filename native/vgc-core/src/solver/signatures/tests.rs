@@ -9,7 +9,9 @@ use crate::state::{HpDist, HpEntry, SideAction, SlotAction};
 
 use super::analyzer::{AxisMonoMode, MonotoneAnalyzer};
 use super::box_format::format_step_outcomes;
-use super::box_outcome::{make_box_or_singleton, MultiHpAxis, SolverTransitionOutcome};
+use super::box_outcome::{
+    make_box_or_singleton, MultiHpAxis, SolverTransitionOutcome, SplitTarget, ViolatedSide,
+};
 use super::protect_info::protect_contraction_info;
 use super::tests_support::*;
 #[test]
@@ -392,4 +394,90 @@ fn small_tail_bucket_preserves_probability() {
     let mut sum = 0.0;
     collect(&ctx, outs, &mut sum);
     assert!((sum - probs.iter().sum::<f64>()).abs() < 1e-12);
+}
+
+#[test]
+fn directional_split_peels_only_requested_survive_self_axis() {
+    let tackle = mv(
+        b"tackle",
+        TypeId::Normal,
+        MoveCategory::Physical,
+        MoveSpecialKind::Standard,
+    );
+    let ctx = make_ctx(
+        GameType::Singles,
+        vec![poke(empty_ability(), empty_item(), vec![tackle.clone()])],
+        vec![poke(empty_ability(), empty_item(), vec![tackle])],
+    );
+    let parent = make_state(&ctx);
+    let entries: SmallVec<[HpEntry; 16]> = (0..8)
+        .map(|i| HpEntry {
+            hp: 50 + i,
+            prob: 0.125,
+        })
+        .collect();
+    let axes = vec![
+        MultiHpAxis {
+            side: 0,
+            poke_idx: 0,
+            entries: entries.clone(),
+            mode: AxisMonoMode::SurviveSelf,
+            no_lower_cond: false,
+            no_upper_cond: false,
+        },
+        MultiHpAxis {
+            side: 1,
+            poke_idx: 0,
+            entries,
+            mode: AxisMonoMode::SurviveSelf,
+            no_lower_cond: false,
+            no_upper_cond: false,
+        },
+    ];
+    let SolverTransitionOutcome::MonotoneBox(opaque) = make_box_or_singleton(
+        &ctx,
+        0,
+        &std::sync::Arc::new(parent),
+        1.0,
+        axes,
+    ) else {
+        panic!("opaque box expected");
+    };
+    assert!(!opaque.can_lower && !opaque.can_upper);
+
+    let hi_parts = opaque.split_for(&ctx, ViolatedSide::None, SplitTarget::Upper);
+    assert_eq!(hi_parts.len(), 5);
+    let mut hi_unlocked_mass = 0.0;
+    for part in &hi_parts {
+        let SolverTransitionOutcome::MonotoneBox(b) = part else {
+            panic!("sub-box expected");
+        };
+        assert_eq!(b.axes[1].entries.len(), 8, "side 1 axis must stay intact");
+        if b.can_upper {
+            assert_eq!(b.axes[0].entries.len(), 1);
+            hi_unlocked_mass += b.prob;
+        }
+    }
+    assert!((hi_unlocked_mass - 0.5).abs() < 1e-12);
+    let mut sum_hi = 0.0;
+    collect(&ctx, hi_parts, &mut sum_hi);
+    assert!((sum_hi - 1.0).abs() < 1e-12);
+
+    let lo_parts = opaque.split_for(&ctx, ViolatedSide::None, SplitTarget::Lower);
+    assert_eq!(lo_parts.len(), 5);
+    let mut lo_unlocked_mass = 0.0;
+    for part in &lo_parts {
+        let SolverTransitionOutcome::MonotoneBox(b) = part else {
+            panic!("sub-box expected");
+        };
+        assert_eq!(b.axes[0].entries.len(), 8, "side 0 axis must stay intact");
+        if b.can_lower {
+            assert_eq!(b.axes[1].entries.len(), 1);
+            lo_unlocked_mass += b.prob;
+        }
+    }
+    assert!((lo_unlocked_mass - 0.5).abs() < 1e-12);
+    let mut sum_lo = 0.0;
+    collect(&ctx, lo_parts, &mut sum_lo);
+    assert!((sum_lo - 1.0).abs() < 1e-12);
 }

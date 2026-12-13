@@ -18,6 +18,14 @@ pub enum ViolatedSide {
     Both,
 }
 
+/// Which proof endpoint a box split is trying to unlock first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitTarget {
+    Any,
+    Lower,
+    Upper,
+}
+
 #[derive(Debug, Clone)]
 pub struct MultiHpAxis {
     pub side: u8,
@@ -309,6 +317,15 @@ impl MonotoneBoxData {
         ctx: &StaticContext,
         violated: ViolatedSide,
     ) -> Vec<SolverTransitionOutcome> {
+        self.split_for(ctx, violated, SplitTarget::Any)
+    }
+
+    pub fn split_for(
+        &self,
+        ctx: &StaticContext,
+        violated: ViolatedSide,
+        target_side: SplitTarget,
+    ) -> Vec<SolverTransitionOutcome> {
         if let Some(tail) = &self.tail {
             let count = tail.len().min(4);
             let mut out = Vec::with_capacity(count + 1);
@@ -334,7 +351,9 @@ impl MonotoneBoxData {
         let mut out = Vec::new();
 
         if !self.can_lower || !self.can_upper || v_lo || v_hi {
-            let mut blocking: Vec<usize> = Vec::new();
+            let mut blocking_lo: SmallVec<[usize; 4]> = SmallVec::new();
+            let mut blocking_hi: SmallVec<[usize; 4]> = SmallVec::new();
+            let mut blocking_any: SmallVec<[usize; 4]> = SmallVec::new();
             for (i, a) in axes.iter().enumerate() {
                 if a.entries.len() <= 1 {
                     continue;
@@ -353,15 +372,29 @@ impl MonotoneBoxData {
                         || a.no_upper_cond
                         || (a.mode == AxisMonoMode::SurviveSelf && a.side == 0)))
                     || (v_hi && is_upper_cond);
+                if blocks_lower {
+                    blocking_lo.push(i);
+                }
+                if blocks_upper {
+                    blocking_hi.push(i);
+                }
                 if blocks_lower || blocks_upper {
-                    blocking.push(i);
+                    blocking_any.push(i);
                 }
             }
+
+            // Direction-aware selection: when proving one side (e.g. Upper), peel ONLY
+            // the axes blocking that side so opposite-side SurviveSelf axes stay intact.
+            let blocking: &[usize] = match target_side {
+                SplitTarget::Lower if !blocking_lo.is_empty() => &blocking_lo,
+                SplitTarget::Upper if !blocking_hi.is_empty() => &blocking_hi,
+                _ => &blocking_any,
+            };
 
             if blocking.len() >= 2 {
                 let mut cur_axes = axes.clone();
                 let mut cur_prob = probability;
-                for &ax_idx in &blocking {
+                for &ax_idx in blocking {
                     let target = &cur_axes[ax_idx];
                     let len = target.entries.len();
                     let total = axis_total(&target.entries);

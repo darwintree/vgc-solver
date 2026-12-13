@@ -18,7 +18,8 @@ mod tests_support;
 pub use analyzer::{AxisMonoMode, MonotoneAnalyzer};
 pub use box_format::format_step_outcomes;
 pub use box_outcome::{
-    compute_faint_mask, MonotoneBoxData, MultiHpAxis, SolverTransitionOutcome, ViolatedSide,
+    compute_faint_mask, MonotoneBoxData, MultiHpAxis, SolverTransitionOutcome, SplitTarget,
+    ViolatedSide,
 };
 pub use keys::{
     canonical_masked_state, JointGroupKey, JointMonoPpSignature, MonotoneKind, MonotoneSignature,
