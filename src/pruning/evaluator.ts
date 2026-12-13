@@ -378,8 +378,8 @@ function parseHpFraction(hpStr: string | undefined): {pct: number; status: Statu
   const parts = hpStr.trim().split(/\s+/);
   const rawStatus = (parts[1] || '') as StatusId | 'fnt' | '';
   if (parts[0] === '0' || parts[0].startsWith('0/')) return {pct: 0, status: 'fnt'};
-  const m = parts[0].match(/^(\d+)\/(\d+)$/);
-  if (!m) return {pct: 100, status: rawStatus};
+  const m = parts[0].match(/^(\d+)\/(\d+)[gyr]?$/);
+  if (!m || Number(m[2]) <= 0) return {pct: 100, status: rawStatus};
   return {pct: (Number(m[1]) / Number(m[2])) * 100, status: rawStatus};
 }
 

@@ -50,8 +50,8 @@ function parseHpFraction(hpStr) {
   const parts = hpStr.trim().split(/\s+/);
   const status = parts[1] || '';
   if (parts[0] === '0' || parts[0].startsWith('0/')) return {pct: 0, status: 'fnt'};
-  const m = parts[0].match(/^(\d+)\/(\d+)$/);
-  if (!m) return {pct: 100, status};
+  const m = parts[0].match(/^(\d+)\/(\d+)[gyr]?$/);
+  if (!m || Number(m[2]) <= 0) return {pct: 100, status};
   return {pct: (Number(m[1]) / Number(m[2])) * 100, status};
 }
 
