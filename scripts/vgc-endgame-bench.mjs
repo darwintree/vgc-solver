@@ -21,7 +21,6 @@ function parseArgs(argv) {
     filter: '',
     includeForfeit: false,
     profile: false,
-    gpuPrior: false,
     engine: 'compact',
     threads: 1,
   };
@@ -36,7 +35,6 @@ function parseArgs(argv) {
     else if (a === '--threads' && argv[i + 1]) opts.threads = Number(argv[++i]);
     else if (a === '--include-forfeit') opts.includeForfeit = true;
     else if (a === '--profile') opts.profile = true;
-    else if (a === '--gpu-prior') opts.gpuPrior = true;
   }
   return opts;
 }
@@ -491,7 +489,7 @@ function main() {
     if (opts.limit > 0 && cases.length >= opts.limit) break;
   }
 
-  console.log(`VGC <=3v3 Endgame Benchmark | engine=${opts.engine} | threads=${opts.threads} | rem=${opts.rem} | maxSearchMs=${opts.maxMs} | tol=${opts.tol} | gpuPrior=${opts.gpuPrior} | cases=${cases.length}`);
+  console.log(`VGC <=3v3 Endgame Benchmark | engine=${opts.engine} | threads=${opts.threads} | rem=${opts.rem} | maxSearchMs=${opts.maxMs} | tol=${opts.tol} | cases=${cases.length}`);
   console.log('─'.repeat(118));
   console.log(
     'ID'.padEnd(12),
@@ -519,8 +517,6 @@ function main() {
   let wrLe25 = 0;
   let signCert = 0;
   let maxDropMs = 0;
-  let totalGpuCalls = 0;
-  let totalGpuMs = 0;
   const byShape = new Map();
 
   for (const c of cases) {
@@ -534,7 +530,6 @@ function main() {
       threads: opts.threads,
       tolerance: opts.tol,
       maxSearchMs: opts.maxMs,
-      gpuOrderingPrior: opts.gpuPrior,
     });
     const t0 = performance.now();
     const res = solver.solve(c.battle);
@@ -543,8 +538,6 @@ function main() {
     if (res.converged) convergedCount++;
     totalSearchMs += res.stats.searchMs;
     totalWallMs += totalMs;
-    totalGpuCalls += res.stats.gpuPriorCalls || 0;
-    totalGpuMs += res.stats.gpuPriorMs || 0;
     const width = res.upperBound - res.lowerBound;
     totalWidth += width;
     if (width <= 0.10 + 1e-9) wrLe5++;
@@ -646,10 +639,9 @@ function main() {
   }
 
   console.log('─'.repeat(118));
-  const gpuNote = opts.gpuPrior ? ` | gpuPrior=${totalGpuCalls} calls (${totalGpuMs.toFixed(1)}ms)` : '';
   const nCases = Math.max(1, cases.length);
   const avgWrWidthPct = ((totalWidth / nCases) / 2) * 100;
-  console.log(`Summary: ${convergedCount}/${cases.length} converged | avgWinRateWidth=${avgWrWidthPct.toFixed(1)}% | wr<=5%:${wrLe5} wr<=12.5%:${wrLe12_5} wr<=25%:${wrLe25} signCert:${signCert}/${cases.length} | totalSearchMs=${(totalSearchMs / 1000).toFixed(2)}s totalWallMs=${(totalWallMs / 1000).toFixed(2)}s maxOverhead=${maxDropMs.toFixed(0)}ms${gpuNote}`);
+  console.log(`Summary: ${convergedCount}/${cases.length} converged | avgWinRateWidth=${avgWrWidthPct.toFixed(1)}% | wr<=5%:${wrLe5} wr<=12.5%:${wrLe12_5} wr<=25%:${wrLe25} signCert:${signCert}/${cases.length} | totalSearchMs=${(totalSearchMs / 1000).toFixed(2)}s totalWallMs=${(totalWallMs / 1000).toFixed(2)}s maxOverhead=${maxDropMs.toFixed(0)}ms`);
   for (const [shape, s] of [...byShape.entries()].sort()) {
     console.log(`  ${shape}: ${s.conv}/${s.total} converged | avgWidth=${(s.sumWidth / s.total).toFixed(4)} | avgSearchMs=${(s.sumMs / s.total).toFixed(1)}ms`);
   }

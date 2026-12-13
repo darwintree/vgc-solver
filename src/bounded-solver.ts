@@ -128,7 +128,6 @@ class BoundedSearch {
       selectionPolicy: options.selectionPolicy ?? 'auto',
       engine: options.engine ?? 'auto',
       threads: options.threads ?? 1,
-      gpuOrderingPrior: options.gpuOrderingPrior ?? false,
     };
     if (!['auto', 'security', 'joint'].includes(this.options.selectionPolicy)) {
       throw new RangeError('selectionPolicy must be auto, security, or joint');
@@ -208,9 +207,7 @@ class BoundedSearch {
         }
       }
       if (compactAdmitted) {
-        const compactAdapter = createEngineBoundedAdapter(battle, {
-          gpuOrderingPrior: this.options.gpuOrderingPrior,
-        });
+        const compactAdapter = createEngineBoundedAdapter(battle);
         if (compactAdapter) {
           this.adapter = compactAdapter;
           engineLabel = 'compact';
@@ -1606,7 +1603,7 @@ class BoundedSolver extends BoundedSearch {
     if (!this.explicitAdapter && this.options.engine === 'native') {
       return solveBattleNative(battle, this.options);
     }
-    if (!this.explicitAdapter && this.options.engine === 'auto' && !this.options.gpuOrderingPrior) {
+    if (!this.explicitAdapter && this.options.engine === 'auto') {
       const nativeResult = trySolveBattleNative(battle, this.options);
       if (nativeResult) return nativeResult;
     }

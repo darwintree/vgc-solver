@@ -12,7 +12,7 @@ import {
   stateFromBattle,
   stepBattle,
 } from '../src/engine';
-import {extractReplayEndgameState} from '../src/pruning/evaluator';
+import {extractReplayEndgameState} from './helpers/replay-endgame';
 import type {DynamicState, SideAction, StaticBattleContext} from '../src/engine/types';
 import {enumerateTurn} from '../src/showdown-adapter';
 import {

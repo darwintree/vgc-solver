@@ -170,8 +170,6 @@ export interface BoundedOptions extends SolverOptions {
   engine?: 'auto' | 'compact' | 'showdown' | 'native';
   /** Worker threads passed to the native solver (positive integer, default 1). */
   threads?: number;
-  /** Opt-in GPU rollout heatmap + approximate Nash lossless ordering prior (default false). */
-  gpuOrderingPrior?: boolean;
   adapter?: BoundedAdapter;
 }
 
