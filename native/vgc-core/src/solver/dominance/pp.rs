@@ -19,13 +19,18 @@ use crate::state::PersistentState;
 use super::{clean, Bounds, PropagationOutput, ShardedMap};
 
 /// Two PP vectors are compatible when they only differ above the threshold.
+#[inline]
 pub fn pp_vectors_compatible(a: &[u8], b: &[u8], threshold: u16) -> bool {
     if a.len() != b.len() {
         return false;
     }
+    if threshold >= u8::MAX as u16 {
+        return a == b;
+    }
+    let thr = threshold as u8;
     a.iter()
         .zip(b)
-        .all(|(&x, &y)| x == y || (x as u16 > threshold && y as u16 > threshold))
+        .all(|(&x, &y)| x == y || (x > thr && y > thr))
 }
 
 #[derive(Debug, Clone)]

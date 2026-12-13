@@ -1,14 +1,12 @@
-//! 64-way sharded joint HPxPP dominance groups with split witness/subscriber locks.
-//!
-//! Mirrors the joint group in src/bounded/dominance.ts: Pareto witness sets for
-//! lower and upper bounds, active nodes capped and compacted in place, and
-//! lazily subscribed watchers that emit wake events from inside the group.
+//! 64-way sharded joint HPxPP dominance groups with split witness and
+//! four-way subscriber locks (`active`, `concrete`, `lower_corners`, `upper_corners`).
 //!
 //! Lock discipline:
 //! - The shard map RwLock is only held to look up or insert `Arc<JointGroup>`.
-//! - `group.witnesses` (RwLock) and `group.subscribers` (Mutex) are never nested.
-//! - `register_node` subscribes before reading witnesses, and `propagate` writes
-//!   witnesses before notifying subscribers, guaranteeing zero missed wakeups.
+//! - `group.witnesses` (RwLock) and the four subscriber Mutexes are never nested.
+//! - `register_node` subscribes (and publishes atomic envelopes) before reading
+//!   witnesses, while `propagate` writes witnesses before checking atomic envelopes
+//!   and notifying subscribers, guaranteeing zero missed wakeups.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -17,13 +15,14 @@ use smallvec::SmallVec;
 
 use crate::solver::arena::{
     CellGroupId, ChunkedArena, NodeId, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
-    MAX_JOINT_ACTIVE_NODES, MAX_JOINT_LAZY_WATCHERS, MAX_PP_PROP_DEPTH,
+    MAX_JOINT_LAZY_WATCHERS, MAX_PP_PROP_DEPTH,
 };
 use crate::solver::signatures::{JointGroupKey, JointMonoPpSignature};
 
 use super::{Bounds, PropagationOutput, ShardedMap};
 
 mod prop;
+mod subs;
 mod transfer;
 
 pub use transfer::{
@@ -31,6 +30,9 @@ pub use transfer::{
     joint_upper_witness_dominates,
 };
 pub(crate) use transfer::{joint_lower_witness_dominates_eps, joint_upper_witness_dominates_eps};
+
+use prop::Side;
+use subs::{ActiveSubList, ConcreteWatchList, CornerAtomics, CornerWatchList, SubAtomics};
 
 /// Immutable group-level part of a joint signature.
 #[derive(Debug, Clone)]
@@ -78,68 +80,18 @@ pub(crate) struct JointWitnesses {
     pub upper: Vec<JointWitness>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct ActiveNodeEntry {
-    pub id: NodeId,
-    pub vec: SmallVec<[i16; 12]>,
-    pub pp: SmallVec<[u8; 24]>,
-    pub cached_lower: f64,
-    pub cached_upper: f64,
-}
-
-#[derive(Debug)]
-pub(crate) struct JointSubscribers {
-    pub active_nodes: Vec<ActiveNodeEntry>,
-    pub concrete_watchers: Vec<JointLazyWatcher>,
-    pub lower_watchers: Vec<JointLazyWatcher>,
-    pub upper_watchers: Vec<JointLazyWatcher>,
-    pub min_active_lower: f64,
-    pub max_active_upper: f64,
-    pub active_max_vec: SmallVec<[i16; 12]>,
-    pub active_min_vec: SmallVec<[i16; 12]>,
-    pub min_concrete_lower: f64,
-    pub max_concrete_upper: f64,
-    pub min_lower_only: f64,
-    pub max_upper_only: f64,
-    pub concrete_max_vec: SmallVec<[i16; 12]>,
-    pub concrete_min_vec: SmallVec<[i16; 12]>,
-    pub lower_max_vec: SmallVec<[i16; 12]>,
-    pub upper_min_vec: SmallVec<[i16; 12]>,
-}
-
-impl JointSubscribers {
-    fn new(dims: usize) -> Self {
-        Self {
-            active_nodes: Vec::new(),
-            concrete_watchers: Vec::new(),
-            lower_watchers: Vec::new(),
-            upper_watchers: Vec::new(),
-            min_active_lower: DEFAULT_UPPER,
-            max_active_upper: DEFAULT_LOWER,
-            active_max_vec: SmallVec::from_elem(i16::MIN, dims),
-            active_min_vec: SmallVec::from_elem(i16::MAX, dims),
-            min_concrete_lower: DEFAULT_UPPER,
-            max_concrete_upper: DEFAULT_LOWER,
-            min_lower_only: DEFAULT_UPPER,
-            max_upper_only: DEFAULT_LOWER,
-            concrete_max_vec: SmallVec::from_elem(i16::MIN, dims),
-            concrete_min_vec: SmallVec::from_elem(i16::MAX, dims),
-            lower_max_vec: SmallVec::from_elem(i16::MIN, dims),
-            upper_min_vec: SmallVec::from_elem(i16::MAX, dims),
-        }
-    }
-
-    #[inline]
-    fn total_watchers(&self) -> usize {
-        self.concrete_watchers.len() + self.lower_watchers.len() + self.upper_watchers.len()
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct JointGroup {
     pub view: JointGroupView,
     pub witnesses: RwLock<JointWitnesses>,
-    pub subscribers: Mutex<JointSubscribers>,
+    pub active: Mutex<ActiveSubList>,
+    pub active_meta: SubAtomics,
+    pub concrete: Mutex<ConcreteWatchList>,
+    pub concrete_meta: SubAtomics,
+    pub lower_corners: Mutex<CornerWatchList>,
+    pub lower_corners_meta: CornerAtomics,
+    pub upper_corners: Mutex<CornerWatchList>,
+    pub upper_corners_meta: CornerAtomics,
     pub watcher_count: AtomicUsize,
 }
 
@@ -154,7 +106,14 @@ impl JointGroup {
                 max_pp_loss_per_turn: sig.max_pp_loss_per_turn,
             },
             witnesses: RwLock::new(JointWitnesses::default()),
-            subscribers: Mutex::new(JointSubscribers::new(dims)),
+            active: Mutex::new(ActiveSubList::new(dims)),
+            active_meta: SubAtomics::new(),
+            concrete: Mutex::new(ConcreteWatchList::new(dims)),
+            concrete_meta: SubAtomics::new(),
+            lower_corners: Mutex::new(CornerWatchList::new(Side::Lower, dims)),
+            lower_corners_meta: CornerAtomics::new(Side::Lower),
+            upper_corners: Mutex::new(CornerWatchList::new(Side::Upper, dims)),
+            upper_corners_meta: CornerAtomics::new(Side::Upper),
             watcher_count: AtomicUsize::new(0),
         }
     }
@@ -171,7 +130,7 @@ fn signature(node: &SearchNode) -> Option<&JointMonoPpSignature> {
 }
 
 #[inline]
-fn extend_max(dst: &mut [i16], src: &[i16]) {
+pub(super) fn extend_max(dst: &mut [i16], src: &[i16]) {
     for (d, &s) in dst.iter_mut().zip(src.iter()) {
         if s > *d {
             *d = s;
@@ -180,7 +139,7 @@ fn extend_max(dst: &mut [i16], src: &[i16]) {
 }
 
 #[inline]
-fn extend_min(dst: &mut [i16], src: &[i16]) {
+pub(super) fn extend_min(dst: &mut [i16], src: &[i16]) {
     for (d, &s) in dst.iter_mut().zip(src.iter()) {
         if s < *d {
             *d = s;
@@ -244,26 +203,17 @@ impl JointShardStore {
         let _ = node.joint_group.set(Arc::clone(&group));
         let is_root = Some(node_id) == root_id;
         if !is_root {
-            let mut subs = group.subscribers.lock().unwrap_or_else(|e| e.into_inner());
-            if subs.active_nodes.iter().any(|e| e.id == node_id) {
-                return false;
-            }
             let init_snap = node.bound.read();
-            if init_snap.width() > 1e-9 {
-                compact_active(&mut subs, arena);
-                if subs.active_nodes.len() < MAX_JOINT_ACTIVE_NODES {
-                    subs.min_active_lower = subs.min_active_lower.min(init_snap.lower);
-                    subs.max_active_upper = subs.max_active_upper.max(init_snap.upper);
-                    extend_max(&mut subs.active_max_vec, &sig.vec);
-                    extend_min(&mut subs.active_min_vec, &sig.vec);
-                    subs.active_nodes.push(ActiveNodeEntry {
-                        id: node_id,
-                        vec: sig.vec.clone(),
-                        pp: sig.pp.clone(),
-                        cached_lower: init_snap.lower,
-                        cached_upper: init_snap.upper,
-                    });
-                }
+            let mut active = group.active.lock().unwrap_or_else(|e| e.into_inner());
+            if !active.subscribe(
+                arena,
+                node_id,
+                &sig.vec,
+                &sig.pp,
+                (init_snap.lower, init_snap.upper),
+                &group.active_meta,
+            ) {
+                return false;
             }
         }
         if is_root {
@@ -275,7 +225,7 @@ impl JointShardStore {
             let witnesses = group.witnesses.read().unwrap_or_else(|e| e.into_inner());
             for w in &witnesses.lower {
                 if w.val <= next.lower + EPSILON {
-                    continue;
+                    break;
                 }
                 if let Some(mask) = joint_transfer_lower_mask(w, &sig.vec, &sig.pp, &group.view) {
                     if w.val > next.upper {
@@ -291,7 +241,7 @@ impl JointShardStore {
             }
             for w in &witnesses.upper {
                 if w.val >= next.upper - EPSILON {
-                    continue;
+                    break;
                 }
                 if let Some(mask) = joint_transfer_upper_mask(w, &sig.vec, &sig.pp, &group.view) {
                     if w.val < next.lower {
@@ -349,17 +299,24 @@ impl JointShardStore {
             return false;
         }
         let group = self.get_or_create_group(sig);
-        if group.view.sides.len() != sig.vec.len()
-            || group.watcher_count.load(Ordering::Relaxed) >= MAX_JOINT_LAZY_WATCHERS
-        {
+        if group.view.sides.len() != sig.vec.len() {
             return false;
         }
-        let mut subs = group.subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        if subs.total_watchers() >= MAX_JOINT_LAZY_WATCHERS {
-            group
-                .watcher_count
-                .store(subs.total_watchers(), Ordering::Relaxed);
-            return false;
+        // Reserve one slot atomically so capped groups reject with zero mutex traffic.
+        let mut cur = group.watcher_count.load(Ordering::Relaxed);
+        loop {
+            if cur >= MAX_JOINT_LAZY_WATCHERS {
+                return false;
+            }
+            match group.watcher_count.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(next) => cur = next,
+            }
         }
         let watcher = JointLazyWatcher {
             parent,
@@ -381,26 +338,18 @@ impl JointShardStore {
         };
         match kind {
             0 => {
-                subs.min_concrete_lower = subs.min_concrete_lower.min(init_lower);
-                subs.max_concrete_upper = subs.max_concrete_upper.max(init_upper);
-                extend_max(&mut subs.concrete_max_vec, &sig.vec);
-                extend_min(&mut subs.concrete_min_vec, &sig.vec);
-                subs.concrete_watchers.push(watcher);
+                let mut concrete = group.concrete.lock().unwrap_or_else(|e| e.into_inner());
+                concrete.push(watcher, &group.concrete_meta);
             }
             1 => {
-                subs.min_lower_only = subs.min_lower_only.min(init_lower);
-                extend_max(&mut subs.lower_max_vec, &sig.vec);
-                subs.lower_watchers.push(watcher);
+                let mut corners = group.lower_corners.lock().unwrap_or_else(|e| e.into_inner());
+                corners.push(watcher, &group.lower_corners_meta);
             }
             _ => {
-                subs.max_upper_only = subs.max_upper_only.max(init_upper);
-                extend_min(&mut subs.upper_min_vec, &sig.vec);
-                subs.upper_watchers.push(watcher);
+                let mut corners = group.upper_corners.lock().unwrap_or_else(|e| e.into_inner());
+                corners.push(watcher, &group.upper_corners_meta);
             }
         }
-        group
-            .watcher_count
-            .store(subs.total_watchers(), Ordering::Relaxed);
         true
     }
 
@@ -463,10 +412,10 @@ impl JointShardStore {
         let (try_lower, try_upper) = {
             let witnesses = group.witnesses.read().unwrap_or_else(|e| e.into_inner());
             let tl = lower_cand.as_ref().is_some_and(|c| {
-                prop::would_insert(prop::Side::Lower, &witnesses.lower, c, &group.view, delta)
+                prop::would_insert(Side::Lower, &witnesses.lower, c, &group.view, delta)
             });
             let tu = upper_cand.as_ref().is_some_and(|c| {
-                prop::would_insert(prop::Side::Upper, &witnesses.upper, c, &group.view, delta)
+                prop::would_insert(Side::Upper, &witnesses.upper, c, &group.view, delta)
             });
             (tl, tu)
         };
@@ -478,23 +427,11 @@ impl JointShardStore {
             let mut witnesses = group.witnesses.write().unwrap_or_else(|e| e.into_inner());
             let il = try_lower
                 && lower_cand.as_ref().is_some_and(|c| {
-                    prop::insert(
-                        prop::Side::Lower,
-                        &mut witnesses.lower,
-                        c,
-                        &group.view,
-                        delta,
-                    )
+                    prop::insert(Side::Lower, &mut witnesses.lower, c, &group.view, delta)
                 });
             let iu = try_upper
                 && upper_cand.as_ref().is_some_and(|c| {
-                    prop::insert(
-                        prop::Side::Upper,
-                        &mut witnesses.upper,
-                        c,
-                        &group.view,
-                        delta,
-                    )
+                    prop::insert(Side::Upper, &mut witnesses.upper, c, &group.view, delta)
                 });
             (il, iu)
         };
@@ -503,17 +440,15 @@ impl JointShardStore {
         }
 
         let mut touched = Vec::new();
-        let mut subs = group.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         if inserted_lower {
             if let Some(cand) = &lower_cand {
-                prop::notify(
-                    prop::Side::Lower,
+                prop::notify_group(
+                    Side::Lower,
                     arena,
                     source_id,
                     root_id,
                     cand,
-                    &group.view,
-                    &mut subs,
+                    group,
                     out,
                     &mut touched,
                 );
@@ -521,22 +456,18 @@ impl JointShardStore {
         }
         if inserted_upper {
             if let Some(cand) = &upper_cand {
-                prop::notify(
-                    prop::Side::Upper,
+                prop::notify_group(
+                    Side::Upper,
                     arena,
                     source_id,
                     root_id,
                     cand,
-                    &group.view,
-                    &mut subs,
+                    group,
                     out,
                     &mut touched,
                 );
             }
         }
-        group
-            .watcher_count
-            .store(subs.total_watchers(), Ordering::Relaxed);
         touched
     }
 
@@ -557,7 +488,7 @@ impl JointShardStore {
         let witnesses = group.witnesses.read().unwrap_or_else(|e| e.into_inner());
         for w in &witnesses.lower {
             if w.val <= bounds.lower + EPSILON {
-                continue;
+                break;
             }
             if let Some(mask) = joint_transfer_lower_mask(w, &sig.vec, &sig.pp, &group.view) {
                 if !crate::solver::dominance::clean(mask, w.used_drain, lo_faint, lo_drain) {
@@ -571,7 +502,7 @@ impl JointShardStore {
         }
         for w in &witnesses.upper {
             if w.val >= bounds.upper - EPSILON {
-                continue;
+                break;
             }
             if let Some(mask) = joint_transfer_upper_mask(w, &sig.vec, &sig.pp, &group.view) {
                 if !crate::solver::dominance::clean(mask, w.used_drain, hi_faint, hi_drain) {
@@ -585,31 +516,4 @@ impl JointShardStore {
         }
         bounds.clamp();
     }
-}
-
-fn compact_active(subs: &mut JointSubscribers, arena: &ChunkedArena) {
-    if subs.active_nodes.len() < MAX_JOINT_ACTIVE_NODES {
-        return;
-    }
-    let mut next_min_l = DEFAULT_UPPER;
-    let mut next_max_u = DEFAULT_LOWER;
-    subs.active_max_vec.fill(i16::MIN);
-    subs.active_min_vec.fill(i16::MAX);
-    let max_vec = &mut subs.active_max_vec;
-    let min_vec = &mut subs.active_min_vec;
-    subs.active_nodes.retain_mut(|e| {
-        let snap = arena.get(e.id).bound.read();
-        e.cached_lower = snap.lower;
-        e.cached_upper = snap.upper;
-        let keep = snap.width() > 1e-9;
-        if keep {
-            next_min_l = next_min_l.min(e.cached_lower);
-            next_max_u = next_max_u.max(e.cached_upper);
-            extend_max(max_vec, &e.vec);
-            extend_min(min_vec, &e.vec);
-        }
-        keep
-    });
-    subs.min_active_lower = next_min_l;
-    subs.max_active_upper = next_max_u;
 }

@@ -101,10 +101,6 @@ pub(crate) fn joint_lower_witness_dominates_eps(
     if e.used_drain && !c.used_drain {
         return false;
     }
-    let margin = (group.max_pp_loss_per_turn as u16 * e.depth + 1).max(3);
-    if !pp_vectors_compatible(&e.pp, &c.pp, margin - 1) {
-        return false;
-    }
     for (k, (&ev, &cv)) in e.vec.iter().zip(c.vec.iter()).enumerate() {
         if ev > cv {
             return false;
@@ -125,7 +121,8 @@ pub(crate) fn joint_lower_witness_dominates_eps(
             }
         }
     }
-    true
+    let margin = (group.max_pp_loss_per_turn as u16 * e.depth + 1).max(3);
+    pp_vectors_compatible(&e.pp, &c.pp, margin - 1)
 }
 
 /// True when lower witness e covers every target c covers, no stronger.
@@ -153,10 +150,6 @@ pub(crate) fn joint_upper_witness_dominates_eps(
     if e.used_drain && !c.used_drain {
         return false;
     }
-    let margin = (group.max_pp_loss_per_turn as u16 * e.depth + 1).max(3);
-    if !pp_vectors_compatible(&e.pp, &c.pp, margin - 1) {
-        return false;
-    }
     for (k, (&ev, &cv)) in e.vec.iter().zip(c.vec.iter()).enumerate() {
         if ev < cv {
             return false;
@@ -177,7 +170,8 @@ pub(crate) fn joint_upper_witness_dominates_eps(
             }
         }
     }
-    true
+    let margin = (group.max_pp_loss_per_turn as u16 * e.depth + 1).max(3);
+    pp_vectors_compatible(&e.pp, &c.pp, margin - 1)
 }
 
 /// True when upper witness e covers every target c covers, no weaker.

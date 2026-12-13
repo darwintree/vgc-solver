@@ -316,3 +316,98 @@ fn joint_delta_coalesces_non_tight_micro_ticks_but_flushes_tight_bounds() {
     assert!((peer.lower - 0.506).abs() <= EPSILON);
     assert!((peer.upper - 0.520).abs() <= EPSILON);
 }
+
+#[test]
+fn joint_sorted_witnesses_keep_strongest_and_evict_weakest_at_cap() {
+    use crate::solver::arena::{NodeId, DEFAULT_LOWER, DEFAULT_UPPER, MAX_JOINT_WITNESSES};
+    use crate::solver::dominance::{pp_vectors_compatible, Bounds};
+
+    let total = MAX_JOINT_WITNESSES + 10;
+    let key = state(100, [16, 16, 16, 16]);
+    let keys = vec![key.clone(); total];
+    let arena = arena_of(&keys);
+    let store = JointShardStore::with_tolerance(0.04);
+    let mut out = PropagationOutput::default();
+
+    let mut weakest_lo_idx = 0usize;
+    let mut weakest_hi_idx = 0usize;
+    let mut strongest_lo = f64::NEG_INFINITY;
+    let mut strongest_hi = f64::INFINITY;
+
+    for i in 0..total {
+        let id = NodeId(i as u32);
+        let hp = 100 + i as i16;
+        let rank_lo = (i * 37 + 13) % total;
+        let rank_hi = (i * 53 + 7) % total;
+        let lo = -0.95 + (rank_lo as f64) * 0.003;
+        let hi = 0.95 - (rank_hi as f64) * 0.003;
+        if rank_lo == 0 {
+            weakest_lo_idx = i;
+        }
+        if rank_hi == 0 {
+            weakest_hi_idx = i;
+        }
+        if lo > strongest_lo {
+            strongest_lo = lo;
+        }
+        if hi < strongest_hi {
+            strongest_hi = hi;
+        }
+        let _ = arena.get(id).joint_sig.set(Some(joint_sig(
+            key.clone(),
+            [hp, -hp],
+            [16, 16, 16, 16],
+            [0, 0],
+        )));
+        assert!(store.register(&arena, None, id));
+        arena.get(id).bound.update_lower(lo, 2, 0, false);
+        arena.get(id).bound.update_upper(hi, 2, 0, false);
+        out.clear();
+        store.propagate(&arena, id, None, &mut out);
+    }
+
+    let super_lower = joint_sig(
+        key.clone(),
+        [100 + total as i16, -100],
+        [16, 16, 16, 16],
+        [0, 0],
+    );
+    let mut lo_bounds = Bounds::default();
+    store.query(&super_lower, &mut lo_bounds, (0, false, 0, false));
+    assert!((lo_bounds.lower - strongest_lo).abs() <= EPSILON);
+
+    let super_upper = joint_sig(
+        key.clone(),
+        [100, -(100 + total as i16)],
+        [16, 16, 16, 16],
+        [0, 0],
+    );
+    let mut hi_bounds = Bounds::default();
+    store.query(&super_upper, &mut hi_bounds, (0, false, 0, false));
+    assert!((hi_bounds.upper - strongest_hi).abs() <= EPSILON);
+
+    // Anti-chain vectors for the evicted weakest lower/upper entries should no longer match.
+    let weak_lo_hp = 100 + weakest_lo_idx as i16;
+    let weak_lo_sig = joint_sig(
+        key.clone(),
+        [weak_lo_hp, -weak_lo_hp],
+        [16, 16, 16, 16],
+        [0, 0],
+    );
+    let mut weak_lo_bounds = Bounds::default();
+    store.query(&weak_lo_sig, &mut weak_lo_bounds, (0, false, 0, false));
+    assert_eq!(weak_lo_bounds.lower, DEFAULT_LOWER);
+
+    let weak_hi_hp = 100 + weakest_hi_idx as i16;
+    let weak_hi_sig = joint_sig(key, [weak_hi_hp, -weak_hi_hp], [16, 16, 16, 16], [0, 0]);
+    let mut weak_hi_bounds = Bounds::default();
+    store.query(&weak_hi_sig, &mut weak_hi_bounds, (0, false, 0, false));
+    assert_eq!(weak_hi_bounds.upper, DEFAULT_UPPER);
+
+    // u8 fast-path threshold edge cases for PP vector compatibility.
+    assert!(pp_vectors_compatible(&[12, 5, 16], &[20, 5, 11], 10));
+    assert!(!pp_vectors_compatible(&[10, 5, 16], &[11, 5, 16], 10));
+    assert!(pp_vectors_compatible(&[255, 16], &[255, 16], 255));
+    assert!(!pp_vectors_compatible(&[255, 16], &[254, 16], 255));
+    assert!(!pp_vectors_compatible(&[255, 16], &[254, 16], 300));
+}
