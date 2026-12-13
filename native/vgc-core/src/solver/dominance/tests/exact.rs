@@ -1,0 +1,180 @@
+//! Exact watcher cap, interned attachment and post-lock helper tests.
+
+use std::sync::Mutex;
+
+use super::support::*;
+use crate::solver::arena::cell::BoundedOutcome;
+use crate::solver::arena::{ChunkedArena, NodeId, SearchNode};
+use crate::solver::dominance::{apply_exact_wakes, apply_lazy_wakes, LazyWakeEvent};
+
+fn parent_with(outcomes: Vec<BoundedOutcome>) -> (ChunkedArena, NodeId, u32) {
+    let arena = arena_of(&[state(100, [16, 16, 16, 16]), state(90, [16, 16, 16, 16])]);
+    let parent = arena.get(NodeId(0));
+    let mut matrix = crate::solver::arena::cell::NodeMatrix::new(1, 1);
+    let (gid, _) = matrix.get_or_create_group(0, 0);
+    matrix.group_mut(gid).outcomes = Some(outcomes);
+    let _ = parent.matrix.set(Mutex::new(matrix));
+    (arena, NodeId(0), gid)
+}
+
+#[test]
+fn exact_watcher_per_state_cap_and_take() {
+    let index = crate::solver::dominance::DominanceIndex::new();
+    let snap = state(50, [16, 16, 16, 16]);
+    for _ in 0..200 {
+        index.register_lazy_watchers(snap.clone(), None, NodeId(0), 0, 0, 0, 0, false, -1.0, 1.0);
+    }
+    let mut wakes = Vec::new();
+    index.on_node_interned(&snap, NodeId(7), &mut wakes);
+    assert_eq!(wakes.len(), 128);
+    assert!(wakes.iter().all(|w| w.target == NodeId(7)));
+    let mut again = Vec::new();
+    index.on_node_interned(&snap, NodeId(7), &mut again);
+    assert!(again.is_empty());
+}
+
+#[test]
+fn apply_exact_wakes_attaches_child_and_parent_link() {
+    let snapshot = state(90, [16, 16, 16, 16]);
+    let (arena, parent, gid) = parent_with(vec![]);
+    let lazy = BoundedOutcome::concrete_lazy(0.5, snapshot.clone(), 0);
+    {
+        let lock = arena.get(parent).matrix.get().unwrap();
+        let mut m = lock.lock().unwrap();
+        m.groups[gid as usize].outcomes = Some(vec![lazy]);
+    }
+    let index = crate::solver::dominance::DominanceIndex::new();
+    index.register_lazy_watchers(snapshot, None, NodeId(0), gid, 0, 0, 0, false, -1.0, 1.0);
+    let mut wakes = Vec::new();
+    index.on_node_interned(&arena.get(NodeId(1)).state, NodeId(1), &mut wakes);
+    let mut dirty = Vec::new();
+    assert_eq!(apply_exact_wakes(&arena, &wakes, &mut dirty), 1);
+    let lock = arena.get(parent).matrix.get().unwrap();
+    let m = lock.lock().unwrap();
+    let outcome = &m.groups[gid as usize].outcomes.as_ref().unwrap()[0];
+    assert_eq!(outcome.child, Some(NodeId(1)));
+    assert!(outcome.lazy_snapshot.is_none());
+    assert_eq!(arena.get(NodeId(1)).snapshot_parents().len(), 1);
+}
+
+#[test]
+fn apply_lazy_wakes_clamps_lower_against_upper() {
+    let (arena, parent, gid) = parent_with(vec![]);
+    let snapshot = state(90, [16, 16, 16, 16]);
+    let mut bo = BoundedOutcome::concrete_lazy(0.5, snapshot, 0);
+    bo.lazy_lower = Some(-0.5);
+    bo.lazy_upper = Some(0.25);
+    {
+        let lock = arena.get(parent).matrix.get().unwrap();
+        let mut m = lock.lock().unwrap();
+        m.groups[gid as usize].outcomes = Some(vec![bo]);
+    }
+    let wake = LazyWakeEvent {
+        parent: NodeId(0),
+        group_id: gid,
+        outcome_idx: 0,
+        kind: 0,
+        lower: Some((0.6, 3, 0, false)),
+        upper: None,
+    };
+    let mut dirty = Vec::new();
+    assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 1);
+    let lock = arena.get(parent).matrix.get().unwrap();
+    let m = lock.lock().unwrap();
+    let outcome = &m.groups[gid as usize].outcomes.as_ref().unwrap()[0];
+    assert_eq!(outcome.lazy_lower, Some(0.25));
+    assert_eq!(outcome.lazy_lower_depth, 3);
+}
+
+fn event(kind: u8) -> LazyWakeEvent {
+    LazyWakeEvent {
+        parent: NodeId(0),
+        group_id: 0,
+        outcome_idx: 0,
+        kind,
+        lower: None,
+        upper: None,
+    }
+}
+
+#[test]
+fn lazy_kind1_respects_no_faint_request() {
+    let (arena, parent, gid) = parent_with(vec![]);
+    let snapshot = state(90, [16, 16, 16, 16]);
+    let mut bo = BoundedOutcome::concrete_lazy(0.5, snapshot, 0);
+    bo.lazy_snapshot = None;
+    bo.lazy_lower_snapshot = Some(Box::new(state(90, [16, 16, 16, 16])));
+    bo.lower_req_no_faint_mask = 0b001;
+    bo.lazy_lower = Some(0.0);
+    {
+        let lock = arena.get(parent).matrix.get().unwrap();
+        let mut m = lock.lock().unwrap();
+        m.groups[gid as usize].outcomes = Some(vec![bo]);
+    }
+    let mut wake = event(1);
+    wake.lower = Some((0.5, 2, 0b001, false));
+    let mut dirty = Vec::new();
+    assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 0);
+
+    let mut wake = event(1);
+    wake.lower = Some((0.5, 2, 0, false));
+    assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 1);
+    let _: fn(&SearchNode) -> _ = |_| ();
+}
+
+#[test]
+fn lazy_kind1_respects_no_drain_request() {
+    let (arena, parent, gid) = parent_with(vec![]);
+    let mut bo = BoundedOutcome::concrete_lazy(0.5, state(90, [16, 16, 16, 16]), 0);
+    bo.lazy_snapshot = None;
+    bo.lazy_lower_snapshot = Some(Box::new(state(90, [16, 16, 16, 16])));
+    bo.lower_req_no_drain = true;
+    bo.lazy_lower = Some(0.0);
+    {
+        let lock = arena.get(parent).matrix.get().unwrap();
+        let mut m = lock.lock().unwrap();
+        m.groups[gid as usize].outcomes = Some(vec![bo]);
+    }
+    let mut dirty = Vec::new();
+    let mut wake = event(1);
+    wake.lower = Some((0.5, 2, 0, true));
+    assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 0);
+    let mut wake = event(1);
+    wake.lower = Some((0.5, 2, 0, false));
+    assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 1);
+}
+
+#[test]
+fn apply_exact_wakes_for_kind2_sets_upper_child() {
+    let (arena, parent, gid) = parent_with(vec![]);
+    let mut bo = BoundedOutcome::concrete_lazy(0.5, state(90, [16, 16, 16, 16]), 0);
+    bo.lazy_snapshot = None;
+    bo.lazy_upper_snapshot = Some(Box::new(state(90, [16, 16, 16, 16])));
+    {
+        let lock = arena.get(parent).matrix.get().unwrap();
+        let mut m = lock.lock().unwrap();
+        m.groups[gid as usize].outcomes = Some(vec![bo]);
+    }
+    let index = crate::solver::dominance::DominanceIndex::new();
+    index.register_lazy_watchers(
+        state(90, [16, 16, 16, 16]),
+        None,
+        NodeId(0),
+        gid,
+        0,
+        2,
+        0,
+        false,
+        -1.0,
+        1.0,
+    );
+    let mut wakes = Vec::new();
+    index.on_node_interned(&arena.get(NodeId(1)).state, NodeId(1), &mut wakes);
+    let mut dirty = Vec::new();
+    assert_eq!(apply_exact_wakes(&arena, &wakes, &mut dirty), 1);
+    let lock = arena.get(parent).matrix.get().unwrap();
+    let m = lock.lock().unwrap();
+    let outcome = &m.groups[gid as usize].outcomes.as_ref().unwrap()[0];
+    assert_eq!(outcome.upper_child, Some(NodeId(1)));
+    assert!(outcome.lazy_upper_snapshot.is_none());
+}

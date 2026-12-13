@@ -13,6 +13,7 @@ use smallvec::SmallVec;
 
 use crate::context::{feature_bit, StaticContext, StatusId, TerrainId, TypeId, WeatherId};
 use crate::engine::damage::{DamageCacheKey, DamageRollResult};
+use crate::engine::invariance::ActionObservation;
 
 /// Sparse HP distribution entry.
 /// `PartialEq`, `Eq`, and `Hash` quantize `prob` at `1e-9` matching `hpDistKey` in TS.
@@ -544,12 +545,28 @@ impl PersistentState {
                     p.locked_move_duration = 0;
                     p.locked_move_true_duration = 0;
                 }
-                // Fields not included in canonicalStateKey
-                p.ability_active = false;
-                p.illusion_active = false;
-                p.no_retreat_used = false;
-                p.used_moves_mask = 0;
-                p.active_turns = 0;
+                // Preserve live ability_active (only suppressed when gastro_acid is active).
+                if p.gastro_acid {
+                    p.ability_active = false;
+                }
+                let has_turn0_move = static_team.get(i).is_some_and(|sp| {
+                    sp.moves
+                        .iter()
+                        .any(|m| m.special_kind == crate::context::MoveSpecialKind::FakeOut)
+                });
+                p.active_turns = if has_turn0_move {
+                    p.active_turns.min(1)
+                } else {
+                    0
+                };
+                let has_last_resort = static_team.get(i).is_some_and(|sp| {
+                    sp.moves
+                        .iter()
+                        .any(|m| m.special_kind == crate::context::MoveSpecialKind::LastResort)
+                });
+                if !has_last_resort {
+                    p.used_moves_mask = 0;
+                }
             }
         }
     }
@@ -606,6 +623,7 @@ pub struct SideTurnTransient {
 #[derive(Debug)]
 pub struct TurnScratch {
     pub sides: [SideTurnTransient; 2],
+    pub obs: ActionObservation,
     /// Arena of immutable inline `HpDist` values created during the current turn.
     pub hp_pool: Vec<HpDist>,
     /// Reusable small scratch buffer for building normalized `HpDist`s.
@@ -628,6 +646,7 @@ impl TurnScratch {
     pub fn new() -> Self {
         Self {
             sides: [SideTurnTransient::default(), SideTurnTransient::default()],
+            obs: ActionObservation::all_observed(),
             hp_pool: Vec::with_capacity(64),
             hp_scratch: HpDist::new(),
             hp_dense_prob: Box::new([0.0f64; 1024]),
@@ -639,6 +658,7 @@ impl TurnScratch {
 
     pub fn clear(&mut self) {
         self.sides = [SideTurnTransient::default(), SideTurnTransient::default()];
+        self.obs = ActionObservation::all_observed();
         self.hp_pool.clear();
         self.hp_scratch.clear();
         self.hp_dense_idx.clear();

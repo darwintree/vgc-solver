@@ -2,11 +2,16 @@
 
 use smallvec::SmallVec;
 
-use crate::context::{ability_flag, MoveCategory, MoveSpecialKind, StaticContext};
+use crate::context::{ability_flag, MoveCategory, MoveSpecialKind, StaticContext, StatusId};
 use crate::engine::actions::{can_slot_mega_evolve, check_ended};
-use crate::engine::branch::{finalize_outcomes, merge_active_branches, WorkingBranch};
+use crate::engine::branch::{
+    finalize_outcomes, finalize_outcomes_dist, merge_active_branches, WorkingBranch,
+};
 use crate::engine::damage::{active_ability_spec_ctx, effective_speed};
 use crate::engine::effects::{maybe_trigger_sitrus, maybe_trigger_status_berry};
+use crate::engine::invariance::{
+    ActionObservation, ACTION_OBS_EXACT, ACTION_OBS_OPP_TARGET_MATTERED,
+};
 use crate::engine::move_exec::execute_move_action;
 use crate::engine::residual::run_end_of_turn;
 use crate::engine::speed::{
@@ -29,15 +34,42 @@ pub fn step_battle(
     p2_action: &SideAction,
     scratch: &mut TurnScratch,
 ) -> StepResult {
+    step_battle_impl(ctx, state, p1_action, p2_action, scratch, false)
+}
+
+/// Like `step_battle`, but keeps `HpDist`s unexpanded for distributional callers.
+pub fn step_battle_dist(
+    ctx: &StaticContext,
+    state: &PersistentState,
+    p1_action: &SideAction,
+    p2_action: &SideAction,
+    scratch: &mut TurnScratch,
+) -> StepResult {
+    step_battle_impl(ctx, state, p1_action, p2_action, scratch, true)
+}
+
+fn step_battle_impl(
+    ctx: &StaticContext,
+    state: &PersistentState,
+    p1_action: &SideAction,
+    p2_action: &SideAction,
+    scratch: &mut TurnScratch,
+    dist: bool,
+) -> StepResult {
     scratch.clear();
     if matches!(state.phase, BattlePhase::Ended { .. }) {
         let mut s = state.clone();
         s.canonicalize_in_place(ctx);
         let term = terminal_utility(&s);
         return StepResult {
-            outcomes: vec![StepOutcome { prob: 1.0, terminal: term, state: s }],
+            outcomes: vec![StepOutcome {
+                prob: 1.0,
+                terminal: term,
+                state: s,
+            }],
             remaining_mass: 0.0,
             branches_evaluated: 1,
+            obs: ActionObservation::all_observed(),
         };
     }
 
@@ -58,6 +90,7 @@ pub fn step_battle(
             remaining_actions,
             needs_end_of_turn,
             scratch,
+            dist,
         );
     }
 
@@ -115,6 +148,30 @@ pub fn step_battle(
                     let mv = get_move_for_action(ctx, s, ui, eff_idx);
                     let prio = effective_priority(ctx, &root.state, s, sl, mv);
                     let sub_order = effective_sub_order(ctx, &root.state, s, ui, false);
+                    let sp = &ctx.sides[s].team[ui];
+                    let exact_init = mega
+                        || p.charging_move_idx >= 0
+                        || p.locked_move_idx >= 0
+                        || p.encore_move_idx >= 0
+                        || p.must_recharge
+                        || p.uproar_turns > 0
+                        || matches!(
+                            mv.special_kind,
+                            MoveSpecialKind::FocusPunch
+                                | MoveSpecialKind::BeakBlast
+                                | MoveSpecialKind::GrassyGlide
+                        )
+                        || (p.status == StatusId::Slp
+                            && sp.moves.iter().any(|m| {
+                                matches!(
+                                    m.special_kind,
+                                    MoveSpecialKind::Snore | MoveSpecialKind::SleepTalk
+                                )
+                            }));
+                    let slot_id = s * 2 + sl;
+                    scratch.obs.priority[slot_id] = prio;
+                    scratch.obs.sub_order[slot_id] = if sub_order == 0 { -1 } else { 0 };
+                    scratch.obs.flags[slot_id] = if exact_init { ACTION_OBS_EXACT } else { 0 };
                     move_queue.push(PendingQueuedAction {
                         side: s as u8,
                         slot,
@@ -152,7 +209,10 @@ pub fn step_battle(
     }
 
     // 3. Quick Draw (30% chance to move first in priority bracket for attacking moves)
-    let q_len = batch.first().map(|b| b.remaining_actions.len()).unwrap_or(0);
+    let q_len = batch
+        .first()
+        .map(|b| b.remaining_actions.len())
+        .unwrap_or(0);
     for qi in 0..q_len {
         let mut next = Vec::with_capacity(batch.len());
         for mut b in batch {
@@ -177,6 +237,13 @@ pub fn step_battle(
                     ra.move_index
                 };
                 let mv = get_move_for_action(ctx, s, ui, eff_idx);
+                if !p.fainted
+                    && p.ability_active
+                    && !p.gastro_acid
+                    && active_ability_spec_ctx(ctx, sp, p).has_flag(ability_flag::QUICK_DRAW)
+                {
+                    scratch.obs.flags[s * 2 + sl] |= ACTION_OBS_EXACT;
+                }
                 !p.fainted
                     && p.ability_active
                     && !p.gastro_acid
@@ -254,12 +321,27 @@ pub fn step_battle(
 
     // 6. End-of-turn residual effects
     let mut all_done = run_end_of_turn(ctx, completed, scratch);
+    for pw in &paused {
+        if let BattlePhase::Switch {
+            ref remaining_actions,
+            ..
+        } = pw.state.phase
+        {
+            for ra in remaining_actions {
+                let slot_id = ra.side as usize * 2 + ra.slot as usize;
+                scratch.obs.flags[slot_id] |= ACTION_OBS_EXACT | ACTION_OBS_OPP_TARGET_MATTERED;
+            }
+        }
+    }
     all_done.extend(paused);
     all_done.extend(ended);
 
-    finalize_outcomes(ctx, all_done, 0.0, eval_count)
+    let mut res = finalize_any(ctx, all_done, 0.0, eval_count, dist);
+    res.obs = scratch.obs;
+    res
 }
 
+#[allow(clippy::too_many_arguments)]
 fn step_switch_phase(
     ctx: &StaticContext,
     state: &PersistentState,
@@ -268,6 +350,7 @@ fn step_switch_phase(
     remaining_actions: &[PendingQueuedAction],
     needs_end_of_turn: bool,
     scratch: &mut TurnScratch,
+    dist: bool,
 ) -> StepResult {
     let mut switches: SmallVec<[(PendingSwitchSlot, usize, i32); 4]> = SmallVec::new();
     for &ps in pending_slots {
@@ -295,7 +378,15 @@ fn step_switch_phase(
 
     let mut batch = vec![root];
     for (ps, bi, _) in switches {
-        batch = perform_switch_in(ctx, batch, ps.side as usize, ps.slot as usize, bi, Some(&ps), scratch);
+        batch = perform_switch_in(
+            ctx,
+            batch,
+            ps.side as usize,
+            ps.slot as usize,
+            bi,
+            Some(&ps),
+            scratch,
+        );
     }
 
     if !remaining_actions.is_empty() {
@@ -307,7 +398,7 @@ fn step_switch_phase(
         };
         all_done.extend(paused);
         all_done.extend(ended);
-        return finalize_outcomes(ctx, all_done, 0.0, eval_count);
+        return finalize_any(ctx, all_done, 0.0, eval_count, dist);
     }
 
     for b in &mut batch {
@@ -318,14 +409,33 @@ fn step_switch_phase(
     } else {
         batch
     };
-    finalize_outcomes(ctx, final_done, 0.0, 1)
+    finalize_any(ctx, final_done, 0.0, 1, dist)
+}
+
+fn finalize_any(
+    ctx: &StaticContext,
+    branches: Vec<WorkingBranch>,
+    remaining_mass: f64,
+    branches_evaluated: u32,
+    dist: bool,
+) -> StepResult {
+    if dist {
+        finalize_outcomes_dist(ctx, branches, remaining_mass, branches_evaluated)
+    } else {
+        finalize_outcomes(ctx, branches, remaining_mass, branches_evaluated)
+    }
 }
 
 fn run_action_loop(
     ctx: &StaticContext,
     initial_batch: Vec<WorkingBranch>,
     scratch: &mut TurnScratch,
-) -> (Vec<WorkingBranch>, Vec<WorkingBranch>, Vec<WorkingBranch>, u32) {
+) -> (
+    Vec<WorkingBranch>,
+    Vec<WorkingBranch>,
+    Vec<WorkingBranch>,
+    u32,
+) {
     let mut active = initial_batch;
     let mut completed: Vec<WorkingBranch> = Vec::new();
     let mut paused: Vec<WorkingBranch> = Vec::new();
@@ -335,7 +445,9 @@ fn run_action_loop(
     while !active.is_empty() {
         let mut next_active: Vec<WorkingBranch> = Vec::with_capacity(active.len() * 2);
         for mut ab in active {
-            if matches!(ab.state.phase, BattlePhase::Ended { .. }) || check_ended(&mut ab.state, None) {
+            if matches!(ab.state.phase, BattlePhase::Ended { .. })
+                || check_ended(&mut ab.state, None)
+            {
                 ended.push(ab);
                 continue;
             }

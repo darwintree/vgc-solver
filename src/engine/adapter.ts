@@ -956,7 +956,7 @@ function makeMultiBoxOrSingleton(
   };
 }
 
-function formatSideAction(
+export function formatSideAction(
   ctx: StaticBattleContext,
   state: DynamicState,
   sideIdx: 0 | 1,

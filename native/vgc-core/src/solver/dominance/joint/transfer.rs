@@ -1,0 +1,168 @@
+//! Joint HPxPP transfer rules, mirroring src/bounded/dominance.ts lines 48-175.
+//!
+//! These are pure functions over a joint group's static axis metadata.
+
+use crate::solver::arena::EPSILON;
+
+use super::{JointGroupView, JointWitness};
+use crate::solver::dominance::pp::pp_vectors_compatible;
+
+/// Conservative faint mask after certifying `target.lower >= w.val`, or None.
+pub fn joint_transfer_lower_mask(
+    w: &JointWitness,
+    t_vec: &[i16],
+    t_pp: &[u8],
+    group: &JointGroupView,
+) -> Option<u16> {
+    let thr = group.max_pp_loss_per_turn as u16 * w.depth;
+    if !pp_vectors_compatible(t_pp, &w.pp, thr) {
+        return None;
+    }
+    let mut out_faint = w.faint_mask;
+    for (c, (&tv, &wv)) in t_vec.iter().zip(w.vec.iter()).enumerate() {
+        if tv < wv {
+            return None;
+        }
+        if tv > wv {
+            let mode = group.modes[c];
+            if group.sides[c] == 0 {
+                // P1 HP increased: conditional modes need a never-fainted P1 mon.
+                if mode != 0 && (w.faint_mask & group.bits[c]) != 0 {
+                    return None;
+                }
+            } else {
+                // P2 HP decreased: survive-self forbids it, no-drain-opp needs !usedDrain.
+                if mode == 2 {
+                    return None;
+                }
+                if mode == 1 && w.used_drain {
+                    return None;
+                }
+                out_faint |= group.bits[c];
+            }
+        }
+    }
+    Some(out_faint)
+}
+
+/// Conservative faint mask after certifying `target.upper <= w.val`, or None.
+pub fn joint_transfer_upper_mask(
+    w: &JointWitness,
+    t_vec: &[i16],
+    t_pp: &[u8],
+    group: &JointGroupView,
+) -> Option<u16> {
+    let thr = group.max_pp_loss_per_turn as u16 * w.depth;
+    if !pp_vectors_compatible(t_pp, &w.pp, thr) {
+        return None;
+    }
+    let mut out_faint = w.faint_mask;
+    for (c, (&tv, &wv)) in t_vec.iter().zip(w.vec.iter()).enumerate() {
+        if tv > wv {
+            return None;
+        }
+        if tv < wv {
+            let mode = group.modes[c];
+            if group.sides[c] == 1 {
+                // P2 HP increased: conditional modes need a never-fainted P2 mon.
+                if mode != 0 && (w.faint_mask & group.bits[c]) != 0 {
+                    return None;
+                }
+            } else {
+                // P1 HP decreased: survive-self forbids it, no-drain-opp needs !usedDrain.
+                if mode == 2 {
+                    return None;
+                }
+                if mode == 1 && w.used_drain {
+                    return None;
+                }
+                out_faint |= group.bits[c];
+            }
+        }
+    }
+    Some(out_faint)
+}
+
+/// True when lower witness e covers every target c covers, no stronger.
+pub fn joint_lower_witness_dominates(
+    e: &JointWitness,
+    c: &JointWitness,
+    group: &JointGroupView,
+) -> bool {
+    if e.val < c.val - EPSILON || e.depth > c.depth {
+        return false;
+    }
+    if (e.faint_mask & !c.faint_mask) != 0 {
+        return false;
+    }
+    if e.used_drain && !c.used_drain {
+        return false;
+    }
+    let margin = (group.max_pp_loss_per_turn as u16 * e.depth + 1).max(3);
+    if !pp_vectors_compatible(&e.pp, &c.pp, margin - 1) {
+        return false;
+    }
+    for (k, (&ev, &cv)) in e.vec.iter().zip(c.vec.iter()).enumerate() {
+        if ev > cv {
+            return false;
+        }
+        if ev < cv {
+            let mode = group.modes[k];
+            if group.sides[k] == 0 {
+                if mode != 0 && (e.faint_mask & group.bits[k]) != 0 {
+                    return false;
+                }
+            } else {
+                if mode == 2 {
+                    return false;
+                }
+                if mode == 1 && e.used_drain {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// True when upper witness e covers every target c covers, no weaker.
+pub fn joint_upper_witness_dominates(
+    e: &JointWitness,
+    c: &JointWitness,
+    group: &JointGroupView,
+) -> bool {
+    if e.val > c.val + EPSILON || e.depth > c.depth {
+        return false;
+    }
+    if (e.faint_mask & !c.faint_mask) != 0 {
+        return false;
+    }
+    if e.used_drain && !c.used_drain {
+        return false;
+    }
+    let margin = (group.max_pp_loss_per_turn as u16 * e.depth + 1).max(3);
+    if !pp_vectors_compatible(&e.pp, &c.pp, margin - 1) {
+        return false;
+    }
+    for (k, (&ev, &cv)) in e.vec.iter().zip(c.vec.iter()).enumerate() {
+        if ev < cv {
+            return false;
+        }
+        if ev > cv {
+            let mode = group.modes[k];
+            if group.sides[k] == 1 {
+                if mode != 0 && (e.faint_mask & group.bits[k]) != 0 {
+                    return false;
+                }
+            } else {
+                if mode == 2 {
+                    return false;
+                }
+                if mode == 1 && e.used_drain {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}

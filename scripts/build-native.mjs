@@ -19,7 +19,7 @@ function runCargo(extraArgs) {
   return spawnSync(
     'cargo',
     ['build', '--release', '--manifest-path', manifestPath, ...extraArgs],
-    {stdio: 'inherit'}
+    {cwd: crateDir, stdio: 'inherit'}
   );
 }
 
@@ -40,5 +40,8 @@ if (!fs.existsSync(builtLib)) {
 }
 
 fs.mkdirSync(outDir, {recursive: true});
+if (fs.existsSync(outPath)) {
+  fs.unlinkSync(outPath);
+}
 fs.copyFileSync(builtLib, outPath);
 console.log(`[build-native] Copied ${path.relative(repoRoot, builtLib)} -> ${path.relative(repoRoot, outPath)}`);

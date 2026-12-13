@@ -1,0 +1,319 @@
+//! Search nodes, chunked node arena and the sharded transposition table.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock, RwLock};
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
+
+use crate::solver::signatures::{
+    JointMonoPpSignature, MonotoneSignature, PpSignature, ProtectContractionInfo,
+};
+use crate::state::{PersistentState, SideAction};
+
+use super::cell::{CellConcurrency, NodeMatrix};
+use super::seqlock::{BoundSnapshot, SeqlockBound};
+use super::{CellGroupId, NodeId};
+
+/// One edge from a child node back to the parent that references it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParentLink {
+    pub parent: NodeId,
+    pub group_id: CellGroupId,
+}
+
+/// Ordered parent list plus a set for O(1) deduplication.
+#[derive(Debug, Default)]
+pub struct ParentLinks {
+    parents: Vec<ParentLink>,
+    seen: FxHashSet<ParentLink>,
+}
+
+impl ParentLinks {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Inserts a link and returns true when it was not already present.
+    pub fn insert(&mut self, link: ParentLink) -> bool {
+        if self.seen.insert(link) {
+            self.parents.push(link);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn snapshot(&self) -> SmallVec<[ParentLink; 4]> {
+        self.parents.iter().copied().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.parents.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.parents.is_empty()
+    }
+}
+
+/// One immutable search node with lazily published derived data.
+#[derive(Debug)]
+pub struct SearchNode {
+    pub id: NodeId,
+    pub state: PersistentState,
+    pub terminal: Option<f64>,
+    initialized: AtomicBool,
+    init_lock: Mutex<()>,
+    pub actions1: OnceLock<Vec<SideAction>>,
+    pub actions2: OnceLock<Vec<SideAction>>,
+    pub action_flags1: OnceLock<Vec<(bool, bool)>>,
+    pub action_flags2: OnceLock<Vec<(bool, bool)>>,
+    pub concurrency: OnceLock<CellConcurrency>,
+    pub matrix: OnceLock<Mutex<NodeMatrix>>,
+    pub bound: SeqlockBound,
+    dirty: AtomicBool,
+    pub parents: Mutex<ParentLinks>,
+    pub dom_registered: AtomicBool,
+    pub mono_sig: OnceLock<Option<MonotoneSignature>>,
+    pub pp_sig: OnceLock<Option<PpSignature>>,
+    pub joint_sig: OnceLock<Option<JointMonoPpSignature>>,
+    pub protect_info: OnceLock<Option<ProtectContractionInfo>>,
+}
+
+impl SearchNode {
+    pub fn new(id: NodeId, state: PersistentState, terminal: Option<f64>) -> Self {
+        let bound = match terminal {
+            Some(v) => SeqlockBound::new_terminal(v),
+            None => SeqlockBound::new_unbounded(),
+        };
+        Self {
+            id,
+            state,
+            terminal,
+            initialized: AtomicBool::new(false),
+            init_lock: Mutex::new(()),
+            actions1: OnceLock::new(),
+            actions2: OnceLock::new(),
+            action_flags1: OnceLock::new(),
+            action_flags2: OnceLock::new(),
+            concurrency: OnceLock::new(),
+            matrix: OnceLock::new(),
+            bound,
+            dirty: AtomicBool::new(terminal.is_none()),
+            parents: Mutex::new(ParentLinks::new()),
+            dom_registered: AtomicBool::new(false),
+            mono_sig: OnceLock::new(),
+            pp_sig: OnceLock::new(),
+            joint_sig: OnceLock::new(),
+            protect_info: OnceLock::new(),
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        self.terminal.is_some()
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        self.initialized.load(Ordering::Acquire)
+    }
+
+    /// Publishes initialization under the init lock. Returns true if this call did it.
+    pub fn publish_initialized(&self) -> bool {
+        let _guard = self.init_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.initialized.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.initialized.store(true, Ordering::Release);
+        true
+    }
+
+    pub fn init_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.init_lock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // Publishes initialization to other threads. The caller must hold
+    // init_guard, since init_lock is not reentrant.
+    pub fn publish_initialized_locked(&self) {
+        self.initialized.store(true, Ordering::Release);
+    }
+
+    pub fn bound_snapshot(&self) -> BoundSnapshot {
+        self.bound.read()
+    }
+
+    pub fn link_parent(&self, parent: NodeId, group_id: CellGroupId) -> bool {
+        let mut links = self.parents.lock().unwrap_or_else(|e| e.into_inner());
+        links.insert(ParentLink { parent, group_id })
+    }
+
+    pub fn snapshot_parents(&self) -> SmallVec<[ParentLink; 4]> {
+        let links = self.parents.lock().unwrap_or_else(|e| e.into_inner());
+        links.snapshot()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
+    }
+
+    pub fn mark_dirty(&self) {
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    pub fn take_dirty(&self) -> bool {
+        self.dirty.swap(false, Ordering::AcqRel)
+    }
+}
+
+/// Chunked arena of nodes indexed by monotonically increasing NodeId.
+type ArenaChunk = Box<[OnceLock<SearchNode>]>;
+
+#[derive(Debug)]
+pub struct ChunkedArena {
+    chunks: Box<[OnceLock<ArenaChunk>]>,
+    len: AtomicU32,
+    alloc_lock: Mutex<()>,
+}
+
+impl ChunkedArena {
+    pub const CHUNK_SHIFT: u32 = 10;
+    pub const CHUNK_SIZE: usize = 1 << Self::CHUNK_SHIFT;
+    pub const MAX_CHUNKS: usize = 1024;
+    pub const MAX_NODES: usize = Self::CHUNK_SIZE * Self::MAX_CHUNKS;
+
+    pub fn new() -> Self {
+        let chunks = (0..Self::MAX_CHUNKS).map(|_| OnceLock::new()).collect();
+        Self {
+            chunks,
+            len: AtomicU32::new(0),
+            alloc_lock: Mutex::new(()),
+        }
+    }
+
+    pub fn alloc(&self, state: PersistentState, terminal: Option<f64>) -> Option<NodeId> {
+        self.alloc_limited(state, terminal, Self::MAX_NODES)
+    }
+
+    /// Allocates while enforcing a caller-supplied cap under the allocation lock.
+    pub(crate) fn alloc_limited(
+        &self,
+        state: PersistentState,
+        terminal: Option<f64>,
+        max_nodes: usize,
+    ) -> Option<NodeId> {
+        let _guard = self.alloc_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = self.len.load(Ordering::Acquire) as usize;
+        if slot >= Self::MAX_NODES || slot >= max_nodes {
+            return None;
+        }
+        let chunk_idx = slot >> Self::CHUNK_SHIFT;
+        let offset = slot & (Self::CHUNK_SIZE - 1);
+        let chunk = self.chunks[chunk_idx]
+            .get_or_init(|| (0..Self::CHUNK_SIZE).map(|_| OnceLock::new()).collect());
+        chunk[offset]
+            .set(SearchNode::new(NodeId(slot as u32), state, terminal))
+            .ok()?;
+        self.len.store(slot as u32 + 1, Ordering::Release);
+        Some(NodeId(slot as u32))
+    }
+
+    pub fn get(&self, id: NodeId) -> &SearchNode {
+        self.try_get(id).expect("node id out of range")
+    }
+
+    pub fn try_get(&self, id: NodeId) -> Option<&SearchNode> {
+        let slot = id.0 as usize;
+        if slot >= self.len.load(Ordering::Acquire) as usize {
+            return None;
+        }
+        let chunk = self.chunks[slot >> Self::CHUNK_SHIFT].get()?;
+        chunk[slot & (Self::CHUNK_SIZE - 1)].get()
+    }
+
+    pub fn len(&self) -> usize {
+        self.len.load(Ordering::Acquire) as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl Default for ChunkedArena {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Sharded transposition table keyed by canonical persistent state.
+#[derive(Debug)]
+pub struct ShardedTT {
+    shards: Box<[RwLock<FxHashMap<PersistentState, NodeId>>]>,
+}
+
+impl ShardedTT {
+    pub const NUM_SHARDS: usize = 64;
+
+    pub fn new() -> Self {
+        let shards = (0..Self::NUM_SHARDS)
+            .map(|_| RwLock::new(FxHashMap::default()))
+            .collect();
+        Self { shards }
+    }
+
+    #[inline]
+    fn shard_index(state: &PersistentState) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = rustc_hash::FxHasher::default();
+        state.hash(&mut hasher);
+        hasher.finish() as usize % Self::NUM_SHARDS
+    }
+
+    pub fn get(&self, state: &PersistentState) -> Option<NodeId> {
+        let shard = &self.shards[Self::shard_index(state)];
+        let map = shard.read().unwrap_or_else(|e| e.into_inner());
+        map.get(state).copied()
+    }
+
+    /// Interns a state, allocating a node when absent. Lock order is shard write
+    /// lock then arena alloc lock, never the reverse.
+    pub fn get_or_intern(
+        &self,
+        state: PersistentState,
+        terminal: Option<f64>,
+        arena: &ChunkedArena,
+        max_nodes: usize,
+    ) -> Option<(NodeId, bool)> {
+        let shard = &self.shards[Self::shard_index(&state)];
+        {
+            let map = shard.read().unwrap_or_else(|e| e.into_inner());
+            if let Some(&id) = map.get(&state) {
+                return Some((id, false));
+            }
+        }
+        let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(&id) = map.get(&state) {
+            return Some((id, false));
+        }
+        let id = arena.alloc_limited(state.clone(), terminal, max_nodes)?;
+        map.insert(state, id);
+        Some((id, true))
+    }
+
+    pub fn len(&self) -> usize {
+        self.shards
+            .iter()
+            .map(|shard| shard.read().unwrap_or_else(|e| e.into_inner()).len())
+            .sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl Default for ShardedTT {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -167,7 +167,9 @@ export interface BoundedOptions extends SolverOptions {
   warmStartRoot?: boolean;
   lazyCells?: boolean;
   selectionPolicy?: 'auto' | 'security' | 'joint';
-  engine?: 'auto' | 'compact' | 'showdown';
+  engine?: 'auto' | 'compact' | 'showdown' | 'native';
+  /** Worker threads passed to the native solver (positive integer, default 1). */
+  threads?: number;
   /** Opt-in GPU rollout heatmap + approximate Nash lossless ordering prior (default false). */
   gpuOrderingPrior?: boolean;
   adapter?: BoundedAdapter;
@@ -218,7 +220,7 @@ export interface BoundedResult {
   payoffMatrixIntervals: {lowerBound: number; upperBound: number}[][];
   stats: BoundedStats & {nodes: number};
   backend?: 'sync' | 'fallback' | 'worker';
-  engine?: 'compact' | 'showdown' | 'custom';
+  engine?: 'compact' | 'showdown' | 'custom' | 'native';
 }
 
 export interface BoundedOutcome {

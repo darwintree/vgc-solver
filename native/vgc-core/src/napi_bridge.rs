@@ -14,7 +14,9 @@ use crate::abi::{
     decode_persistent_state, decode_side_action, decode_static_context, encode_persistent_state,
     encode_side_action_list, encode_static_context, ABI_VERSION,
 };
+use crate::abi_solver::{decode_solve_options, encode_solve_result};
 use crate::engine::{check_admission, legal_side_actions, step_battle};
+use crate::solver::search::solve_bounded;
 use crate::state::TurnScratch;
 
 type napi_env = *mut c_void;
@@ -104,16 +106,9 @@ extern "C" {
         result: *mut napi_value,
     ) -> napi_status;
 
-    fn napi_throw_error(
-        env: napi_env,
-        code: *const c_char,
-        msg: *const c_char,
-    ) -> napi_status;
-    fn napi_throw_type_error(
-        env: napi_env,
-        code: *const c_char,
-        msg: *const c_char,
-    ) -> napi_status;
+    fn napi_throw_error(env: napi_env, code: *const c_char, msg: *const c_char) -> napi_status;
+    fn napi_throw_type_error(env: napi_env, code: *const c_char, msg: *const c_char)
+        -> napi_status;
 }
 
 unsafe fn throw_error(env: napi_env, msg: &str) -> napi_value {
@@ -448,6 +443,72 @@ extern "C" fn js_check_admission(env: napi_env, info: napi_callback_info) -> nap
     }
 }
 
+/// `solveBoundedNative(ctxBuf, stateBuf, optsBuf) -> Buffer`
+extern "C" fn js_solve_bounded_native(env: napi_env, info: napi_callback_info) -> napi_value {
+    let res = std::panic::catch_unwind(AssertUnwindSafe(|| unsafe {
+        let mut argc: usize = 3;
+        let mut argv: [napi_value; 3] = [ptr::null_mut(); 3];
+        if napi_get_cb_info(
+            env,
+            info,
+            &mut argc,
+            argv.as_mut_ptr(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        ) != NAPI_OK
+        {
+            return throw_error(env, "Failed to read callback arguments");
+        }
+        if argc < 3 {
+            return throw_type_error(
+                env,
+                "solveBoundedNative requires (ctxBuf: Uint8Array, stateBuf: Uint8Array, optsBuf: Uint8Array)",
+            );
+        }
+        let ctx_bytes = match extract_u8_slice(env, argv[0]) {
+            Ok(s) => s,
+            Err(e) => return throw_type_error(env, e),
+        };
+        let state_bytes = match extract_u8_slice(env, argv[1]) {
+            Ok(s) => s,
+            Err(e) => return throw_type_error(env, e),
+        };
+        let opts_bytes = match extract_u8_slice(env, argv[2]) {
+            Ok(s) => s,
+            Err(e) => return throw_type_error(env, e),
+        };
+        let ctx = match decode_static_context(ctx_bytes) {
+            Ok(c) => c,
+            Err(e) => return throw_error(env, &format!("decode_static_context failed: {}", e)),
+        };
+        let state = match decode_persistent_state(state_bytes) {
+            Ok(s) => s,
+            Err(e) => return throw_error(env, &format!("decode_persistent_state failed: {}", e)),
+        };
+        let opts = match decode_solve_options(opts_bytes) {
+            Ok(o) => o,
+            Err(e) => return throw_error(env, &format!("decode_solve_options failed: {}", e)),
+        };
+        let report = check_admission(&ctx);
+        if !report.supported {
+            return throw_error(
+                env,
+                &format!("Battle not admitted by native solver: {}", report.reason),
+            );
+        }
+        let result = solve_bounded(ctx, state, opts);
+        let encoded = encode_solve_result(&result);
+        match create_js_buffer(env, &encoded) {
+            Ok(b) => b,
+            Err(e) => throw_error(env, e),
+        }
+    }));
+    match res {
+        Ok(val) => val,
+        Err(_) => unsafe { throw_error(env, "Panic in solveBoundedNative") },
+    }
+}
+
 unsafe fn export_fn(
     env: napi_env,
     exports: napi_value,
@@ -474,7 +535,15 @@ extern "C" fn js_legal_actions_native(env: napi_env, info: napi_callback_info) -
     let res = std::panic::catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut argc: usize = 3;
         let mut argv: [napi_value; 3] = [ptr::null_mut(); 3];
-        if napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut()) != NAPI_OK {
+        if napi_get_cb_info(
+            env,
+            info,
+            &mut argc,
+            argv.as_mut_ptr(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        ) != NAPI_OK
+        {
             return throw_error(env, "Failed to read callback arguments");
         }
         if argc < 3 {
@@ -518,11 +587,22 @@ extern "C" fn js_step_battle_native(env: napi_env, info: napi_callback_info) -> 
     let res = std::panic::catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut argc: usize = 4;
         let mut argv: [napi_value; 4] = [ptr::null_mut(); 4];
-        if napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut()) != NAPI_OK {
+        if napi_get_cb_info(
+            env,
+            info,
+            &mut argc,
+            argv.as_mut_ptr(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        ) != NAPI_OK
+        {
             return throw_error(env, "Failed to read callback arguments");
         }
         if argc < 4 {
-            return throw_type_error(env, "stepBattleNative requires (ctxBuf, stateBuf, a1Buf, a2Buf)");
+            return throw_type_error(
+                env,
+                "stepBattleNative requires (ctxBuf, stateBuf, a1Buf, a2Buf)",
+            );
         }
         let ctx_bytes = match extract_u8_slice(env, argv[0]) {
             Ok(s) => s,
@@ -565,7 +645,8 @@ extern "C" fn js_step_battle_native(env: napi_env, info: napi_callback_info) -> 
             return throw_error(env, "Failed to create result object");
         }
         let mut js_outcomes: napi_value = ptr::null_mut();
-        if napi_create_array_with_length(env, step_res.outcomes.len(), &mut js_outcomes) != NAPI_OK {
+        if napi_create_array_with_length(env, step_res.outcomes.len(), &mut js_outcomes) != NAPI_OK
+        {
             return throw_error(env, "Failed to create outcomes array");
         }
         for (idx, o) in step_res.outcomes.iter().enumerate() {
@@ -630,7 +711,15 @@ extern "C" fn js_bench_step_battle_native(env: napi_env, info: napi_callback_inf
     let res = std::panic::catch_unwind(AssertUnwindSafe(|| unsafe {
         let mut argc: usize = 6;
         let mut argv: [napi_value; 6] = [ptr::null_mut(); 6];
-        if napi_get_cb_info(env, info, &mut argc, argv.as_mut_ptr(), ptr::null_mut(), ptr::null_mut()) != NAPI_OK {
+        if napi_get_cb_info(
+            env,
+            info,
+            &mut argc,
+            argv.as_mut_ptr(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+        ) != NAPI_OK
+        {
             return throw_error(env, "Failed to read callback arguments");
         }
         if argc < 6 {
@@ -753,10 +842,7 @@ extern "C" fn js_bench_step_battle_native(env: napi_env, info: napi_callback_inf
 /// # Safety
 /// Must only be invoked by the Node.js runtime with valid `napi_env` and `exports` handles.
 #[no_mangle]
-pub unsafe extern "C" fn napi_register_module_v1(
-    env: napi_env,
-    exports: napi_value,
-) -> napi_value {
+pub unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_value) -> napi_value {
     unsafe {
         if !export_fn(env, exports, b"nativeEngineInfo\0", js_native_engine_info) {
             return throw_error(env, "Failed to export nativeEngineInfo");
@@ -772,14 +858,32 @@ pub unsafe extern "C" fn napi_register_module_v1(
         if !export_fn(env, exports, b"checkAdmission\0", js_check_admission) {
             return throw_error(env, "Failed to export checkAdmission");
         }
-        if !export_fn(env, exports, b"legalActionsNative\0", js_legal_actions_native) {
+        if !export_fn(
+            env,
+            exports,
+            b"legalActionsNative\0",
+            js_legal_actions_native,
+        ) {
             return throw_error(env, "Failed to export legalActionsNative");
         }
         if !export_fn(env, exports, b"stepBattleNative\0", js_step_battle_native) {
             return throw_error(env, "Failed to export stepBattleNative");
         }
-        if !export_fn(env, exports, b"benchStepBattleNative\0", js_bench_step_battle_native) {
+        if !export_fn(
+            env,
+            exports,
+            b"benchStepBattleNative\0",
+            js_bench_step_battle_native,
+        ) {
             return throw_error(env, "Failed to export benchStepBattleNative");
+        }
+        if !export_fn(
+            env,
+            exports,
+            b"solveBoundedNative\0",
+            js_solve_bounded_native,
+        ) {
+            return throw_error(env, "Failed to export solveBoundedNative");
         }
         exports
     }

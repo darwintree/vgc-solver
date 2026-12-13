@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 
 use crate::context::{ability_flag, MoveSpecialKind, StaticContext, StaticPokemonData};
+use crate::engine::invariance::ActionObservation;
 use crate::engine::{terminal_utility, StepOutcome, StepResult};
 use crate::state::{
     BattlePhase, HpDist, HpEntry, PendingQueuedAction, PersistentState, PokemonState,
@@ -47,7 +48,12 @@ impl WorkingBranch {
         transient: [TransientSide; 2],
         remaining_actions: SmallVec<[PendingQueuedAction; 4]>,
     ) -> Self {
-        Self { state, prob, transient, remaining_actions }
+        Self {
+            state,
+            prob,
+            transient,
+            remaining_actions,
+        }
     }
 }
 
@@ -93,7 +99,11 @@ fn set_hp_det(p: &mut PokemonState, hp: u16) {
 
 /// Writes a sorted, probability-normalized `HpDist` onto `p`, collapsing to
 /// deterministic `hp_dist = None` whenever <= 1 distinct HP outcome remains.
-pub fn set_normalized_hp_dist(p: &mut PokemonState, entries: &[HpEntry], scratch: &mut TurnScratch) {
+pub fn set_normalized_hp_dist(
+    p: &mut PokemonState,
+    entries: &[HpEntry],
+    scratch: &mut TurnScratch,
+) {
     if entries.is_empty() {
         set_hp_det(p, 0);
         return;
@@ -110,10 +120,17 @@ pub fn set_normalized_hp_dist(p: &mut PokemonState, entries: &[HpEntry], scratch
     let mut overflow = false;
 
     for &e in entries {
-        if e.prob <= EPS { continue; }
+        if e.prob <= EPS {
+            continue;
+        }
         let hp_idx = e.hp as usize;
-        if hp_idx >= HP_SCRATCH_CAP { overflow = true; break; }
-        if dense[hp_idx] == 0.0 { scratch.hp_dense_idx.push(e.hp); }
+        if hp_idx >= HP_SCRATCH_CAP {
+            overflow = true;
+            break;
+        }
+        if dense[hp_idx] == 0.0 {
+            scratch.hp_dense_idx.push(e.hp);
+        }
         dense[hp_idx] += e.prob;
         total += e.prob;
     }
@@ -121,7 +138,9 @@ pub fn set_normalized_hp_dist(p: &mut PokemonState, entries: &[HpEntry], scratch
     if !overflow {
         let count = scratch.hp_dense_idx.len();
         if count == 0 || total <= EPS {
-            for &hp in &scratch.hp_dense_idx { dense[hp as usize] = 0.0; }
+            for &hp in &scratch.hp_dense_idx {
+                dense[hp as usize] = 0.0;
+            }
             scratch.hp_dense_idx.clear();
             set_hp_det(p, 0);
             return;
@@ -148,7 +167,9 @@ pub fn set_normalized_hp_dist(p: &mut PokemonState, entries: &[HpEntry], scratch
         return;
     }
 
-    for &hp in &scratch.hp_dense_idx { dense[hp as usize] = 0.0; }
+    for &hp in &scratch.hp_dense_idx {
+        dense[hp as usize] = 0.0;
+    }
     scratch.hp_dense_idx.clear();
     let mut by_hp: FxHashMap<u16, f64> = FxHashMap::default();
     total = 0.0;
@@ -158,14 +179,23 @@ pub fn set_normalized_hp_dist(p: &mut PokemonState, entries: &[HpEntry], scratch
             total += e.prob;
         }
     }
-    if by_hp.is_empty() || total <= EPS { set_hp_det(p, 0); return; }
+    if by_hp.is_empty() || total <= EPS {
+        set_hp_det(p, 0);
+        return;
+    }
     let mut sorted: SmallVec<[(u16, f64); 16]> = by_hp.into_iter().collect();
     sorted.sort_unstable_by_key(|&(hp, _)| hp);
-    if sorted.len() == 1 { set_hp_det(p, sorted[0].0); return; }
+    if sorted.len() == 1 {
+        set_hp_det(p, sorted[0].0);
+        return;
+    }
     let inv_total = 1.0 / total;
     let mut dist = HpDist::with_capacity(sorted.len());
     for (hp, prob) in sorted {
-        dist.push(HpEntry { hp, prob: prob * inv_total });
+        dist.push(HpEntry {
+            hp,
+            prob: prob * inv_total,
+        });
     }
     p.hp = dist[0].hp;
     p.hp_dist = Some(Box::new(dist));
@@ -186,14 +216,20 @@ pub fn apply_damage_rolls_to_hp(
             for &e in dist.iter() {
                 let ep = e.prob * ROLL_PROB;
                 for &dmg in rolls {
-                    buf.push(HpEntry { hp: e.hp.saturating_sub(dmg).max(min_hp), prob: ep });
+                    buf.push(HpEntry {
+                        hp: e.hp.saturating_sub(dmg).max(min_hp),
+                        prob: ep,
+                    });
                 }
             }
         }
         None => {
             let base_hp = p.hp;
             for &dmg in rolls {
-                buf.push(HpEntry { hp: base_hp.saturating_sub(dmg).max(min_hp), prob: ROLL_PROB });
+                buf.push(HpEntry {
+                    hp: base_hp.saturating_sub(dmg).max(min_hp),
+                    prob: ROLL_PROB,
+                });
             }
         }
     }
@@ -209,7 +245,10 @@ pub fn apply_fixed_damage_to_hp(p: &mut PokemonState, damage: u16, scratch: &mut
         Some(ref dist) => {
             let mut buf: SmallVec<[HpEntry; 16]> = SmallVec::with_capacity(dist.len());
             for &e in dist.iter() {
-                buf.push(HpEntry { hp: e.hp.saturating_sub(damage), prob: e.prob });
+                buf.push(HpEntry {
+                    hp: e.hp.saturating_sub(damage),
+                    prob: e.prob,
+                });
             }
             set_normalized_hp_dist(p, &buf, scratch);
         }
@@ -229,7 +268,10 @@ pub fn apply_heal_to_hp(p: &mut PokemonState, max_hp: u16, amount: u16, scratch:
         Some(ref dist) => {
             let mut buf: SmallVec<[HpEntry; 16]> = SmallVec::with_capacity(dist.len());
             for &e in dist.iter() {
-                buf.push(HpEntry { hp: e.hp.saturating_add(amount).min(max_hp), prob: e.prob });
+                buf.push(HpEntry {
+                    hp: e.hp.saturating_add(amount).min(max_hp),
+                    prob: e.prob,
+                });
             }
             set_normalized_hp_dist(p, &buf, scratch);
         }
@@ -250,9 +292,17 @@ pub fn split_branch_by_hp_predicate<F: Fn(u16) -> bool>(
     let p = &branch.state.sides[side_idx].pokemon[poke_idx];
     let Some(ref dist) = p.hp_dist else {
         return if pred(p.hp) {
-            HpSplitResult { matched: Some(branch), unmatched: None, did_split: false }
+            HpSplitResult {
+                matched: Some(branch),
+                unmatched: None,
+                did_split: false,
+            }
         } else {
-            HpSplitResult { matched: None, unmatched: Some(branch), did_split: false }
+            HpSplitResult {
+                matched: None,
+                unmatched: Some(branch),
+                did_split: false,
+            }
         };
     };
 
@@ -269,21 +319,41 @@ pub fn split_branch_by_hp_predicate<F: Fn(u16) -> bool>(
         }
     }
     if yes.is_empty() {
-        return HpSplitResult { matched: None, unmatched: Some(branch), did_split: false };
+        return HpSplitResult {
+            matched: None,
+            unmatched: Some(branch),
+            did_split: false,
+        };
     }
     if no.is_empty() {
-        return HpSplitResult { matched: Some(branch), unmatched: None, did_split: false };
+        return HpSplitResult {
+            matched: Some(branch),
+            unmatched: None,
+            did_split: false,
+        };
     }
 
     let mut b_yes = branch.clone();
     b_yes.prob = branch.prob * yes_prob;
-    set_normalized_hp_dist(&mut b_yes.state.sides[side_idx].pokemon[poke_idx], &yes, scratch);
+    set_normalized_hp_dist(
+        &mut b_yes.state.sides[side_idx].pokemon[poke_idx],
+        &yes,
+        scratch,
+    );
 
     let mut b_no = branch;
     b_no.prob *= no_prob;
-    set_normalized_hp_dist(&mut b_no.state.sides[side_idx].pokemon[poke_idx], &no, scratch);
+    set_normalized_hp_dist(
+        &mut b_no.state.sides[side_idx].pokemon[poke_idx],
+        &no,
+        scratch,
+    );
 
-    HpSplitResult { matched: Some(b_yes), unmatched: Some(b_no), did_split: true }
+    HpSplitResult {
+        matched: Some(b_yes),
+        unmatched: Some(b_no),
+        did_split: true,
+    }
 }
 
 /// Splits across standard behavioral HP thresholds (KO, Sash/Sturdy/Multiscale, Sitrus, pinch).
@@ -296,8 +366,12 @@ pub fn split_branch_by_threshold(
     scratch: &mut TurnScratch,
 ) -> HpSplitResult {
     match threshold {
-        HpThreshold::Ko => split_branch_by_hp_predicate(branch, side_idx, poke_idx, scratch, |hp| hp == 0),
-        HpThreshold::FullHp => split_branch_by_hp_predicate(branch, side_idx, poke_idx, scratch, |hp| hp >= max_hp),
+        HpThreshold::Ko => {
+            split_branch_by_hp_predicate(branch, side_idx, poke_idx, scratch, |hp| hp == 0)
+        }
+        HpThreshold::FullHp => {
+            split_branch_by_hp_predicate(branch, side_idx, poke_idx, scratch, |hp| hp >= max_hp)
+        }
         HpThreshold::HalfOrLess => {
             let cut = max_hp / 2;
             split_branch_by_hp_predicate(branch, side_idx, poke_idx, scratch, |hp| hp <= cut)
@@ -322,7 +396,10 @@ pub fn expand_branch_hp_dists(branch: WorkingBranch) -> Vec<WorkingBranch> {
     for s in 0..2 {
         let team_len = current[0].state.sides[s].pokemon.len();
         for i in 0..team_len {
-            if !current.iter().any(|b| b.state.sides[s].pokemon[i].hp_dist.is_some()) {
+            if !current
+                .iter()
+                .any(|b| b.state.sides[s].pokemon[i].hp_dist.is_some())
+            {
                 continue;
             }
             let mut next = Vec::with_capacity(current.len() * 4);
@@ -403,7 +480,11 @@ fn build_mid_turn_key(ctx: &StaticContext, b: &WorkingBranch, mask_active_hp: bo
         a.priority = 0;
         a.speed = 0;
     }
-    MidTurnKey { state, transient: trans, remaining }
+    MidTurnKey {
+        state,
+        transient: trans,
+        remaining,
+    }
 }
 
 #[inline]
@@ -437,7 +518,9 @@ pub fn merge_active_branches(
             branches.pop();
             return branches;
         }
-        if build_mid_turn_key(ctx, &branches[0], false) == build_mid_turn_key(ctx, &branches[1], false) {
+        if build_mid_turn_key(ctx, &branches[0], false)
+            == build_mid_turn_key(ctx, &branches[1], false)
+        {
             branches[0].prob += branches[1].prob;
             branches.pop();
         }
@@ -507,7 +590,8 @@ pub fn merge_active_branches(
             if items.len() <= 1 {
                 break;
             }
-            let mut groups: FxHashMap<SmallVec<[u64; 4]>, Vec<WorkingBranch>> = FxHashMap::default();
+            let mut groups: FxHashMap<SmallVec<[u64; 4]>, Vec<WorkingBranch>> =
+                FxHashMap::default();
             let mut passthrough = Vec::new();
             for it in items {
                 let pk = &it.state.sides[s].pokemon[idx];
@@ -539,7 +623,10 @@ pub fn merge_active_branches(
                     match pk.hp_dist {
                         Some(ref dist) => {
                             for &e in dist.iter() {
-                                merged.push(HpEntry { hp: e.hp, prob: e.prob * w });
+                                merged.push(HpEntry {
+                                    hp: e.hp,
+                                    prob: e.prob * w,
+                                });
                             }
                         }
                         None => merged.push(HpEntry { hp: pk.hp, prob: w }),
@@ -564,7 +651,10 @@ pub fn expand_state_hp_dists(state: PersistentState, prob: f64) -> Vec<(Persiste
     for s in 0..2 {
         let team_len = current[0].0.sides[s].pokemon.len();
         for i in 0..team_len {
-            if !current.iter().any(|(st, _)| st.sides[s].pokemon[i].hp_dist.is_some()) {
+            if !current
+                .iter()
+                .any(|(st, _)| st.sides[s].pokemon[i].hp_dist.is_some())
+            {
                 continue;
             }
             let mut next = Vec::with_capacity(current.len() * 4);
@@ -613,10 +703,19 @@ pub fn finalize_outcomes(
                     continue;
                 }
                 let term = terminal_utility(&st);
-                outcomes.push(StepOutcome { prob: p, terminal: term, state: st });
+                outcomes.push(StepOutcome {
+                    prob: p,
+                    terminal: term,
+                    state: st,
+                });
             }
         }
-        return StepResult { outcomes, remaining_mass, branches_evaluated };
+        return StepResult {
+            outcomes,
+            remaining_mass,
+            branches_evaluated,
+            obs: ActionObservation::all_observed(),
+        };
     }
 
     let mut buckets: FxHashMap<u64, SmallVec<[usize; 2]>> =
@@ -649,7 +748,10 @@ pub fn finalize_outcomes(
                         kp.hp_dist = None;
                         kp.fainted = sp.fainted;
                         if sp.fainted {
-                            *kp = PokemonState { fainted: true, ..PokemonState::default() };
+                            *kp = PokemonState {
+                                fainted: true,
+                                ..PokemonState::default()
+                            };
                         }
                     }
                 }
@@ -673,12 +775,74 @@ pub fn finalize_outcomes(
                 let pos = outcomes.len();
                 entry.push(pos);
                 canon_keys.push(key);
-                outcomes.push(StepOutcome { prob: p, terminal: term, state: st });
+                outcomes.push(StepOutcome {
+                    prob: p,
+                    terminal: term,
+                    state: st,
+                });
             }
         }
     }
 
-    StepResult { outcomes, remaining_mass, branches_evaluated }
+    StepResult {
+        outcomes,
+        remaining_mass,
+        branches_evaluated,
+        obs: ActionObservation::all_observed(),
+    }
+}
+
+/// Distributional finalization: keeps `HpDist` intact on each returned state and merges
+/// probabilities for branches whose canonical states are identical.
+pub fn finalize_outcomes_dist(
+    ctx: &StaticContext,
+    branches: Vec<WorkingBranch>,
+    remaining_mass: f64,
+    branches_evaluated: u32,
+) -> StepResult {
+    let mut outcomes: Vec<StepOutcome> = Vec::with_capacity(branches.len());
+    let mut buckets: FxHashMap<u64, SmallVec<[usize; 2]>> =
+        FxHashMap::with_capacity_and_hasher(branches.len(), Default::default());
+    let mut canon_keys: Vec<PersistentState> = Vec::with_capacity(branches.len());
+
+    for b in branches {
+        if b.prob <= EPS {
+            continue;
+        }
+        let mut key = b.state.clone();
+        key.canonicalize_in_place(ctx);
+        let mut hasher = FxHasher::default();
+        key.hash(&mut hasher);
+        let h = hasher.finish();
+        let entry = buckets.entry(h).or_default();
+        let mut found = None;
+        for &pos in entry.iter() {
+            if canon_keys[pos] == key {
+                found = Some(pos);
+                break;
+            }
+        }
+        if let Some(pos) = found {
+            outcomes[pos].prob += b.prob;
+        } else {
+            let term = terminal_utility(&b.state);
+            let pos = outcomes.len();
+            entry.push(pos);
+            canon_keys.push(key);
+            outcomes.push(StepOutcome {
+                prob: b.prob,
+                terminal: term,
+                state: b.state,
+            });
+        }
+    }
+
+    StepResult {
+        outcomes,
+        remaining_mass,
+        branches_evaluated,
+        obs: ActionObservation::all_observed(),
+    }
 }
 
 #[inline]
@@ -700,7 +864,11 @@ pub fn side_has_active_ability_flag(
     for sl in 0..(side.active_len as usize).min(2) {
         let idx = side.active[sl];
         if idx >= 0
-            && has_active_ability_flag(&ctx.sides[side_idx].team[idx as usize], &side.pokemon[idx as usize], flag_bit)
+            && has_active_ability_flag(
+                &ctx.sides[side_idx].team[idx as usize],
+                &side.pokemon[idx as usize],
+                flag_bit,
+            )
         {
             return true;
         }

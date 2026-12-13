@@ -12,6 +12,7 @@ import {createPPTransitionCache, auditPPBattle} from './pp-transition-cache';
 import {createTurnCursor} from './progressive-transition';
 import {createEventPlan} from './event-plan';
 import {auditNativeRules} from './native-rules';
+import {solveBattleNative} from './native/solve-battle';
 import {createTerminalEnvelope} from './terminal-envelope';
 import {canRunInEngine, createEngineBoundedAdapter} from './engine';
 import {
@@ -126,13 +127,17 @@ class BoundedSearch {
       lazyCells: options.lazyCells ?? true,
       selectionPolicy: options.selectionPolicy ?? 'auto',
       engine: options.engine ?? 'auto',
+      threads: options.threads ?? 1,
       gpuOrderingPrior: options.gpuOrderingPrior ?? false,
     };
     if (!['auto', 'security', 'joint'].includes(this.options.selectionPolicy)) {
       throw new RangeError('selectionPolicy must be auto, security, or joint');
     }
-    if (!['auto', 'compact', 'showdown'].includes(this.options.engine)) {
-      throw new RangeError('engine must be auto, compact, or showdown');
+    if (!['auto', 'compact', 'showdown', 'native'].includes(this.options.engine)) {
+      throw new RangeError('engine must be auto, compact, showdown, or native');
+    }
+    if (!Number.isInteger(this.options.threads) || this.options.threads < 1) {
+      throw new RangeError('threads must be a positive integer');
     }
     if (!(this.options.tolerance >= 0) || !Number.isFinite(this.options.tolerance)) {
       throw new RangeError('tolerance must be a finite non-negative number');
@@ -1598,6 +1603,9 @@ class BoundedSearch {
 
 class BoundedSolver extends BoundedSearch {
   solve(battle): BoundedResult {
+    if (!this.explicitAdapter && this.options.engine === 'native') {
+      return solveBattleNative(battle, this.options);
+    }
     return this.solveSync(battle);
   }
 }

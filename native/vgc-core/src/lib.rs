@@ -7,9 +7,11 @@
 //! - Raw Node-API v8 C-ABI FFI bridge (`napi_bridge`)
 
 pub mod abi;
+pub mod abi_solver;
 pub mod context;
 pub mod engine;
 pub mod napi_bridge;
+pub mod solver;
 pub mod state;
 
 #[cfg(test)]
@@ -21,7 +23,7 @@ mod tests {
     };
     use crate::context::{
         ability_flag, check_admission, feature_bit, move_flag, AbilitySpec, GameType,
-        ItemArchetype, ItemSpec, MoveCategory, MoveSecondarySpec, MoveSpecialKind, MoveSpec,
+        ItemArchetype, ItemSpec, MoveCategory, MoveSecondarySpec, MoveSpec, MoveSpecialKind,
         MoveTargetType, RulesetConfig, RulesetId, StaticContext, StaticFormeData,
         StaticPokemonData, StaticSideData, StaticStats, StatusId, TerrainId, TypeId, WeatherId,
     };
@@ -208,8 +210,14 @@ mod tests {
 
     fn sample_state() -> PersistentState {
         let mut hp_dist = HpDist::new();
-        hp_dist.push(HpEntry { hp: 120, prob: 0.25 });
-        hp_dist.push(HpEntry { hp: 135, prob: 0.75 });
+        hp_dist.push(HpEntry {
+            hp: 120,
+            prob: 0.25,
+        });
+        hp_dist.push(HpEntry {
+            hp: 135,
+            prob: 0.75,
+        });
 
         let p0 = PokemonState {
             hp: 120,
@@ -289,7 +297,10 @@ mod tests {
         let decoded_ctx = decode_static_context(&ctx_bytes).expect("decode context");
         assert_eq!(ctx, decoded_ctx);
         assert_eq!(ctx_bytes, encode_static_context(&decoded_ctx));
-        assert_eq!(decoded_ctx.type_effectiveness(TypeId::Fire, TypeId::Grass), 1);
+        assert_eq!(
+            decoded_ctx.type_effectiveness(TypeId::Fire, TypeId::Grass),
+            1
+        );
         assert_eq!(
             decoded_ctx.type_effectiveness(TypeId::Normal, TypeId::Ghost),
             -99

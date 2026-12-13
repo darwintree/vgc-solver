@@ -241,7 +241,7 @@ function decodeTypeId(id: number): string | null {
   return TYPE_NAMES[id];
 }
 
-class BinWriter {
+export class BinWriter {
   private buf: Buffer;
   private pos = 0;
 
@@ -323,7 +323,7 @@ class BinWriter {
   }
 }
 
-class BinReader {
+export class BinReader {
   private readonly view: DataView;
   private readonly bytes: Uint8Array;
   private pos = 0;
@@ -375,6 +375,13 @@ class BinReader {
     return v;
   }
 
+  readU32(): number {
+    this.check(4);
+    const v = this.view.getUint32(this.pos, true);
+    this.pos += 4;
+    return v;
+  }
+
   readU64(): bigint {
     this.check(8);
     const v = this.view.getBigUint64(this.pos, true);
@@ -387,6 +394,13 @@ class BinReader {
     const v = this.view.getFloat64(this.pos, true);
     this.pos += 8;
     return v;
+  }
+
+  readBytes(n: number): Buffer {
+    this.check(n);
+    const out = Buffer.from(this.bytes.subarray(this.pos, this.pos + n));
+    this.pos += n;
+    return out;
   }
 
   readHeader(expectedKind: number): {abiVersion: number; payloadKind: number} {
@@ -1365,38 +1379,45 @@ export function encodeSideAction(action: SideAction): Buffer {
   return w.finish();
 }
 
+/** Decode one length-prefixed `SideAction` body (no header, no list count). */
+export function decodeSideActionBody(r: BinReader): SideAction {
+  const slotCount = r.readU8();
+  const sideAct: SideAction = [];
+  for (let s = 0; s < slotCount; s++) {
+    const kind = r.readU8();
+    const slot = r.readU8();
+    if (kind === 0) {
+      const moveIndex = r.readI8();
+      const mega = r.readBool();
+      const ts = r.readI8();
+      const tsl = r.readI8();
+      sideAct.push({
+        kind: 'move',
+        slot,
+        moveIndex,
+        ...(mega ? {mega: true} : {}),
+        ...(ts >= 0 ? {targetSide: ts as 0 | 1} : {}),
+        ...(tsl >= 0 ? {targetSlot: tsl} : {}),
+      });
+    } else if (kind === 1) {
+      const benchIndex = r.readU8();
+      sideAct.push({kind: 'switch', slot, benchIndex});
+    } else if (kind === 2) {
+      sideAct.push({kind: 'pass', slot});
+    } else {
+      throw new Error(`Invalid slot action kind: ${kind}`);
+    }
+  }
+  return sideAct;
+}
+
 export function decodeSideActionList(buf: Uint8Array): SideAction[] {
   const r = new BinReader(buf);
   r.readHeader(PAYLOAD_SIDE_ACTION_LIST);
   const listLen = r.readU16();
   const out: SideAction[] = [];
   for (let i = 0; i < listLen; i++) {
-    const slotCount = r.readU8();
-    const sideAct: SideAction = [];
-    for (let s = 0; s < slotCount; s++) {
-      const kind = r.readU8();
-      const slot = r.readU8();
-      if (kind === 0) {
-        const moveIndex = r.readI8();
-        const mega = r.readBool();
-        const ts = r.readI8();
-        const tsl = r.readI8();
-        sideAct.push({
-          kind: 'move',
-          slot,
-          moveIndex,
-          ...(mega ? {mega: true} : {}),
-          ...(ts >= 0 ? {targetSide: ts as 0 | 1} : {}),
-          ...(tsl >= 0 ? {targetSlot: tsl} : {}),
-        });
-      } else if (kind === 1) {
-        const benchIndex = r.readU8();
-        sideAct.push({kind: 'switch', slot, benchIndex});
-      } else {
-        sideAct.push({kind: 'pass', slot});
-      }
-    }
-    out.push(sideAct);
+    out.push(decodeSideActionBody(r));
   }
   if (r.remaining() !== 0) {
     throw new Error(`Unexpected ${r.remaining()} trailing bytes in SideActionList`);

@@ -8,6 +8,7 @@ const {Teams, toID} = require('@pkmn/sim');
 const {BoundedSolver} = require('../dist/src/bounded-solver');
 const {canRunInEngine, compileContextFromBattle, stateFromBattle, legalSideActions} = require('../dist/src/engine');
 const {createChampionsModBattle} = require('../dist/src/engine/ruleset');
+const {checkAdmission, encodeStaticContext} = require('../dist/src/native');
 
 const REPLAY_DIR = path.resolve('data/champions-replays/doubles');
 
@@ -21,6 +22,8 @@ function parseArgs(argv) {
     includeForfeit: false,
     profile: false,
     gpuPrior: false,
+    engine: 'compact',
+    threads: 1,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -29,6 +32,8 @@ function parseArgs(argv) {
     else if (a === '--tol' && argv[i + 1]) opts.tol = Number(argv[++i]);
     else if (a === '--limit' && argv[i + 1]) opts.limit = Number(argv[++i]);
     else if (a === '--filter' && argv[i + 1]) opts.filter = argv[++i];
+    else if (a === '--engine' && argv[i + 1]) opts.engine = argv[++i];
+    else if (a === '--threads' && argv[i + 1]) opts.threads = Number(argv[++i]);
     else if (a === '--include-forfeit') opts.includeForfeit = true;
     else if (a === '--profile') opts.profile = true;
     else if (a === '--gpu-prior') opts.gpuPrior = true;
@@ -474,11 +479,19 @@ function main() {
       console.log(`[SKIP] ${c.shortId} T${c.targetTurn} (${c.shape}): ${adm.reason}`);
       continue;
     }
+    if (opts.engine === 'native') {
+      const ctx = compileContextFromBattle(c.battle);
+      const nativeAdm = checkAdmission(encodeStaticContext(ctx));
+      if (!nativeAdm.supported) {
+        console.log(`[SKIP-NATIVE] ${c.shortId} T${c.targetTurn} (${c.shape}): ${nativeAdm.reason}`);
+        continue;
+      }
+    }
     cases.push(c);
     if (opts.limit > 0 && cases.length >= opts.limit) break;
   }
 
-  console.log(`VGC <=3v3 Endgame Benchmark | rem=${opts.rem} | maxSearchMs=${opts.maxMs} | tol=${opts.tol} | gpuPrior=${opts.gpuPrior} | cases=${cases.length}`);
+  console.log(`VGC <=3v3 Endgame Benchmark | engine=${opts.engine} | threads=${opts.threads} | rem=${opts.rem} | maxSearchMs=${opts.maxMs} | tol=${opts.tol} | gpuPrior=${opts.gpuPrior} | cases=${cases.length}`);
   console.log('─'.repeat(118));
   console.log(
     'ID'.padEnd(12),
@@ -510,7 +523,8 @@ function main() {
     const n = legalSideActions(ctx, st, 1).length;
 
     const solver = new BoundedSolver({
-      engine: 'compact',
+      engine: opts.engine,
+      threads: opts.threads,
       tolerance: opts.tol,
       maxSearchMs: opts.maxMs,
       gpuOrderingPrior: opts.gpuPrior,
@@ -546,7 +560,7 @@ function main() {
       String(res.stats.expandedCells).padStart(7),
       res.stopReason || (res.exact ? 'exact' : 'tol')
     );
-    if (opts.profile) {
+    if (opts.profile && solver.rootNode) {
       const root = solver.rootNode;
       const cells = root.cells;
       let expRoot = 0, tightRoot = 0, winRoot = 0, lossRoot = 0;

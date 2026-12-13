@@ -4,10 +4,9 @@
 use std::fmt;
 
 use crate::context::{
-    AbilitySpec, GameType, ItemArchetype, ItemSpec, MoveCategory, MoveSecondarySpec,
-    MoveSpecialKind, MoveSpec, MoveTargetType, RulesetConfig, RulesetId, StaticContext,
-    StaticFormeData, StaticPokemonData, StaticSideData, StaticStats, StatusId, TerrainId, TypeId,
-    WeatherId,
+    AbilitySpec, GameType, ItemArchetype, ItemSpec, MoveCategory, MoveSecondarySpec, MoveSpec,
+    MoveSpecialKind, MoveTargetType, RulesetConfig, RulesetId, StaticContext, StaticFormeData,
+    StaticPokemonData, StaticSideData, StaticStats, StatusId, TerrainId, TypeId, WeatherId,
 };
 use crate::state::{
     BattlePhase, FieldState, FutureMoveSlot, HpDist, HpEntry, PendingQueuedAction,
@@ -36,10 +35,23 @@ const MAX_SIDE_ACTION_LIST: usize = 1024;
 pub enum AbiError {
     BadMagic,
     UnsupportedVersion(u16),
-    WrongPayloadKind { expected: u8, got: u8 },
-    UnexpectedEof { needed: usize, remaining: usize },
-    InvalidEnum { field: &'static str, value: u32 },
-    LimitExceeded { field: &'static str, value: usize, max: usize },
+    WrongPayloadKind {
+        expected: u8,
+        got: u8,
+    },
+    UnexpectedEof {
+        needed: usize,
+        remaining: usize,
+    },
+    InvalidEnum {
+        field: &'static str,
+        value: u32,
+    },
+    LimitExceeded {
+        field: &'static str,
+        value: usize,
+        max: usize,
+    },
     TrailingBytes(usize),
 }
 
@@ -48,7 +60,11 @@ impl fmt::Display for AbiError {
         match self {
             Self::BadMagic => write!(f, "Invalid ABI magic (expected VGCN)"),
             Self::UnsupportedVersion(v) => {
-                write!(f, "Unsupported ABI version {} (expected {})", v, ABI_VERSION)
+                write!(
+                    f,
+                    "Unsupported ABI version {} (expected {})",
+                    v, ABI_VERSION
+                )
             }
             Self::WrongPayloadKind { expected, got } => {
                 write!(f, "Wrong payload kind: expected {}, got {}", expected, got)
@@ -138,7 +154,7 @@ impl BinaryWriter {
         self.buf.extend_from_slice(bytes);
     }
 
-    fn write_header(&mut self, payload_kind: u8) {
+    pub(crate) fn write_header(&mut self, payload_kind: u8) {
         self.write_bytes(&ABI_MAGIC);
         self.write_u16(ABI_VERSION);
         self.write_u8(payload_kind);
@@ -178,6 +194,10 @@ impl<'a> BinaryReader<'a> {
     #[inline]
     pub fn read_u8(&mut self) -> Result<u8, AbiError> {
         Ok(self.take(1)?[0])
+    }
+
+    pub(crate) fn read_bytes(&mut self, n: usize) -> Result<&'a [u8], AbiError> {
+        self.take(n)
     }
 
     #[inline]
@@ -237,7 +257,7 @@ impl<'a> BinaryReader<'a> {
         ]))
     }
 
-    fn read_header(&mut self, expected_kind: u8) -> Result<(), AbiError> {
+    pub(crate) fn read_header(&mut self, expected_kind: u8) -> Result<(), AbiError> {
         let magic = self.take(4)?;
         if magic != ABI_MAGIC {
             return Err(AbiError::BadMagic);
@@ -257,7 +277,7 @@ impl<'a> BinaryReader<'a> {
         Ok(())
     }
 
-    fn ensure_eof(&self) -> Result<(), AbiError> {
+    pub(crate) fn ensure_eof(&self) -> Result<(), AbiError> {
         let rem = self.remaining();
         if rem != 0 {
             return Err(AbiError::TrailingBytes(rem));
@@ -353,7 +373,10 @@ fn read_ruleset(r: &mut BinaryReader) -> Result<RulesetConfig, AbiError> {
         });
     }
     let mut sleep_durations = [(0u8, 0.0f64); 4];
-    for item in sleep_durations.iter_mut().take(sleep_duration_count as usize) {
+    for item in sleep_durations
+        .iter_mut()
+        .take(sleep_duration_count as usize)
+    {
         let turns = r.read_u8()?;
         let prob = r.read_f64()?;
         *item = (turns, prob);
@@ -727,11 +750,7 @@ fn read_static_pokemon(r: &mut BinaryReader) -> Result<StaticPokemonData, AbiErr
     let item_spec = read_item_spec(r)?;
     let item_removable = r.read_bool()?;
     let has_mega = r.read_bool()?;
-    let mega_forme = if has_mega {
-        Some(read_forme(r)?)
-    } else {
-        None
-    };
+    let mega_forme = if has_mega { Some(read_forme(r)?) } else { None };
     let alt_len = r.read_u8()? as usize;
     if alt_len > MAX_ALT_FORMES {
         return Err(AbiError::LimitExceeded {
@@ -1449,7 +1468,11 @@ pub fn decode_persistent_state(data: &[u8]) -> Result<PersistentState, AbiError>
                     slot,
                     move_index,
                     mega,
-                    target_side: if ts_raw >= 0 { Some(ts_raw as u8) } else { None },
+                    target_side: if ts_raw >= 0 {
+                        Some(ts_raw as u8)
+                    } else {
+                        None
+                    },
                     target_slot: if tsl_raw >= 0 {
                         Some(tsl_raw as u8)
                     } else {
@@ -1494,7 +1517,7 @@ pub fn decode_persistent_state(data: &[u8]) -> Result<PersistentState, AbiError>
     })
 }
 
-fn write_side_action_body(w: &mut BinaryWriter, action: &SideAction) {
+pub(crate) fn write_side_action_body(w: &mut BinaryWriter, action: &SideAction) {
     w.write_u8(action.len() as u8);
     for slot_act in action.iter() {
         match *slot_act {
@@ -1525,7 +1548,7 @@ fn write_side_action_body(w: &mut BinaryWriter, action: &SideAction) {
     }
 }
 
-fn read_side_action_body(r: &mut BinaryReader) -> Result<SideAction, AbiError> {
+pub(crate) fn read_side_action_body(r: &mut BinaryReader) -> Result<SideAction, AbiError> {
     let count = r.read_u8()? as usize;
     if count > MAX_SIDE_ACTION_SLOTS {
         return Err(AbiError::LimitExceeded {
@@ -1548,7 +1571,11 @@ fn read_side_action_body(r: &mut BinaryReader) -> Result<SideAction, AbiError> {
                     slot,
                     move_index,
                     mega,
-                    target_side: if ts_raw >= 0 { Some(ts_raw as u8) } else { None },
+                    target_side: if ts_raw >= 0 {
+                        Some(ts_raw as u8)
+                    } else {
+                        None
+                    },
                     target_slot: if tsl_raw >= 0 {
                         Some(tsl_raw as u8)
                     } else {

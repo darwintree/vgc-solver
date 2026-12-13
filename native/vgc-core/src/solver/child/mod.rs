@@ -1,0 +1,80 @@
+//! Cell child selection mirroring `selectCellChild` in
+//! `src/bounded/child-selector.ts`.
+//!
+//! Never touches the transposition table or dominance index. Lazy snapshots
+//! that TS would intern are reported as `MaterializeLazy` so the caller can
+//! release the parent matrix lock before interning.
+
+mod corner;
+mod groups;
+mod scratch;
+mod selector;
+
+#[cfg(test)]
+mod tests;
+
+use crate::solver::arena::{CellGroupId, ChunkedArena, NodeId, NodeMatrix, SearchNode};
+
+pub use scratch::ChildSelectScratch;
+
+/// What the caller should do with the chosen cell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ChildSelection {
+    /// Descend into an interned child node.
+    Child {
+        node_id: NodeId,
+        max_single_score: f64,
+    },
+    /// Split the outcome box at `outcome_idx`.
+    Split {
+        outcome_idx: usize,
+        max_single_score: f64,
+    },
+    /// Release the matrix lock, then intern the lazy snapshot (`kind` 0/1/2).
+    MaterializeLazy {
+        outcome_idx: usize,
+        kind: u8,
+        max_single_score: f64,
+    },
+    /// A sibling refresh already tightened something. Re-run the node refresh.
+    RefreshOnly { max_single_score: f64 },
+    /// Nothing selectable.
+    None { max_single_score: f64 },
+}
+
+/// Lazy snapshot kind for `MaterializeLazy`.
+pub const KIND_SNAPSHOT: u8 = 0;
+pub const KIND_LOWER_SNAPSHOT: u8 = 1;
+pub const KIND_UPPER_SNAPSHOT: u8 = 2;
+
+pub(crate) const GAP_EPS: f64 = 1e-9;
+pub(crate) const FULL_SPREAD: f64 = 1.99;
+
+/// Selects the child (or split/materialize action) for one matrix cell group.
+#[allow(clippy::too_many_arguments)]
+pub fn select_cell_child(
+    arena: &ChunkedArena,
+    node: &SearchNode,
+    matrix: &NodeMatrix,
+    group_id: CellGroupId,
+    need_lower: bool,
+    need_upper: bool,
+    target_gap: f64,
+    prefer_monotone: bool,
+    scratch: &mut ChildSelectScratch,
+) -> ChildSelection {
+    let group = matrix.group(group_id);
+    let Some(outcomes) = group.outcomes.as_ref() else {
+        return ChildSelection::None {
+            max_single_score: -1.0,
+        };
+    };
+    let large = matrix.m * matrix.n > 25;
+    let _ = (group_id, large, target_gap, prefer_monotone);
+    let prefer_lower = match (need_lower, need_upper) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => prefer_monotone,
+    };
+    selector::select(arena, node, matrix, outcomes, prefer_lower, scratch)
+}

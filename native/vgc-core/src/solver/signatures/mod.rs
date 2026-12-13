@@ -1,0 +1,29 @@
+//! Binary solver signatures: HP monotonicity, PP templates, box outcomes and
+//! protect-streak contraction.
+
+pub mod analyzer;
+pub(crate) mod analyzer_hp;
+pub(crate) mod box_format;
+pub mod box_outcome;
+pub mod keys;
+pub mod protect_info;
+pub(crate) mod protect_methods;
+pub(crate) mod terrain_inert;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_support;
+
+pub use analyzer::{AxisMonoMode, MonotoneAnalyzer};
+pub use box_format::format_step_outcomes;
+pub use box_outcome::{
+    compute_faint_mask, MonotoneBoxData, MultiHpAxis, SolverTransitionOutcome, ViolatedSide,
+};
+pub use keys::{
+    canonical_masked_state, JointGroupKey, JointMonoPpSignature, MonotoneKind, MonotoneSignature,
+    PpSignature,
+};
+pub use protect_info::{
+    protect_contraction_info, ProtectContractionInfo, ProtectOutcomeInspection,
+};

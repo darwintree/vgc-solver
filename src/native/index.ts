@@ -3,6 +3,7 @@ import * as path from 'node:path';
 
 import type {SideAction} from '../engine/types';
 import {decodeSideActionList} from './codec';
+import {decodeSolveResult, encodeSolveOptions, type NativeSolveOptions, type NativeSolveResult} from './solver-codec';
 
 export {
   ABI_MAGIC,
@@ -20,6 +21,18 @@ export {
   hashId,
   type DecodedContextHeader,
 } from './codec';
+
+export {
+  PAYLOAD_SOLVE_OPTIONS,
+  PAYLOAD_SOLVE_RESULT,
+  decodeSolveResult,
+  encodeSolveOptions,
+  type NativeSolveOptions,
+  type NativeSolveResult,
+  type NativeSolveStats,
+  type SelectionPolicy,
+} from './solver-codec';
+export {solveBattleNative} from './solve-battle';
 
 export interface NativeEngineInfo {
   version: string;
@@ -77,6 +90,7 @@ export interface NativeCoreAddon {
     iterations: number,
     threads: number
   ): NativeBenchResult;
+  solveBoundedNative(ctxBuf: Uint8Array, stateBuf: Uint8Array, optsBuf: Uint8Array): Buffer;
 }
 
 let cachedAddon: NativeCoreAddon | null | undefined;
@@ -177,4 +191,16 @@ export function benchStepBattleNative(
     throw new Error('Native vgc_core addon is not built (run `npm run build:native`)');
   }
   return addon.benchStepBattleNative(ctxBuf, stateBuf, action1Buf, action2Buf, iterations, threads);
+}
+
+export function solveBoundedNative(
+  ctxBuf: Uint8Array,
+  stateBuf: Uint8Array,
+  opts: NativeSolveOptions
+): NativeSolveResult {
+  const addon = loadNativeCore();
+  if (!addon) {
+    throw new Error('Native vgc_core addon is not built (run `npm run build:native`)');
+  }
+  return decodeSolveResult(addon.solveBoundedNative(ctxBuf, stateBuf, encodeSolveOptions(opts)));
 }

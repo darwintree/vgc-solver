@@ -1,7 +1,7 @@
 //! Non-damaging and special-effect status move execution matching `src/engine/turn.ts`.
 
 use crate::context::{
-    ability_flag, id_hash, move_flag, ItemArchetype, MoveCategory, MoveSpecialKind, MoveSpec,
+    ability_flag, id_hash, move_flag, ItemArchetype, MoveCategory, MoveSpec, MoveSpecialKind,
     MoveTargetType, StaticContext, StatusId, TerrainId, TypeId, WeatherId,
 };
 use crate::engine::actions::legal_bench_switches;
@@ -18,6 +18,7 @@ use crate::engine::effects::{
     apply_fixed_damage_with_thresholds, apply_stat_boost, can_apply_status_ext, consume_item,
     maybe_trigger_status_berry, set_terrain, set_weather,
 };
+use crate::engine::invariance::{ACTION_OBS_EXACT, ACTION_OBS_OPP_TARGET_MATTERED};
 use crate::engine::move_exec::{accuracy_probability, ResolvedTarget};
 use crate::engine::residual::{inflict_confusion_ext, inflict_status_ext};
 use crate::engine::switch::perform_switch_in;
@@ -59,11 +60,8 @@ pub fn try_execute_status_move(
 ) -> StatusMoveOutcome {
     let opp_side = 1 - actor_side;
     let atk_sp = &ctx.sides[actor_side].team[poke_idx];
-    let atk_ab = *active_ability_spec_ctx(
-        ctx,
-        atk_sp,
-        &cur.state.sides[actor_side].pokemon[poke_idx],
-    );
+    let atk_ab =
+        *active_ability_spec_ctx(ctx, atk_sp, &cur.state.sides[actor_side].pokemon[poke_idx]);
     let atk_ab_active = cur.state.sides[actor_side].pokemon[poke_idx].ability_active
         && !cur.state.sides[actor_side].pokemon[poke_idx].gastro_acid;
 
@@ -119,7 +117,11 @@ pub fn try_execute_status_move(
         MoveSpecialKind::Redirect => {
             if ctx.active_count > 1 {
                 cur.transient[actor_side].slots[actor_slot].redirect_kind =
-                    if mv.id_hash == id_hash::RAGE_POWDER { 2 } else { 1 };
+                    if mv.id_hash == id_hash::RAGE_POWDER {
+                        2
+                    } else {
+                        1
+                    };
             } else {
                 cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
             }
@@ -166,6 +168,7 @@ pub fn try_execute_status_move(
                     .iter_mut()
                     .find(|x| x.side as usize == t.side && x.slot as usize == t.slot)
                 {
+                    scratch.obs.flags[t.side * 2 + t.slot] |= ACTION_OBS_EXACT;
                     if mv.special_kind == MoveSpecialKind::AfterYou {
                         ra.priority = 100;
                         ra.sub_order = 10;
@@ -184,7 +187,12 @@ pub fn try_execute_status_move(
         | MoveSpecialKind::ToxicSpikes
         | MoveSpecialKind::StickyWeb => {
             let opp_mb = !(atk_ab_active && atk_ab.has_flag(ability_flag::MOLD_BREAKER))
-                && side_has_active_ability_flag(ctx, &cur.state, opp_side, ability_flag::MAGIC_BOUNCE);
+                && side_has_active_ability_flag(
+                    ctx,
+                    &cur.state,
+                    opp_side,
+                    ability_flag::MAGIC_BOUNCE,
+                );
             let dest = if opp_mb { actor_side } else { opp_side };
             match mv.special_kind {
                 MoveSpecialKind::StealthRock => cur.state.sides[dest].stealth_rock = true,
@@ -250,7 +258,11 @@ pub fn try_execute_status_move(
             return done_active(cur);
         }
         MoveSpecialKind::TrickRoom => {
-            cur.state.field.trick_room_turns = if cur.state.field.trick_room_turns > 0 { 0 } else { 5 };
+            cur.state.field.trick_room_turns = if cur.state.field.trick_room_turns > 0 {
+                0
+            } else {
+                5
+            };
             return done_active(cur);
         }
         MoveSpecialKind::Gravity => {
@@ -270,11 +282,19 @@ pub fn try_execute_status_move(
             return done_active(cur);
         }
         MoveSpecialKind::MagicRoom => {
-            cur.state.field.magic_room_turns = if cur.state.field.magic_room_turns > 0 { 0 } else { 5 };
+            cur.state.field.magic_room_turns = if cur.state.field.magic_room_turns > 0 {
+                0
+            } else {
+                5
+            };
             return done_active(cur);
         }
         MoveSpecialKind::WonderRoom => {
-            cur.state.field.wonder_room_turns = if cur.state.field.wonder_room_turns > 0 { 0 } else { 5 };
+            cur.state.field.wonder_room_turns = if cur.state.field.wonder_room_turns > 0 {
+                0
+            } else {
+                5
+            };
             return done_active(cur);
         }
         MoveSpecialKind::SetWeather if mv.sets_weather != WeatherId::None => {
@@ -282,7 +302,14 @@ pub fn try_execute_status_move(
             return done_active(cur);
         }
         MoveSpecialKind::SetTerrain if mv.sets_terrain != TerrainId::None => {
-            set_terrain(ctx, &mut cur.state, mv.sets_terrain, actor_side, poke_idx, scratch);
+            set_terrain(
+                ctx,
+                &mut cur.state,
+                mv.sets_terrain,
+                actor_side,
+                poke_idx,
+                scratch,
+            );
             return done_active(cur);
         }
         MoveSpecialKind::ChillyReception => {
@@ -332,8 +359,12 @@ pub fn try_execute_status_move(
                     }
                 }
             }
-            apply_stat_boost(ctx, &mut cur, actor_side, poke_idx, 0, 1, false, false, None, true, scratch);
-            apply_stat_boost(ctx, &mut cur, actor_side, poke_idx, 4, 1, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx, &mut cur, actor_side, poke_idx, 0, 1, false, false, None, true, scratch,
+            );
+            apply_stat_boost(
+                ctx, &mut cur, actor_side, poke_idx, 4, 1, false, false, None, true, scratch,
+            );
             return done_active(cur);
         }
         MoveSpecialKind::CourtChange => {
@@ -354,10 +385,14 @@ pub fn try_execute_status_move(
                 let len = (cur.state.sides[s].active_len as usize).min(2);
                 for sl in 0..len {
                     let idx = cur.state.sides[s].active[sl];
-                    if idx < 0 { continue; }
+                    if idx < 0 {
+                        continue;
+                    }
                     let ui = idx as usize;
                     let tp = &mut cur.state.sides[s].pokemon[ui];
-                    if tp.fainted || tp.perish_turns > 0 { continue; }
+                    if tp.fainted || tp.perish_turns > 0 {
+                        continue;
+                    }
                     if tp.ability_active
                         && !tp.gastro_acid
                         && active_ability_spec_ctx(ctx, &ctx.sides[s].team[ui], tp)
@@ -380,6 +415,7 @@ pub fn try_execute_status_move(
             return done_active(cur);
         }
         MoveSpecialKind::FutureSight => {
+            scratch.obs.flags[actor_side * 2 + actor_slot] |= ACTION_OBS_OPP_TARGET_MATTERED;
             let tslot = (target_slot_hint.unwrap_or(0) as usize).min(1);
             if cur.state.sides[opp_side].future_moves[tslot].is_none() {
                 cur.state.sides[opp_side].future_moves[tslot] = Some(FutureMoveSlot {
@@ -406,7 +442,8 @@ pub fn try_execute_status_move(
             for t in targets_pre {
                 let dp = &cur.state.sides[t.side].pokemon[t.poke_idx];
                 let dsp = &ctx.sides[t.side].team[t.poke_idx];
-                let prot = get_slot_trans(&cur.state, &cur.transient, t.side, t.poke_idx).protecting;
+                let prot =
+                    get_slot_trans(&cur.state, &cur.transient, t.side, t.poke_idx).protecting;
                 let sticky = dp.ability_active
                     && !dp.gastro_acid
                     && active_ability_spec_ctx(ctx, dsp, dp).has_flag(ability_flag::STICKY_HOLD);
@@ -419,7 +456,9 @@ pub fn try_execute_status_move(
         MoveSpecialKind::Substitute => {
             let cost = atk_sp.max_hp / 4;
             if cur.state.sides[actor_side].pokemon[poke_idx].substitute_hp == 0 && cost > 0 {
-                let sp = split_branch_by_hp_predicate(cur, actor_side, poke_idx, scratch, |hp| hp > cost);
+                let sp = split_branch_by_hp_predicate(cur, actor_side, poke_idx, scratch, |hp| {
+                    hp > cost
+                });
                 let mut active = Vec::with_capacity(2);
                 if let Some(mut m) = sp.matched {
                     m.state.sides[actor_side].pokemon[poke_idx].substitute_hp = cost;
@@ -431,7 +470,10 @@ pub fn try_execute_status_move(
                     u.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
                     active.push(u);
                 }
-                return StatusMoveOutcome::Handled { active, paused: Vec::new() };
+                return StatusMoveOutcome::Handled {
+                    active,
+                    paused: Vec::new(),
+                };
             }
             cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
             return done_active(cur);
@@ -442,12 +484,19 @@ pub fn try_execute_status_move(
                 && atk_sp.max_hp > 1
                 && cost > 0
             {
-                let sp = split_branch_by_hp_predicate(cur, actor_side, poke_idx, scratch, |hp| hp > cost);
+                let sp = split_branch_by_hp_predicate(cur, actor_side, poke_idx, scratch, |hp| {
+                    hp > cost
+                });
                 let mut active = Vec::with_capacity(2);
                 if let Some(m) = sp.matched {
-                    for mut b in apply_fixed_damage_with_thresholds(ctx, m, actor_side, poke_idx, cost, true, false, scratch) {
+                    for mut b in apply_fixed_damage_with_thresholds(
+                        ctx, m, actor_side, poke_idx, cost, true, false, scratch,
+                    ) {
                         if !b.state.sides[actor_side].pokemon[poke_idx].fainted {
-                            apply_stat_boost(ctx, &mut b, actor_side, poke_idx, 0, 12, false, false, None, true, scratch);
+                            apply_stat_boost(
+                                ctx, &mut b, actor_side, poke_idx, 0, 12, false, false, None, true,
+                                scratch,
+                            );
                         }
                         active.push(b);
                     }
@@ -456,7 +505,10 @@ pub fn try_execute_status_move(
                     u.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
                     active.push(u);
                 }
-                return StatusMoveOutcome::Handled { active, paused: Vec::new() };
+                return StatusMoveOutcome::Handled {
+                    active,
+                    paused: Vec::new(),
+                };
             }
             cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
             return done_active(cur);
@@ -464,13 +516,20 @@ pub fn try_execute_status_move(
         MoveSpecialKind::ClangorousSoul => {
             let cost = atk_sp.max_hp / 3;
             if cost > 0 {
-                let sp = split_branch_by_hp_predicate(cur, actor_side, poke_idx, scratch, |hp| hp > cost);
+                let sp = split_branch_by_hp_predicate(cur, actor_side, poke_idx, scratch, |hp| {
+                    hp > cost
+                });
                 let mut active = Vec::with_capacity(2);
                 if let Some(m) = sp.matched {
-                    for mut b in apply_fixed_damage_with_thresholds(ctx, m, actor_side, poke_idx, cost, true, false, scratch) {
+                    for mut b in apply_fixed_damage_with_thresholds(
+                        ctx, m, actor_side, poke_idx, cost, true, false, scratch,
+                    ) {
                         if !b.state.sides[actor_side].pokemon[poke_idx].fainted {
                             for si in 0..5 {
-                                apply_stat_boost(ctx, &mut b, actor_side, poke_idx, si, 1, false, false, None, true, scratch);
+                                apply_stat_boost(
+                                    ctx, &mut b, actor_side, poke_idx, si, 1, false, false, None,
+                                    true, scratch,
+                                );
                             }
                         }
                         active.push(b);
@@ -480,7 +539,10 @@ pub fn try_execute_status_move(
                     u.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
                     active.push(u);
                 }
-                return StatusMoveOutcome::Handled { active, paused: Vec::new() };
+                return StatusMoveOutcome::Handled {
+                    active,
+                    paused: Vec::new(),
+                };
             }
             return done_active(cur);
         }
@@ -489,7 +551,10 @@ pub fn try_execute_status_move(
                 cur.state.sides[actor_side].pokemon[poke_idx].no_retreat_used = true;
                 cur.state.sides[actor_side].pokemon[poke_idx].trapped = true;
                 for si in 0..5 {
-                    apply_stat_boost(ctx, &mut cur, actor_side, poke_idx, si, 1, false, false, None, true, scratch);
+                    apply_stat_boost(
+                        ctx, &mut cur, actor_side, poke_idx, si, 1, false, false, None, true,
+                        scratch,
+                    );
                 }
             } else {
                 cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
@@ -498,13 +563,23 @@ pub fn try_execute_status_move(
         }
         MoveSpecialKind::Curse => {
             let is_ghost = has_type(
-                active_types(atk_sp, &cur.state.sides[actor_side].pokemon[poke_idx], false),
+                active_types(
+                    atk_sp,
+                    &cur.state.sides[actor_side].pokemon[poke_idx],
+                    false,
+                ),
                 TypeId::Ghost,
             );
             if !is_ghost {
-                apply_stat_boost(ctx, &mut cur, actor_side, poke_idx, 4, -1, false, false, None, true, scratch);
-                apply_stat_boost(ctx, &mut cur, actor_side, poke_idx, 0, 1, false, false, None, true, scratch);
-                apply_stat_boost(ctx, &mut cur, actor_side, poke_idx, 1, 1, false, false, None, true, scratch);
+                apply_stat_boost(
+                    ctx, &mut cur, actor_side, poke_idx, 4, -1, false, false, None, true, scratch,
+                );
+                apply_stat_boost(
+                    ctx, &mut cur, actor_side, poke_idx, 0, 1, false, false, None, true, scratch,
+                );
+                apply_stat_boost(
+                    ctx, &mut cur, actor_side, poke_idx, 1, 1, false, false, None, true, scratch,
+                );
                 return done_active(cur);
             }
             if let Some(t) = targets_pre.first() {
@@ -514,7 +589,10 @@ pub fn try_execute_status_move(
                     let active = apply_fixed_damage_with_thresholds(
                         ctx, cur, actor_side, poke_idx, cost, true, false, scratch,
                     );
-                    return StatusMoveOutcome::Handled { active, paused: Vec::new() };
+                    return StatusMoveOutcome::Handled {
+                        active,
+                        paused: Vec::new(),
+                    };
                 }
             }
             cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
@@ -522,20 +600,33 @@ pub fn try_execute_status_move(
         }
         MoveSpecialKind::FocusEnergy => {
             let p = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            if !p.focus_energy { p.focus_energy = true; } else { p.last_move_failed = true; }
+            if !p.focus_energy {
+                p.focus_energy = true;
+            } else {
+                p.last_move_failed = true;
+            }
             return done_active(cur);
         }
         MoveSpecialKind::DragonCheer => {
             let ally_slot = if actor_slot == 0 { 1 } else { 0 };
-            let ally_idx = if ctx.active_count == 2 { cur.state.sides[actor_side].active[ally_slot] } else { -1 };
+            let ally_idx = if ctx.active_count == 2 {
+                cur.state.sides[actor_side].active[ally_slot]
+            } else {
+                -1
+            };
             if ally_idx >= 0 && !cur.state.sides[actor_side].pokemon[ally_idx as usize].fainted {
                 let aui = ally_idx as usize;
                 if cur.state.sides[actor_side].pokemon[aui].dragon_cheer == 0 {
                     let is_dragon = has_type(
-                        active_types(&ctx.sides[actor_side].team[aui], &cur.state.sides[actor_side].pokemon[aui], false),
+                        active_types(
+                            &ctx.sides[actor_side].team[aui],
+                            &cur.state.sides[actor_side].pokemon[aui],
+                            false,
+                        ),
                         TypeId::Dragon,
                     );
-                    cur.state.sides[actor_side].pokemon[aui].dragon_cheer = if is_dragon { 2 } else { 1 };
+                    cur.state.sides[actor_side].pokemon[aui].dragon_cheer =
+                        if is_dragon { 2 } else { 1 };
                 }
             } else {
                 cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
@@ -544,17 +635,28 @@ pub fn try_execute_status_move(
         }
         MoveSpecialKind::Charge => {
             cur.state.sides[actor_side].pokemon[poke_idx].charged = true;
-            apply_stat_boost(ctx, &mut cur, actor_side, poke_idx, 3, 1, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx, &mut cur, actor_side, poke_idx, 3, 1, false, false, None, true, scratch,
+            );
             return done_active(cur);
         }
         MoveSpecialKind::AquaRing => {
             let p = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            if !p.aqua_ring { p.aqua_ring = true; } else { p.last_move_failed = true; }
+            if !p.aqua_ring {
+                p.aqua_ring = true;
+            } else {
+                p.last_move_failed = true;
+            }
             return done_active(cur);
         }
         MoveSpecialKind::Ingrain => {
             let p = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            if !p.ingrain { p.ingrain = true; p.trapped = true; } else { p.last_move_failed = true; }
+            if !p.ingrain {
+                p.ingrain = true;
+                p.trapped = true;
+            } else {
+                p.last_move_failed = true;
+            }
             return done_active(cur);
         }
         MoveSpecialKind::DestinyBond => {
@@ -563,7 +665,11 @@ pub fn try_execute_status_move(
         }
         MoveSpecialKind::MagnetRise => {
             let p = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            if p.magnet_rise_turns > 0 || p.ingrain || p.smacked_down || cur.state.field.gravity_turns > 0 {
+            if p.magnet_rise_turns > 0
+                || p.ingrain
+                || p.smacked_down
+                || cur.state.field.gravity_turns > 0
+            {
                 p.last_move_failed = true;
             } else {
                 p.magnet_rise_turns = 5;
@@ -577,7 +683,11 @@ pub fn try_execute_status_move(
         }
         MoveSpecialKind::Imprison => {
             let p = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            if p.imprison { p.last_move_failed = true; } else { p.imprison = true; }
+            if p.imprison {
+                p.last_move_failed = true;
+            } else {
+                p.imprison = true;
+            }
             return done_active(cur);
         }
         MoveSpecialKind::HealHalf | MoveSpecialKind::Roost | MoveSpecialKind::HealWeather => {
@@ -590,7 +700,11 @@ pub fn try_execute_status_move(
                 MoveSpecialKind::HealWeather => {
                     let w = effective_field_weather(ctx, &cur.state);
                     let f = if mv.id_hash == id_hash::SHORE_UP {
-                        if w == WeatherId::Sand { 2.0 / 3.0 } else { 0.5 }
+                        if w == WeatherId::Sand {
+                            2.0 / 3.0
+                        } else {
+                            0.5
+                        }
                     } else if w == WeatherId::Sun {
                         2.0 / 3.0
                     } else if w != WeatherId::None {
@@ -602,7 +716,12 @@ pub fn try_execute_status_move(
                 }
                 _ => js_round((atk_sp.max_hp as f64) / 2.0).max(1) as u16,
             };
-            apply_heal_to_hp(&mut cur.state.sides[actor_side].pokemon[poke_idx], atk_sp.max_hp, heal_amt, scratch);
+            apply_heal_to_hp(
+                &mut cur.state.sides[actor_side].pokemon[poke_idx],
+                atk_sp.max_hp,
+                heal_amt,
+                scratch,
+            );
             if mv.special_kind == MoveSpecialKind::Roost {
                 cur.transient[actor_side].slots[actor_slot].roosted = true;
             }
@@ -615,7 +734,12 @@ pub fn try_execute_status_move(
                 && effective_field_weather(ctx, &cur.state) == WeatherId::Sun;
             let slp_imm = (atk_ab_active
                 && (atk_ab.status_immune == StatusId::Slp as u8 || atk_ab.status_immune == 255))
-                || side_has_active_ability_flag(ctx, &cur.state, actor_side, ability_flag::SWEET_VEIL);
+                || side_has_active_ability_flag(
+                    ctx,
+                    &cur.state,
+                    actor_side,
+                    ability_flag::SWEET_VEIL,
+                );
             if hp_min(p) < atk_sp.max_hp && !leaf_guard && !slp_imm {
                 let pm = &mut cur.state.sides[actor_side].pokemon[poke_idx];
                 pm.hp = atk_sp.max_hp;
@@ -632,7 +756,15 @@ pub fn try_execute_status_move(
         | MoveSpecialKind::Taunt
         | MoveSpecialKind::Disable
         | MoveSpecialKind::Torment => {
-            return execute_disruption_move(ctx, cur, actor_side, actor_slot, poke_idx, mv, targets_pre);
+            return execute_disruption_move(
+                ctx,
+                cur,
+                actor_side,
+                actor_slot,
+                poke_idx,
+                mv,
+                targets_pre,
+            );
         }
         _ => {}
     }
@@ -645,7 +777,19 @@ pub fn try_execute_status_move(
         if mv.has_self_boosts {
             for i in 0..7 {
                 if mv.self_boosts[i] != 0 {
-                    apply_stat_boost(ctx, &mut cur, actor_side, poke_idx, i, mv.self_boosts[i], false, false, None, true, scratch);
+                    apply_stat_boost(
+                        ctx,
+                        &mut cur,
+                        actor_side,
+                        poke_idx,
+                        i,
+                        mv.self_boosts[i],
+                        false,
+                        false,
+                        None,
+                        true,
+                        scratch,
+                    );
                 }
             }
         }
@@ -654,7 +798,16 @@ pub fn try_execute_status_move(
 
     // Targeted Status moves
     if mv.category == MoveCategory::Status {
-        return execute_targeted_status_move(ctx, cur, actor_side, actor_slot, poke_idx, mv, targets_pre, scratch);
+        return execute_targeted_status_move(
+            ctx,
+            cur,
+            actor_side,
+            actor_slot,
+            poke_idx,
+            mv,
+            targets_pre,
+            scratch,
+        );
     }
 
     StatusMoveOutcome::NotHandled(cur)
@@ -747,12 +900,18 @@ fn execute_disruption_move(
                 || def_sp
                     .moves
                     .get(def.last_move_idx as usize)
-                    .map(|m| (m.flags & move_flag::FAIL_ENCORE) != 0 || def.pp[def.last_move_idx as usize] == 0)
+                    .map(|m| {
+                        (m.flags & move_flag::FAIL_ENCORE) != 0
+                            || def.pp[def.last_move_idx as usize] == 0
+                    })
                     .unwrap_or(true)
         }
         MoveSpecialKind::Taunt => {
             def.taunt_turns > 0
-                || (def.ability_active && !def.gastro_acid && !mold_breaker && def_ab.has_flag(ability_flag::OBLIVIOUS))
+                || (def.ability_active
+                    && !def.gastro_acid
+                    && !mold_breaker
+                    && def_ab.has_flag(ability_flag::OBLIVIOUS))
         }
         MoveSpecialKind::Disable => {
             def.disabled_move_idx >= 0
@@ -770,7 +929,16 @@ fn execute_disruption_move(
     let acc = if t_side == actor_side {
         1.0
     } else {
-        accuracy_probability(ctx, &cur.state, &cur.transient, actor_side, poke_idx, t_side, t_idx, mv)
+        accuracy_probability(
+            ctx,
+            &cur.state,
+            &cur.transient,
+            actor_side,
+            poke_idx,
+            t_side,
+            t_idx,
+            mv,
+        )
     };
     let mut active = Vec::with_capacity(2);
     if acc < 1.0 - EPS {
@@ -801,7 +969,10 @@ fn execute_disruption_move(
         }
         active.push(cur);
     }
-    StatusMoveOutcome::Handled { active, paused: Vec::new() }
+    StatusMoveOutcome::Handled {
+        active,
+        paused: Vec::new(),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -868,24 +1039,53 @@ fn execute_targeted_status_move(
         && has_type(def_types, TypeId::Dark);
     let powder_blocked = (mv.flags & move_flag::POWDER) != 0
         && (has_type(def_types, TypeId::Grass)
-            || (def.ability_active && !def.gastro_acid && !mold_breaker && def_ab.has_flag(ability_flag::OVERCOAT))
+            || (def.ability_active
+                && !def.gastro_acid
+                && !mold_breaker
+                && def_ab.has_flag(ability_flag::OVERCOAT))
             || (is_item_effect_active(&cur.state, def_sp, def)
                 && active_item_spec(def_sp, def).archetype == ItemArchetype::SafetyGoggles));
 
     if (!bounced && (mv.flags & move_flag::PROTECTABLE) != 0 && def_tr.protecting)
         || blocked_sub
         || prankster_blocked
-        || (!bounced && def.ability_active && !def.gastro_acid && !mold_breaker && def_ab.has_flag(ability_flag::GOOD_AS_GOLD) && t_side != actor_side)
+        || (!bounced
+            && def.ability_active
+            && !def.gastro_acid
+            && !mold_breaker
+            && def_ab.has_flag(ability_flag::GOOD_AS_GOLD)
+            && t_side != actor_side)
         || powder_blocked
         || (mv.status_inflict != StatusId::None
-            && !can_apply_status_ext(ctx, &cur.state, t_side, t_idx, mv.status_inflict, t_side != actor_side, mold_breaker, corrosion, true))
+            && !can_apply_status_ext(
+                ctx,
+                &cur.state,
+                t_side,
+                t_idx,
+                mv.status_inflict,
+                t_side != actor_side,
+                mold_breaker,
+                corrosion,
+                true,
+            ))
         || (mv.move_type == TypeId::Electric
             && mv.status_inflict == StatusId::Par
             && type_effectiveness(ctx, TypeId::Electric, def_types, false, mv.special_kind).0)
-        || (mv.special_kind == MoveSpecialKind::LeechSeed && (has_type(def_types, TypeId::Grass) || def.leech_seed_slot >= 0))
+        || (mv.special_kind == MoveSpecialKind::LeechSeed
+            && (has_type(def_types, TypeId::Grass) || def.leech_seed_slot >= 0))
         || (mv.special_kind == MoveSpecialKind::Yawn
             && (def.yawn_turns > 0
-                || !can_apply_status_ext(ctx, &cur.state, t_side, t_idx, StatusId::Slp, t_side != actor_side, mold_breaker, false, true)))
+                || !can_apply_status_ext(
+                    ctx,
+                    &cur.state,
+                    t_side,
+                    t_idx,
+                    StatusId::Slp,
+                    t_side != actor_side,
+                    mold_breaker,
+                    false,
+                    true,
+                )))
     {
         cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
         return done_active(cur);
@@ -894,7 +1094,16 @@ fn execute_targeted_status_move(
     let acc = if bounced {
         1.0
     } else {
-        accuracy_probability(ctx, &cur.state, &cur.transient, actor_side, poke_idx, t_side, t_idx, mv)
+        accuracy_probability(
+            ctx,
+            &cur.state,
+            &cur.transient,
+            actor_side,
+            poke_idx,
+            t_side,
+            t_idx,
+            mv,
+        )
     };
     let mut active = Vec::with_capacity(2);
     let mut paused = Vec::new();
@@ -921,7 +1130,19 @@ fn execute_targeted_status_move(
                 cur.state.sides[s].toxic_spikes = 0;
                 cur.state.sides[s].sticky_web = false;
             }
-            apply_stat_boost(ctx, &mut cur, t_side, t_idx, 6, -1, !bounced, mold_breaker, Some((actor_side, poke_idx)), true, scratch);
+            apply_stat_boost(
+                ctx,
+                &mut cur,
+                t_side,
+                t_idx,
+                6,
+                -1,
+                !bounced,
+                mold_breaker,
+                Some((actor_side, poke_idx)),
+                true,
+                scratch,
+            );
             active.push(cur);
         }
         MoveSpecialKind::ForceSwitch => {
@@ -932,22 +1153,60 @@ fn execute_targeted_status_move(
                     && !mold_breaker
                     && (def_ab.has_flag(ability_flag::SUCTION_CUPS)
                         || def_ab.has_flag(ability_flag::GUARD_DOG)));
-            let bench = if blocked { Default::default() } else { legal_bench_switches(&cur.state.sides[t_side]) };
+            let bench = if blocked {
+                Default::default()
+            } else {
+                legal_bench_switches(&cur.state.sides[t_side])
+            };
             if !bench.is_empty() {
                 let p_sw = 1.0 / (bench.len() as f64);
                 for &bi in &bench {
                     let mut child = cur.clone();
                     child.prob = cur.prob * p_sw;
-                    child.remaining_actions.retain(|ra| !(ra.side as usize == t_side && ra.slot as usize == t_slot));
-                    active.extend(perform_switch_in(ctx, vec![child], t_side, t_slot, bi as usize, None, scratch));
+                    child
+                        .remaining_actions
+                        .retain(|ra| !(ra.side as usize == t_side && ra.slot as usize == t_slot));
+                    active.extend(perform_switch_in(
+                        ctx,
+                        vec![child],
+                        t_side,
+                        t_slot,
+                        bi as usize,
+                        None,
+                        scratch,
+                    ));
                 }
             } else {
                 active.push(cur);
             }
         }
         MoveSpecialKind::PartingShot => {
-            let s1 = apply_stat_boost(ctx, &mut cur, t_side, t_idx, 0, -1, !bounced, mold_breaker, Some((actor_side, poke_idx)), true, scratch);
-            let s2 = apply_stat_boost(ctx, &mut cur, t_side, t_idx, 2, -1, !bounced, mold_breaker, Some((actor_side, poke_idx)), true, scratch);
+            let s1 = apply_stat_boost(
+                ctx,
+                &mut cur,
+                t_side,
+                t_idx,
+                0,
+                -1,
+                !bounced,
+                mold_breaker,
+                Some((actor_side, poke_idx)),
+                true,
+                scratch,
+            );
+            let s2 = apply_stat_boost(
+                ctx,
+                &mut cur,
+                t_side,
+                t_idx,
+                2,
+                -1,
+                !bounced,
+                mold_breaker,
+                Some((actor_side, poke_idx)),
+                true,
+                scratch,
+            );
             let mirrored = cur.state.sides[t_side].pokemon[t_idx].ability_active
                 && !cur.state.sides[t_side].pokemon[t_idx].gastro_acid
                 && !mold_breaker
@@ -959,7 +1218,11 @@ fn execute_targeted_status_move(
             {
                 cur.state.phase = BattlePhase::Switch {
                     pending_slots: vec![PendingSwitchSlot {
-                        side: actor_side as u8, slot: actor_slot as u8, revive: false, baton_pass: false, shed_tail_hp: 0,
+                        side: actor_side as u8,
+                        slot: actor_slot as u8,
+                        revive: false,
+                        baton_pass: false,
+                        shed_tail_hp: 0,
                     }],
                     remaining_actions: cur.remaining_actions.iter().copied().collect(),
                     needs_end_of_turn: true,
@@ -978,9 +1241,18 @@ fn execute_targeted_status_move(
             active.push(cur);
         }
         MoveSpecialKind::HealPulse => {
-            let mult = if atk_ab_active && atk_ab.has_flag(ability_flag::MEGA_LAUNCHER) { 0.75 } else { 0.5 };
+            let mult = if atk_ab_active && atk_ab.has_flag(ability_flag::MEGA_LAUNCHER) {
+                0.75
+            } else {
+                0.5
+            };
             let amt = js_round((def_sp.max_hp as f64) * mult).max(1) as u16;
-            apply_heal_to_hp(&mut cur.state.sides[t_side].pokemon[t_idx], def_sp.max_hp, amt, scratch);
+            apply_heal_to_hp(
+                &mut cur.state.sides[t_side].pokemon[t_idx],
+                def_sp.max_hp,
+                amt,
+                scratch,
+            );
             active.push(cur);
         }
         MoveSpecialKind::StrengthSap => {
@@ -988,16 +1260,42 @@ fn execute_targeted_status_move(
                 active_stats(def_sp, &cur.state.sides[t_side].pokemon[t_idx]).atk,
                 cur.state.sides[t_side].pokemon[t_idx].boosts[0],
             );
-            let lowered = apply_stat_boost(ctx, &mut cur, t_side, t_idx, 0, -1, !bounced, mold_breaker, Some((actor_side, poke_idx)), true, scratch);
+            let lowered = apply_stat_boost(
+                ctx,
+                &mut cur,
+                t_side,
+                t_idx,
+                0,
+                -1,
+                !bounced,
+                mold_breaker,
+                Some((actor_side, poke_idx)),
+                true,
+                scratch,
+            );
             if lowered && t_atk > 0 {
                 let looze = cur.state.sides[t_side].pokemon[t_idx].ability_active
                     && !cur.state.sides[t_side].pokemon[t_idx].gastro_acid
                     && !mold_breaker
                     && def_ab.has_flag(ability_flag::LIQUID_OOZE);
                 if looze {
-                    active.extend(apply_fixed_damage_with_thresholds(ctx, cur, actor_side, poke_idx, t_atk as u16, true, true, scratch));
+                    active.extend(apply_fixed_damage_with_thresholds(
+                        ctx,
+                        cur,
+                        actor_side,
+                        poke_idx,
+                        t_atk as u16,
+                        true,
+                        true,
+                        scratch,
+                    ));
                 } else {
-                    apply_heal_to_hp(&mut cur.state.sides[actor_side].pokemon[poke_idx], atk_sp.max_hp, t_atk as u16, scratch);
+                    apply_heal_to_hp(
+                        &mut cur.state.sides[actor_side].pokemon[poke_idx],
+                        atk_sp.max_hp,
+                        t_atk as u16,
+                        scratch,
+                    );
                     active.push(cur);
                 }
             } else {
@@ -1008,7 +1306,7 @@ fn execute_targeted_status_move(
             let avg = ((cur.state.sides[actor_side].pokemon[poke_idx].hp as u32
                 + cur.state.sides[t_side].pokemon[t_idx].hp as u32)
                 / 2)
-                .max(1) as u16;
+            .max(1) as u16;
             cur.state.sides[actor_side].pokemon[poke_idx].hp = avg.min(atk_sp.max_hp);
             cur.state.sides[actor_side].pokemon[poke_idx].hp_dist = None;
             cur.state.sides[t_side].pokemon[t_idx].hp = avg.min(def_sp.max_hp);
@@ -1024,7 +1322,9 @@ fn execute_targeted_status_move(
             active.push(cur);
         }
         MoveSpecialKind::TopsyTurvy => {
-            for b in &mut cur.state.sides[t_side].pokemon[t_idx].boosts { *b = -*b; }
+            for b in &mut cur.state.sides[t_side].pokemon[t_idx].boosts {
+                *b = -*b;
+            }
             active.push(cur);
         }
         MoveSpecialKind::PsychUp => {
@@ -1033,8 +1333,14 @@ fn execute_targeted_status_move(
             active.push(cur);
         }
         MoveSpecialKind::PowerSwap => {
-            let (a0, a2) = (cur.state.sides[actor_side].pokemon[poke_idx].boosts[0], cur.state.sides[actor_side].pokemon[poke_idx].boosts[2]);
-            let (d0, d2) = (cur.state.sides[t_side].pokemon[t_idx].boosts[0], cur.state.sides[t_side].pokemon[t_idx].boosts[2]);
+            let (a0, a2) = (
+                cur.state.sides[actor_side].pokemon[poke_idx].boosts[0],
+                cur.state.sides[actor_side].pokemon[poke_idx].boosts[2],
+            );
+            let (d0, d2) = (
+                cur.state.sides[t_side].pokemon[t_idx].boosts[0],
+                cur.state.sides[t_side].pokemon[t_idx].boosts[2],
+            );
             cur.state.sides[actor_side].pokemon[poke_idx].boosts[0] = d0;
             cur.state.sides[actor_side].pokemon[poke_idx].boosts[2] = d2;
             cur.state.sides[t_side].pokemon[t_idx].boosts[0] = a0;
@@ -1042,8 +1348,14 @@ fn execute_targeted_status_move(
             active.push(cur);
         }
         MoveSpecialKind::GuardSwap => {
-            let (a1, a3) = (cur.state.sides[actor_side].pokemon[poke_idx].boosts[1], cur.state.sides[actor_side].pokemon[poke_idx].boosts[3]);
-            let (d1, d3) = (cur.state.sides[t_side].pokemon[t_idx].boosts[1], cur.state.sides[t_side].pokemon[t_idx].boosts[3]);
+            let (a1, a3) = (
+                cur.state.sides[actor_side].pokemon[poke_idx].boosts[1],
+                cur.state.sides[actor_side].pokemon[poke_idx].boosts[3],
+            );
+            let (d1, d3) = (
+                cur.state.sides[t_side].pokemon[t_idx].boosts[1],
+                cur.state.sides[t_side].pokemon[t_idx].boosts[3],
+            );
             cur.state.sides[actor_side].pokemon[poke_idx].boosts[1] = d1;
             cur.state.sides[actor_side].pokemon[poke_idx].boosts[3] = d3;
             cur.state.sides[t_side].pokemon[t_idx].boosts[1] = a1;
@@ -1054,9 +1366,11 @@ fn execute_targeted_status_move(
             let s_a = active_stats(atk_sp, &cur.state.sides[actor_side].pokemon[poke_idx]).spe;
             let s_d = active_stats(def_sp, &cur.state.sides[t_side].pokemon[t_idx]).spe;
             let ap = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            ap.stat_override_mask |= 1 << 4; ap.stat_override[4] = s_d;
+            ap.stat_override_mask |= 1 << 4;
+            ap.stat_override[4] = s_d;
             let dp = &mut cur.state.sides[t_side].pokemon[t_idx];
-            dp.stat_override_mask |= 1 << 4; dp.stat_override[4] = s_a;
+            dp.stat_override_mask |= 1 << 4;
+            dp.stat_override[4] = s_a;
             active.push(cur);
         }
         MoveSpecialKind::PowerSplit => {
@@ -1064,9 +1378,13 @@ fn execute_targeted_status_move(
             let s_d = active_stats(def_sp, &cur.state.sides[t_side].pokemon[t_idx]);
             let (avg_atk, avg_spa) = ((s_a.atk + s_d.atk) / 2, (s_a.spa + s_d.spa) / 2);
             let ap = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            ap.stat_override_mask |= (1 << 0) | (1 << 2); ap.stat_override[0] = avg_atk; ap.stat_override[2] = avg_spa;
+            ap.stat_override_mask |= (1 << 0) | (1 << 2);
+            ap.stat_override[0] = avg_atk;
+            ap.stat_override[2] = avg_spa;
             let dp = &mut cur.state.sides[t_side].pokemon[t_idx];
-            dp.stat_override_mask |= (1 << 0) | (1 << 2); dp.stat_override[0] = avg_atk; dp.stat_override[2] = avg_spa;
+            dp.stat_override_mask |= (1 << 0) | (1 << 2);
+            dp.stat_override[0] = avg_atk;
+            dp.stat_override[2] = avg_spa;
             active.push(cur);
         }
         MoveSpecialKind::GuardSplit => {
@@ -1074,21 +1392,28 @@ fn execute_targeted_status_move(
             let s_d = active_stats(def_sp, &cur.state.sides[t_side].pokemon[t_idx]);
             let (avg_def, avg_spd) = ((s_a.def + s_d.def) / 2, (s_a.spd + s_d.spd) / 2);
             let ap = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            ap.stat_override_mask |= (1 << 1) | (1 << 3); ap.stat_override[1] = avg_def; ap.stat_override[3] = avg_spd;
+            ap.stat_override_mask |= (1 << 1) | (1 << 3);
+            ap.stat_override[1] = avg_def;
+            ap.stat_override[3] = avg_spd;
             let dp = &mut cur.state.sides[t_side].pokemon[t_idx];
-            dp.stat_override_mask |= (1 << 1) | (1 << 3); dp.stat_override[1] = avg_def; dp.stat_override[3] = avg_spd;
+            dp.stat_override_mask |= (1 << 1) | (1 << 3);
+            dp.stat_override[1] = avg_def;
+            dp.stat_override[3] = avg_spd;
             active.push(cur);
         }
         MoveSpecialKind::Spite => {
             let dp = &mut cur.state.sides[t_side].pokemon[t_idx];
             if dp.last_move_idx >= 0 {
                 let mi = dp.last_move_idx as usize;
-                if mi < 4 && dp.pp[mi] > 0 { dp.pp[mi] = dp.pp[mi].saturating_sub(4); }
+                if mi < 4 && dp.pp[mi] > 0 {
+                    dp.pp[mi] = dp.pp[mi].saturating_sub(4);
+                }
             }
             active.push(cur);
         }
         MoveSpecialKind::TrapTarget => {
-            if has_type(def_types, TypeId::Ghost) || cur.state.sides[t_side].pokemon[t_idx].trapped {
+            if has_type(def_types, TypeId::Ghost) || cur.state.sides[t_side].pokemon[t_idx].trapped
+            {
                 cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
             } else {
                 cur.state.sides[t_side].pokemon[t_idx].trapped = true;
@@ -1097,23 +1422,54 @@ fn execute_targeted_status_move(
         }
         MoveSpecialKind::LockOn => {
             let ap = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-            ap.lock_on_turns = 2; ap.lock_on_side = t_side as i8; ap.lock_on_slot = t_slot as i8;
+            ap.lock_on_turns = 2;
+            ap.lock_on_side = t_side as i8;
+            ap.lock_on_slot = t_slot as i8;
             active.push(cur);
         }
         _ => {
             if mv.has_target_boosts {
                 for i in 0..7 {
                     if mv.target_boosts[i] != 0 {
-                        apply_stat_boost(ctx, &mut cur, t_side, t_idx, i, mv.target_boosts[i], actor_side != t_side, mold_breaker, Some((actor_side, poke_idx)), true, scratch);
+                        apply_stat_boost(
+                            ctx,
+                            &mut cur,
+                            t_side,
+                            t_idx,
+                            i,
+                            mv.target_boosts[i],
+                            actor_side != t_side,
+                            mold_breaker,
+                            Some((actor_side, poke_idx)),
+                            true,
+                            scratch,
+                        );
                     }
                 }
             }
             if mv.status_inflict != StatusId::None {
                 active.extend(inflict_status_ext(
-                    ctx, cur, t_side, t_idx, mv.status_inflict, mold_breaker, Some((actor_side, poke_idx)), true, corrosion, scratch,
+                    ctx,
+                    cur,
+                    t_side,
+                    t_idx,
+                    mv.status_inflict,
+                    mold_breaker,
+                    Some((actor_side, poke_idx)),
+                    true,
+                    corrosion,
+                    scratch,
                 ));
             } else if mv.volatile_status == 1 {
-                active.extend(inflict_confusion_ext(ctx, cur, t_side, t_idx, actor_side != t_side, mold_breaker, scratch));
+                active.extend(inflict_confusion_ext(
+                    ctx,
+                    cur,
+                    t_side,
+                    t_idx,
+                    actor_side != t_side,
+                    mold_breaker,
+                    scratch,
+                ));
             } else {
                 active.push(cur);
             }

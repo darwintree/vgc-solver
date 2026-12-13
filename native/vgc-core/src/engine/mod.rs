@@ -6,11 +6,13 @@
 //! - `terminal_utility`: terminal payoff (`+1.0` p1 win, `-1.0` p2 win, `0.0` draw, `None` ongoing)
 //! - `step_battle`: lock-free single-pass branching turn simulator using thread-local `&mut TurnScratch`
 
+pub mod action_order;
 pub mod actions;
 pub mod branch;
 pub mod damage;
 pub mod effects;
 pub mod hit;
+pub mod invariance;
 pub mod move_exec;
 pub mod residual;
 pub mod speed;
@@ -26,7 +28,9 @@ use crate::context::{
 };
 use crate::state::{BattlePhase, PersistentState, SideAction, TurnScratch};
 
-pub use turn::{legal_side_actions, step_battle};
+pub use action_order::sort_legal_actions;
+pub use invariance::{compute_equivalent_actions, ActionObservation};
+pub use turn::{legal_side_actions, step_battle, step_battle_dist};
 
 /// Single discrete outcome produced by `step_battle`.
 #[derive(Debug, Clone)]
@@ -42,6 +46,7 @@ pub struct StepResult {
     pub outcomes: Vec<StepOutcome>,
     pub remaining_mass: f64,
     pub branches_evaluated: u32,
+    pub obs: ActionObservation,
 }
 
 #[inline]
@@ -329,10 +334,7 @@ pub fn check_admission(ctx: &StaticContext) -> AdmissionReport {
             if !poke.alt_formes.is_empty() {
                 return AdmissionReport {
                     supported: false,
-                    reason: format!(
-                        "M1-deferred alt_formes on side {} slot {}",
-                        s_idx, p_idx
-                    ),
+                    reason: format!("M1-deferred alt_formes on side {} slot {}", s_idx, p_idx),
                 };
             }
             if let Err(e) = is_ability_admitted(&poke.ability_spec) {
