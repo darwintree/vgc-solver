@@ -1,4 +1,4 @@
-//! Word-packed `Hash` and fast-reject `PartialEq` for `PokemonState`,
+//! Word-packed `Hash` and branchless word-packed `PartialEq` for `PokemonState`,
 //! `FieldState`, and `SideState`.
 //!
 //! All implementations are 100% safe Rust (zero `unsafe`) and destructure every
@@ -8,15 +8,9 @@ use std::hash::{Hash, Hasher};
 
 use super::{FieldState, PokemonState, SideState};
 
-impl Hash for PokemonState {
-    #[inline]
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        if self.fainted {
-            // Canonical fainted Pokemon all share identical default fields.
-            // Satisfies `a == b => hash(a) == hash(b)` unconditionally.
-            state.write_u8(1);
-            return;
-        }
+impl PokemonState {
+    #[inline(always)]
+    fn pack_words(&self) -> [u64; 18] {
         let Self {
             hp_dist,
             item_override_hash,
@@ -228,25 +222,42 @@ impl Hash for PokemonState {
             | ((stat_override[3] as u64) << 32)
             | ((stat_override[4] as u64) << 48);
 
-        state.write_u64(w0);
-        state.write_u64(w1);
-        state.write_u64(w2);
-        state.write_u64(w3);
-        state.write_u64(w4);
-        state.write_u64(w5);
-        state.write_u64(w6);
-        state.write_u64(w7);
-        state.write_u64(w8);
-        state.write_u64(w9);
-        state.write_u64(w10);
-        state.write_u64(w11);
-        state.write_u64(w12);
-        state.write_u64(*item_override_hash);
-        state.write_u64(*last_item_id_hash);
-        state.write_u64(*cudchew_berry_hash);
-        state.write_u64(*ability_override_hash);
-        state.write_u64(*last_move_id_hash);
-        if let Some(dist) = hp_dist {
+        [
+            w0,
+            w1,
+            w2,
+            w3,
+            w4,
+            w5,
+            w6,
+            w7,
+            w8,
+            w9,
+            w10,
+            w11,
+            w12,
+            *item_override_hash,
+            *last_item_id_hash,
+            *cudchew_berry_hash,
+            *ability_override_hash,
+            *last_move_id_hash,
+        ]
+    }
+}
+
+impl Hash for PokemonState {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        if self.fainted {
+            // Canonical fainted Pokemon all share identical default fields.
+            // Satisfies `a == b => hash(a) == hash(b)` unconditionally.
+            state.write_u8(1);
+            return;
+        }
+        for w in self.pack_words() {
+            state.write_u64(w);
+        }
+        if let Some(dist) = &self.hp_dist {
             dist.hash(state);
         }
     }
@@ -267,6 +278,8 @@ impl PartialEq for PokemonState {
         {
             return false;
         }
+        // Exhaustive destructure in struct field order so LLVM can merge adjacent
+        // scalar comparisons into wide 64/128-bit loads without byte-packing overhead.
         let Self {
             hp_dist,
             item_override_hash,
@@ -358,32 +371,22 @@ impl PartialEq for PokemonState {
             active_turns,
         } = self;
 
-        *pp_len == other.pp_len
-            && *status_turns == other.status_turns
-            && *substitute_hp == other.substitute_hp
-            && *mega_evolved == other.mega_evolved
-            && *forme_idx == other.forme_idx
-            && *active_turns == other.active_turns
-            && *encore_move_idx == other.encore_move_idx
-            && *encore_turns == other.encore_turns
-            && *taunt_turns == other.taunt_turns
-            && *choice_locked_move_idx == other.choice_locked_move_idx
-            && *disabled_move_idx == other.disabled_move_idx
-            && *disabled_turns == other.disabled_turns
-            && *confusion_turns == other.confusion_turns
-            && *last_move_idx == other.last_move_idx
-            && *last_move_id_hash == other.last_move_id_hash
-            && *last_move_used_type == other.last_move_used_type
-            && *last_move_failed == other.last_move_failed
-            && *item_override_kind == other.item_override_kind
-            && *item_override_hash == other.item_override_hash
+        *item_override_hash == other.item_override_hash
             && *last_item_id_hash == other.last_item_id_hash
-            && *ate_berry == other.ate_berry
             && *cudchew_berry_hash == other.cudchew_berry_hash
-            && *cudchew_turns == other.cudchew_turns
             && *ability_override_hash == other.ability_override_hash
+            && *last_move_id_hash == other.last_move_id_hash
+            && *substitute_hp == other.substitute_hp
+            && *stat_override == other.stat_override
+            && *pp_len == other.pp_len
+            && *status_turns == other.status_turns
+            && *item_override_kind == other.item_override_kind
+            && *ate_berry == other.ate_berry
+            && *cudchew_turns == other.cudchew_turns
             && *gastro_acid == other.gastro_acid
             && *ability_used == other.ability_used
+            && *mega_evolved == other.mega_evolved
+            && *forme_idx == other.forme_idx
             && *bond_triggered == other.bond_triggered
             && *illusion_active == other.illusion_active
             && *disguise_busted == other.disguise_busted
@@ -392,6 +395,7 @@ impl PartialEq for PokemonState {
             && *unburden_active == other.unburden_active
             && *types_override == other.types_override
             && *must_recharge == other.must_recharge
+            && *confusion_turns == other.confusion_turns
             && *attract_side == other.attract_side
             && *attract_slot == other.attract_slot
             && *magnet_rise_turns == other.magnet_rise_turns
@@ -403,13 +407,18 @@ impl PartialEq for PokemonState {
             && *stockpile_spd == other.stockpile_spd
             && *power_trick == other.power_trick
             && *stat_override_mask == other.stat_override_mask
-            && *stat_override == other.stat_override
             && *used_moves_mask == other.used_moves_mask
             && *imprison == other.imprison
             && *octolock_side == other.octolock_side
             && *octolock_slot == other.octolock_slot
             && *uproar_turns == other.uproar_turns
+            && *encore_move_idx == other.encore_move_idx
+            && *encore_turns == other.encore_turns
+            && *taunt_turns == other.taunt_turns
             && *throat_chop_turns == other.throat_chop_turns
+            && *choice_locked_move_idx == other.choice_locked_move_idx
+            && *disabled_move_idx == other.disabled_move_idx
+            && *disabled_turns == other.disabled_turns
             && *tormented == other.tormented
             && *leech_seed_slot == other.leech_seed_slot
             && *yawn_turns == other.yawn_turns
@@ -428,22 +437,26 @@ impl PartialEq for PokemonState {
             && *destiny_bond == other.destiny_bond
             && *no_retreat_used == other.no_retreat_used
             && *times_attacked == other.times_attacked
+            && *last_move_failed == other.last_move_failed
             && *charging_move_idx == other.charging_move_idx
             && *locked_move_idx == other.locked_move_idx
             && *locked_move_duration == other.locked_move_duration
             && *locked_move_true_duration == other.locked_move_true_duration
             && *invulnerable == other.invulnerable
+            && *last_move_idx == other.last_move_idx
+            && *last_move_used_type == other.last_move_used_type
             && *slow_start_turns == other.slow_start_turns
             && *commanding == other.commanding
             && *commanded == other.commanded
             && *commanded_source_idx == other.commanded_source_idx
+            && *active_turns == other.active_turns
             && *hp_dist == other.hp_dist
     }
 }
 
-impl Hash for FieldState {
-    #[inline]
-    fn hash<H: Hasher>(&self, state: &mut H) {
+impl FieldState {
+    #[inline(always)]
+    fn pack_words(&self) -> (u64, u64, u8) {
         let Self {
             weather,
             weather_turns,
@@ -466,15 +479,23 @@ impl Hash for FieldState {
             *magic_room_turns,
             *wonder_room_turns,
         ]);
-        state.write_u64(w0);
-        state.write_u8(*fairy_lock_turns);
-        state.write_u64(*last_move_id_hash);
+        (w0, *last_move_id_hash, *fairy_lock_turns)
     }
 }
 
-impl Hash for SideState {
+impl Hash for FieldState {
     #[inline]
     fn hash<H: Hasher>(&self, state: &mut H) {
+        let (w0, last_move_id_hash, fairy_lock_turns) = self.pack_words();
+        state.write_u64(w0);
+        state.write_u8(fairy_lock_turns);
+        state.write_u64(last_move_id_hash);
+    }
+}
+
+impl SideState {
+    #[inline(always)]
+    fn pack_words(&self) -> [u64; 3] {
         let Self {
             active_len,
             active,
@@ -519,17 +540,70 @@ impl Hash for SideState {
         let w2 = (wish_hp[0] as u64)
             | ((wish_hp[1] as u64) << 16)
             | ((pokemon.len() as u64) << 32);
-        state.write_u64(w0);
-        state.write_u64(w1);
-        state.write_u64(w2);
-        if let Some(fm) = &future_moves[0] {
+        [w0, w1, w2]
+    }
+}
+
+impl Hash for SideState {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for w in self.pack_words() {
+            state.write_u64(w);
+        }
+        if let Some(fm) = &self.future_moves[0] {
             fm.hash(state);
         }
-        if let Some(fm) = &future_moves[1] {
+        if let Some(fm) = &self.future_moves[1] {
             fm.hash(state);
         }
-        for p in pokemon {
+        for p in &self.pokemon {
             p.hash(state);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::HpEntry;
+    use rustc_hash::FxHasher;
+
+    fn hash_of<T: Hash>(v: &T) -> u64 {
+        let mut h = FxHasher::default();
+        v.hash(&mut h);
+        h.finish()
+    }
+
+    #[test]
+    fn word_packed_eq_detects_single_field_changes_and_matches_hash() {
+        let base = PokemonState::default();
+        let mut changed = base.clone();
+        assert_eq!(base, changed);
+        assert_eq!(hash_of(&base), hash_of(&changed));
+
+        // Flip fields spread across different packed words (w0..w12 + hashes + hp_dist).
+        changed.slow_start_turns = 2;
+        assert_ne!(base, changed);
+        changed.slow_start_turns = 0;
+        changed.stat_override[4] = 150;
+        assert_ne!(base, changed);
+        changed.stat_override[4] = 0;
+        changed.last_move_id_hash = 42;
+        assert_ne!(base, changed);
+        changed.last_move_id_hash = 0;
+        changed.hp_dist = Some(Box::new(smallvec::smallvec![HpEntry { hp: 50, prob: 1.0 }]));
+        assert_ne!(base, changed);
+
+        let f0 = FieldState::default();
+        let mut f1 = f0;
+        assert_eq!(f0, f1);
+        f1.fairy_lock_turns = 1;
+        assert_ne!(f0, f1);
+
+        let s0 = SideState::default();
+        let mut s1 = s0.clone();
+        assert_eq!(s0, s1);
+        s1.wish_hp[1] = 80;
+        assert_ne!(s0, s1);
     }
 }

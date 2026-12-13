@@ -1394,14 +1394,173 @@ fn execute_damaging_targets(
     let sheer_force = atk_ab.has_flag(ability_flag::SHEER_FORCE)
         && (!mv.secondaries.is_empty() || mv.special_kind == MoveSpecialKind::TriAttack);
 
-    for (mb, hit_any, _) in move_branches {
+    let finish_post_branch = |mut b: WorkingBranch,
+                              hit_any: bool,
+                              ended: &mut Vec<WorkingBranch>,
+                              paused: &mut Vec<WorkingBranch>,
+                              out_active: &mut Vec<WorkingBranch>| {
+        if matches!(b.state.phase, BattlePhase::Ended { .. })
+            || check_ended(&mut b.state, Some(actor_side as u8))
+        {
+            ended.push(b);
+            return;
+        }
+        let mut ee_pending: Vec<PendingSwitchSlot> = Vec::new();
+        for s in 0..2 {
+            let active_len = (b.state.sides[s].active_len as usize).min(2);
+            for sl in 0..active_len {
+                if b.transient[s].slots[sl].emergency_exit_triggered {
+                    b.transient[s].slots[sl].emergency_exit_triggered = false;
+                    let e_idx = b.state.sides[s].active[sl];
+                    if e_idx >= 0
+                        && !b.state.sides[s].pokemon[e_idx as usize].fainted
+                        && !legal_bench_switches(&b.state.sides[s]).is_empty()
+                    {
+                        ee_pending.push(PendingSwitchSlot {
+                            side: s as u8,
+                            slot: sl as u8,
+                            revive: false,
+                            baton_pass: false,
+                            shed_tail_hp: 0,
+                        });
+                    }
+                }
+            }
+        }
+        if !ee_pending.is_empty() {
+            b.state.phase = BattlePhase::Switch {
+                pending_slots: ee_pending,
+                remaining_actions: b.remaining_actions.to_vec(),
+                needs_end_of_turn: true,
+            };
+            paused.push(b);
+            return;
+        }
+        if hit_any
+            && (mv.flags & move_flag::SELF_SWITCH) != 0
+            && !b.state.sides[actor_side].pokemon[poke_idx].fainted
+            && !legal_bench_switches(&b.state.sides[actor_side]).is_empty()
+        {
+            b.state.phase = BattlePhase::Switch {
+                pending_slots: vec![PendingSwitchSlot {
+                    side: actor_side as u8,
+                    slot: actor_slot as u8,
+                    revive: false,
+                    baton_pass: false,
+                    shed_tail_hp: 0,
+                }],
+                remaining_actions: b.remaining_actions.to_vec(),
+                needs_end_of_turn: true,
+            };
+            paused.push(b);
+            return;
+        }
+        out_active.push(b);
+    };
+
+    let apply_in_place_post = |b: &mut WorkingBranch, hit_any: bool, scratch: &mut TurnScratch| {
+        if !hit_any {
+            b.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
+        }
+        if matches!(
+            mv.special_kind,
+            MoveSpecialKind::SelfKo | MoveSpecialKind::FinalGambit
+        ) {
+            let ap = &mut b.state.sides[actor_side].pokemon[poke_idx];
+            ap.hp = 0;
+            ap.hp_dist = None;
+            ap.fainted = true;
+            check_ended(&mut b.state, Some(opp_side as u8));
+        }
+        if hit_any {
+            if mv.special_kind == MoveSpecialKind::GlaiveRush
+                && !b.state.sides[actor_side].pokemon[poke_idx].fainted
+            {
+                b.state.sides[actor_side].pokemon[poke_idx].glaive_rush = true;
+            }
+            if mv.special_kind == MoveSpecialKind::HazardClearSelf
+                && !b.state.sides[actor_side].pokemon[poke_idx].fainted
+            {
+                let ss = &mut b.state.sides[actor_side];
+                ss.stealth_rock = false;
+                ss.spikes = 0;
+                ss.toxic_spikes = 0;
+                ss.sticky_web = false;
+                ss.pokemon[poke_idx].leech_seed_slot = -1;
+                ss.pokemon[poke_idx].partial_trap_turns = 0;
+            }
+            if mv.has_self_boosts && !b.state.sides[actor_side].pokemon[poke_idx].fainted {
+                for st in 0..7 {
+                    if mv.self_boosts[st] != 0 {
+                        apply_stat_boost(
+                            ctx,
+                            b,
+                            actor_side,
+                            poke_idx,
+                            st,
+                            mv.self_boosts[st],
+                            false,
+                            false,
+                            None,
+                            true,
+                            scratch,
+                        );
+                    }
+                }
+            }
+            if (mv.flags & move_flag::RECHARGE) != 0
+                && !b.state.sides[actor_side].pokemon[poke_idx].fainted
+            {
+                b.state.sides[actor_side].pokemon[poke_idx].must_recharge = true;
+            }
+        }
+    };
+
+    for (mut mb, hit_any, _) in move_branches {
+        let has_crash = !hit_any && mv.special_kind == MoveSpecialKind::CrashRecoil;
+        let has_steel_beam = mv.special_kind == MoveSpecialKind::SteelBeam;
+        let has_self_lock =
+            hit_any && (mv.flags & move_flag::SELF_LOCKED_MOVE) != 0 && move_index >= 0;
+        let has_struggle = hit_any && mv.id_hash == id_hash::STRUGGLE;
+        let has_after_lock = {
+            let ap = &mb.state.sides[actor_side].pokemon[poke_idx];
+            !ap.fainted && ap.locked_move_idx >= 0 && ap.locked_move_duration == 1
+        };
+
+        if !has_crash && !has_steel_beam && !has_self_lock && !has_struggle && !has_after_lock {
+            apply_in_place_post(&mut mb, hit_any, scratch);
+            let has_life_orb = hit_any
+                && mv.id_hash != id_hash::STRUGGLE
+                && (mv.flags & move_flag::SELF_SWITCH) == 0
+                && {
+                    let ap = &mb.state.sides[actor_side].pokemon[poke_idx];
+                    let sf = ap.ability_active && !ap.gastro_acid && sheer_force;
+                    !ap.fainted
+                        && !sf
+                        && is_item_effect_active(&mb.state, atk_sp, ap)
+                        && active_item_spec(atk_sp, ap).archetype == ItemArchetype::LifeOrb
+                };
+            if has_life_orb {
+                let lo_dmg = (atk_sp.max_hp / 10).max(1);
+                for mut r in apply_fixed_damage_with_thresholds(
+                    ctx, mb, actor_side, poke_idx, lo_dmg, true, true, scratch,
+                ) {
+                    check_ended(&mut r.state, Some(actor_side as u8));
+                    finish_post_branch(r, hit_any, ended, paused, out_active);
+                }
+            } else {
+                finish_post_branch(mb, hit_any, ended, paused, out_active);
+            }
+            continue;
+        }
+
         let mut post = vec![mb];
 
         if !hit_any {
             for b in &mut post {
                 b.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
             }
-            if mv.special_kind == MoveSpecialKind::CrashRecoil {
+            if has_crash {
                 let dmg = (atk_sp.max_hp / 2).max(1);
                 let mut next = Vec::with_capacity(post.len());
                 for b in post {
@@ -1428,7 +1587,7 @@ fn execute_damaging_targets(
                 check_ended(&mut b.state, Some(opp_side as u8));
             }
         }
-        if mv.special_kind == MoveSpecialKind::SteelBeam {
+        if has_steel_beam {
             let dmg = (js_round((atk_sp.max_hp as f64) / 2.0).max(1)) as u16;
             let mut next = Vec::with_capacity(post.len());
             for b in post {
@@ -1493,7 +1652,7 @@ fn execute_damaging_targets(
                     }
                 }
             }
-            if (mv.flags & move_flag::SELF_LOCKED_MOVE) != 0 && move_index >= 0 {
+            if has_self_lock {
                 let mut next = Vec::with_capacity(post.len() * 2);
                 for mut b in post {
                     let ap = &mut b.state.sides[actor_side].pokemon[poke_idx];
@@ -1524,7 +1683,7 @@ fn execute_damaging_targets(
                 }
                 post = next;
             }
-            if mv.id_hash == id_hash::STRUGGLE {
+            if has_struggle {
                 let dmg = (js_round((atk_sp.max_hp as f64) / 4.0).max(1)) as u16;
                 let mut next = Vec::with_capacity(post.len());
                 for b in post {
@@ -1604,64 +1763,8 @@ fn execute_damaging_targets(
         };
 
         // Check ended / Emergency Exit / Pivot self-switch pause
-        for mut b in after_lock {
-            if matches!(b.state.phase, BattlePhase::Ended { .. })
-                || check_ended(&mut b.state, Some(actor_side as u8))
-            {
-                ended.push(b);
-                continue;
-            }
-            let mut ee_pending: Vec<PendingSwitchSlot> = Vec::new();
-            for s in 0..2 {
-                let active_len = (b.state.sides[s].active_len as usize).min(2);
-                for sl in 0..active_len {
-                    if b.transient[s].slots[sl].emergency_exit_triggered {
-                        b.transient[s].slots[sl].emergency_exit_triggered = false;
-                        let e_idx = b.state.sides[s].active[sl];
-                        if e_idx >= 0
-                            && !b.state.sides[s].pokemon[e_idx as usize].fainted
-                            && !legal_bench_switches(&b.state.sides[s]).is_empty()
-                        {
-                            ee_pending.push(PendingSwitchSlot {
-                                side: s as u8,
-                                slot: sl as u8,
-                                revive: false,
-                                baton_pass: false,
-                                shed_tail_hp: 0,
-                            });
-                        }
-                    }
-                }
-            }
-            if !ee_pending.is_empty() {
-                b.state.phase = BattlePhase::Switch {
-                    pending_slots: ee_pending,
-                    remaining_actions: b.remaining_actions.to_vec(),
-                    needs_end_of_turn: true,
-                };
-                paused.push(b);
-                continue;
-            }
-            if hit_any
-                && (mv.flags & move_flag::SELF_SWITCH) != 0
-                && !b.state.sides[actor_side].pokemon[poke_idx].fainted
-                && !legal_bench_switches(&b.state.sides[actor_side]).is_empty()
-            {
-                b.state.phase = BattlePhase::Switch {
-                    pending_slots: vec![PendingSwitchSlot {
-                        side: actor_side as u8,
-                        slot: actor_slot as u8,
-                        revive: false,
-                        baton_pass: false,
-                        shed_tail_hp: 0,
-                    }],
-                    remaining_actions: b.remaining_actions.to_vec(),
-                    needs_end_of_turn: true,
-                };
-                paused.push(b);
-                continue;
-            }
-            out_active.push(b);
+        for b in after_lock {
+            finish_post_branch(b, hit_any, ended, paused, out_active);
         }
     }
 }

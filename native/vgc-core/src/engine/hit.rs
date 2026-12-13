@@ -107,6 +107,48 @@ mod pipeline;
 mod triggers;
 pub use pipeline::execute_single_hit_on_target;
 
+/// O(1) guard matching every branch-producing or mutating trigger in `apply_contact_punish`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(super) fn may_contact_punish(
+    ctx: &StaticContext,
+    b: &WorkingBranch,
+    atk_side: usize,
+    atk_idx: usize,
+    target_side: usize,
+    target_idx: usize,
+    mv: &MoveSpec,
+    target_fainted: bool,
+    contact_override: Option<bool>,
+) -> bool {
+    if !contact_override.unwrap_or((mv.flags & move_flag::CONTACT) != 0) {
+        return false;
+    }
+    let atk_sp = &ctx.sides[atk_side].team[atk_idx];
+    let atk = &b.state.sides[atk_side].pokemon[atk_idx];
+    if atk.ability_active
+        && !atk.gastro_acid
+        && active_ability_spec_ctx(ctx, atk_sp, atk).has_flag(ability_flag::LONG_REACH)
+    {
+        return false;
+    }
+    let def_sp = &ctx.sides[target_side].team[target_idx];
+    let dp = &b.state.sides[target_side].pokemon[target_idx];
+    if dp.ability_active && !dp.gastro_acid {
+        let ab = active_ability_spec_ctx(ctx, def_sp, dp);
+        if ab.has_flag(ability_flag::ROUGH_SKIN)
+            || (target_fainted && ab.has_flag(ability_flag::AFTERMATH))
+            || ab.has_flag(ability_flag::GOOEY)
+            || ab.contact_status != StatusId::None
+            || ab.has_flag(ability_flag::EFFECT_SPORE)
+        {
+            return true;
+        }
+    }
+    is_item_effect_active(&b.state, def_sp, dp)
+        && active_item_spec(def_sp, dp).archetype == ItemArchetype::RockyHelmet
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn apply_contact_punish(
     ctx: &StaticContext,
