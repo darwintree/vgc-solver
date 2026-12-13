@@ -110,14 +110,16 @@ impl MonotoneShardStore {
         let Some(sig) = signature(node) else {
             return false;
         };
-        let mut map = self.groups.write(&sig.group_key);
-        let group = match map.get_mut(&sig.group_key) {
-            Some(existing) if existing.kind == sig.kind => existing,
-            Some(_) => return false,
-            None => map
-                .entry(sig.group_key.clone())
-                .or_insert_with(|| MonotoneGroup::new(sig.kind)),
-        };
+        let mut map = self.groups.write_hash(sig.group_hash);
+        let group = map.get_or_insert_with(
+            sig.group_hash,
+            &sig.group_key,
+            || sig.group_key.clone(),
+            || MonotoneGroup::new(sig.kind),
+        );
+        if group.kind != sig.kind {
+            return false;
+        }
         if group.nodes.iter().any(|entry| entry.id == node_id) {
             return false;
         }
@@ -140,8 +142,8 @@ impl MonotoneShardStore {
         let Some(sig) = signature(source) else {
             return Vec::new();
         };
-        let mut map = self.groups.write(&sig.group_key);
-        let Some(group) = map.get_mut(&sig.group_key) else {
+        let mut map = self.groups.write_hash(sig.group_hash);
+        let Some(group) = map.get_mut(sig.group_hash, &sig.group_key) else {
             return Vec::new();
         };
         if group.kind != sig.kind {
@@ -202,8 +204,8 @@ impl MonotoneShardStore {
         let Some(sig) = analyzer.monotone_signature(ctx, snapshot) else {
             return;
         };
-        let map = self.groups.read(&sig.group_key);
-        let Some(group) = map.get(&sig.group_key) else {
+        let map = self.groups.read_hash(sig.group_hash);
+        let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
             return;
         };
         if group.kind != sig.kind {

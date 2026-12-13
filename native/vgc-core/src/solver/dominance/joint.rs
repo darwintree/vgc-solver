@@ -69,6 +69,10 @@ pub(crate) struct JointGroup {
     pub upper_witnesses: Vec<JointWitness>,
     pub active_nodes: Vec<NodeId>,
     pub lazy_watchers: Vec<JointLazyWatcher>,
+    /// Conservative lower bound on effective `cached_lower` across `kind ∈ {0, 1}` watchers.
+    pub min_lazy_lower: f64,
+    /// Conservative upper bound on effective `cached_upper` across `kind ∈ {0, 2}` watchers.
+    pub max_lazy_upper: f64,
 }
 
 impl JointGroup {
@@ -84,6 +88,8 @@ impl JointGroup {
             upper_witnesses: Vec::new(),
             active_nodes: Vec::new(),
             lazy_watchers: Vec::new(),
+            min_lazy_lower: DEFAULT_UPPER,
+            max_lazy_upper: DEFAULT_LOWER,
         }
     }
 }
@@ -117,10 +123,13 @@ impl JointShardStore {
         if sig.vec.is_empty() || sig.pp.is_empty() {
             return false;
         }
-        let mut map = self.groups.write(&sig.group_key);
-        let group = map
-            .entry(sig.group_key.clone())
-            .or_insert_with(|| JointGroup::new(sig));
+        let mut map = self.groups.write_hash(sig.group_hash);
+        let group = map.get_or_insert_with(
+            sig.group_hash,
+            &sig.group_key,
+            || sig.group_key.clone(),
+            || JointGroup::new(sig),
+        );
         if group.view.sides.len() != sig.vec.len() || group.active_nodes.contains(&node_id) {
             return false;
         }
@@ -198,18 +207,34 @@ impl JointShardStore {
         init_lower: f64,
         init_upper: f64,
     ) -> bool {
-        let mut map = self.groups.write(&sig.group_key);
-        let group = map
-            .entry(sig.group_key.clone())
-            .or_insert_with(|| JointGroup::new(sig));
+        let alive = match kind {
+            0 => init_upper - init_lower > 1e-9,
+            1 => init_lower < DEFAULT_UPPER - 1e-9,
+            _ => init_upper > DEFAULT_LOWER + 1e-9,
+        };
+        if !alive {
+            return false;
+        }
+        let mut map = self.groups.write_hash(sig.group_hash);
+        let group = map.get_or_insert_with(
+            sig.group_hash,
+            &sig.group_key,
+            || sig.group_key.clone(),
+            || JointGroup::new(sig),
+        );
         if group.view.sides.len() != sig.vec.len() {
             return false;
         }
-        if group.lazy_watchers.len() >= MAX_JOINT_LAZY_WATCHERS {
-            group.lazy_watchers.retain(prop::watcher_alive);
-        }
+        // Dead watchers are pruned eagerly by `push_lower` / `push_upper`, so a
+        // full list contains only live watchers; return in O(1) without scanning.
         if group.lazy_watchers.len() >= MAX_JOINT_LAZY_WATCHERS {
             return false;
+        }
+        if kind != 2 {
+            group.min_lazy_lower = group.min_lazy_lower.min(init_lower);
+        }
+        if kind != 1 {
+            group.max_lazy_upper = group.max_lazy_upper.max(init_upper);
         }
         group.lazy_watchers.push(JointLazyWatcher {
             parent,
@@ -254,8 +279,8 @@ impl JointShardStore {
         if !can_lower && !can_upper {
             return Vec::new();
         }
-        let mut map = self.groups.write(&sig.group_key);
-        let Some(group) = map.get_mut(&sig.group_key) else {
+        let mut map = self.groups.write_hash(sig.group_hash);
+        let Some(group) = map.get_mut(sig.group_hash, &sig.group_key) else {
             return Vec::new();
         };
         let mut touched = Vec::new();
@@ -292,8 +317,8 @@ impl JointShardStore {
         req: (u16, bool, u16, bool),
     ) {
         let (lo_faint, lo_drain, hi_faint, hi_drain) = req;
-        let map = self.groups.read(&sig.group_key);
-        let Some(group) = map.get(&sig.group_key) else {
+        let map = self.groups.read_hash(sig.group_hash);
+        let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
             return;
         };
         if group.view.sides.len() != sig.vec.len() {

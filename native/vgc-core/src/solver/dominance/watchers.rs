@@ -6,14 +6,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, RwLockWriteGuard};
 
-use rustc_hash::FxHashMap;
-
 use crate::solver::arena::{CellGroupId, NodeId, MAX_EXACT_LAZY_WATCHERS_TOTAL};
-use crate::state::PersistentState;
+use crate::state::{fx_hash, shard_for_hash, PersistentState, PreHashedBucketMap};
 
-use super::{shard_index, ExactWakeEvent, MAX_EXACT_WATCHERS_PER_STATE, NUM_SHARDS};
+use super::{ExactWakeEvent, MAX_EXACT_WATCHERS_PER_STATE, NUM_SHARDS};
 
-type StateMap = FxHashMap<Arc<PersistentState>, Vec<ExactWatcher>>;
+type StateMap = PreHashedBucketMap<Arc<PersistentState>, Vec<ExactWatcher>>;
 
 #[derive(Debug, Clone, Copy)]
 struct ExactWatcher {
@@ -31,7 +29,7 @@ pub(crate) struct ExactWatcherStore {
 impl ExactWatcherStore {
     pub(crate) fn new() -> Self {
         let shards = (0..NUM_SHARDS)
-            .map(|_| RwLock::new(StateMap::default()))
+            .map(|_| RwLock::new(StateMap::new()))
             .collect();
         Self {
             shards,
@@ -39,8 +37,9 @@ impl ExactWatcherStore {
         }
     }
 
-    fn write(&self, key: &PersistentState) -> RwLockWriteGuard<'_, StateMap> {
-        self.shards[shard_index(key)]
+    #[inline]
+    fn write_hash(&self, hash: u64) -> RwLockWriteGuard<'_, StateMap> {
+        self.shards[shard_for_hash(hash, NUM_SHARDS)]
             .write()
             .unwrap_or_else(|e| e.into_inner())
     }
@@ -57,8 +56,10 @@ impl ExactWatcherStore {
         if self.total.load(Ordering::Acquire) >= MAX_EXACT_LAZY_WATCHERS_TOTAL {
             return false;
         }
-        let mut map = self.write(&state);
-        let list = map.entry(state).or_default();
+        let hash = fx_hash(&*state);
+        let mut map = self.write_hash(hash);
+        let state_ref = &*state;
+        let list = map.get_or_insert_with(hash, state_ref, || Arc::clone(&state), Vec::new);
         if list.len() >= MAX_EXACT_WATCHERS_PER_STATE {
             return false;
         }
@@ -79,9 +80,10 @@ impl ExactWatcherStore {
         node_id: NodeId,
         out: &mut Vec<ExactWakeEvent>,
     ) -> usize {
+        let hash = fx_hash(state);
         let removed = {
-            let mut map = self.write(state);
-            map.remove(state).unwrap_or_default()
+            let mut map = self.write_hash(hash);
+            map.remove(hash, state).unwrap_or_default()
         };
         for w in &removed {
             out.push(ExactWakeEvent {

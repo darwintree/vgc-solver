@@ -62,7 +62,7 @@ pub struct FutureMoveSlot {
 /// Zero intra-turn transient fields (`protecting`, `roosted`, `flinched`, etc.).
 /// Fields are ordered by alignment (8B -> 2B -> 1B) to minimize padding, and
 /// `hp_dist` is boxed (`Option<Box<HpDist>>` = 8 bytes when `None`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Eq)]
 pub struct PokemonState {
     // --- 8-byte aligned fields ---
     pub hp_dist: Option<Box<HpDist>>,
@@ -261,7 +261,7 @@ impl Default for PokemonState {
 }
 
 /// Persistent cross-turn state for one side.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SideState {
     pub active_len: u8,
     pub active: [i8; 2],
@@ -283,7 +283,7 @@ pub struct SideState {
 }
 
 /// Persistent cross-turn field state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FieldState {
     pub weather: WeatherId,
     pub weather_turns: u8,
@@ -584,6 +584,9 @@ impl PersistentState {
     }
 }
 
+mod hash;
+mod prehash;
 mod turn;
+pub use prehash::{fx_hash, shard_for_hash, PreHashedBucketMap};
 pub use turn::{SideTurnTransient, SlotTurnTransient, TurnScratch};
 pub(crate) use turn::SplitMix64;

@@ -159,8 +159,11 @@ fn opaque_box_splits_when_no_corner_is_available() {
 }
 
 fn mono(kind: MonotoneKind, h1: Option<i16>, h2: Option<i16>) -> MonotoneSignature {
+    let group_key = state(5);
+    let group_hash = crate::state::fx_hash(&group_key);
     MonotoneSignature {
-        group_key: state(5),
+        group_key,
+        group_hash,
         kind,
         h1,
         h2,

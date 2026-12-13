@@ -14,14 +14,6 @@ use super::super::{
 use super::{JointGroup, JointLazyWatcher, JointWitness};
 use crate::solver::dominance::{LazyWakeEvent, PropagationOutput};
 
-pub(super) fn watcher_alive(w: &JointLazyWatcher) -> bool {
-    match w.kind {
-        0 => w.cached_upper - w.cached_lower > 1e-9,
-        1 => w.cached_lower < DEFAULT_UPPER - 1e-9,
-        _ => w.cached_upper > DEFAULT_LOWER + 1e-9,
-    }
-}
-
 fn clean_req(w: &JointLazyWatcher, mask: u16, drain: bool) -> bool {
     (w.req_no_faint_mask == 0 || (mask & w.req_no_faint_mask) == 0) && (!w.req_no_drain || !drain)
 }
@@ -57,42 +49,51 @@ pub(super) fn push_lower(
         }
     }
 
-    for &peer_id in &group.active_nodes {
+    group.active_nodes.retain(|&peer_id| {
         if peer_id == source_id || Some(peer_id) == root_id {
-            continue;
+            return arena.get(peer_id).bound.read().width() > 1e-9;
         }
         let peer_node = arena.get(peer_id);
-        let Some(peer_sig) = peer_node.joint_sig.get().and_then(|s| s.as_ref()) else {
-            continue;
-        };
         let peer = peer_node.bound.read();
-        if peer.lower >= cand.val - EPSILON {
-            continue;
+        if peer.width() <= 1e-9 {
+            return false;
         }
+        if peer.lower >= cand.val - EPSILON {
+            return true;
+        }
+        let Some(peer_sig) = peer_node.joint_sig.get().and_then(|s| s.as_ref()) else {
+            return true;
+        };
         let Some(mask) = joint_transfer_lower_mask(cand, &peer_sig.vec, &peer_sig.pp, &group.view)
         else {
-            continue;
+            return true;
         };
-        if peer_node
+        let res = peer_node
             .bound
-            .update_lower(cand.val, cand.depth, mask, cand.used_drain)
-            .lower_improved
-        {
+            .update_lower(cand.val, cand.depth, mask, cand.used_drain);
+        if res.lower_improved {
             out.pp_updates += 1;
             out.updated_nodes.push(peer_id);
             touched.push(peer_id);
+            return peer_node.bound.read().width() > 1e-9;
         }
-    }
-    let active = &mut group.active_nodes;
-    active.retain(|&id| arena.get(id).bound.read().width() > 1e-9);
-
-    let mut wakes = Vec::new();
-    let view = &group.view;
-    group.lazy_watchers.retain_mut(|w| {
-        let keep = lower_watcher(w, cand, view, &mut wakes);
-        out.lazy_wakes.append(&mut wakes);
-        keep
+        true
     });
+
+    if !group.lazy_watchers.is_empty() && cand.val > group.min_lazy_lower + EPSILON {
+        let view = &group.view;
+        let mut next_min = DEFAULT_UPPER;
+        group.lazy_watchers.retain_mut(|w| {
+            let (keep, eff_lo) = lower_watcher(w, cand, view, &mut out.lazy_wakes);
+            if keep {
+                if let Some(lo) = eff_lo {
+                    next_min = next_min.min(lo);
+                }
+            }
+            keep
+        });
+        group.min_lazy_lower = next_min;
+    }
 }
 
 pub(super) fn push_upper(
@@ -126,42 +127,51 @@ pub(super) fn push_upper(
         }
     }
 
-    for &peer_id in &group.active_nodes {
+    group.active_nodes.retain(|&peer_id| {
         if peer_id == source_id || Some(peer_id) == root_id {
-            continue;
+            return arena.get(peer_id).bound.read().width() > 1e-9;
         }
         let peer_node = arena.get(peer_id);
-        let Some(peer_sig) = peer_node.joint_sig.get().and_then(|s| s.as_ref()) else {
-            continue;
-        };
         let peer = peer_node.bound.read();
-        if peer.upper <= cand.val + EPSILON {
-            continue;
+        if peer.width() <= 1e-9 {
+            return false;
         }
+        if peer.upper <= cand.val + EPSILON {
+            return true;
+        }
+        let Some(peer_sig) = peer_node.joint_sig.get().and_then(|s| s.as_ref()) else {
+            return true;
+        };
         let Some(mask) = joint_transfer_upper_mask(cand, &peer_sig.vec, &peer_sig.pp, &group.view)
         else {
-            continue;
+            return true;
         };
-        if peer_node
+        let res = peer_node
             .bound
-            .update_upper(cand.val, cand.depth, mask, cand.used_drain)
-            .upper_improved
-        {
+            .update_upper(cand.val, cand.depth, mask, cand.used_drain);
+        if res.upper_improved {
             out.pp_updates += 1;
             out.updated_nodes.push(peer_id);
             touched.push(peer_id);
+            return peer_node.bound.read().width() > 1e-9;
         }
-    }
-    let active = &mut group.active_nodes;
-    active.retain(|&id| arena.get(id).bound.read().width() > 1e-9);
-
-    let mut wakes = Vec::new();
-    let view = &group.view;
-    group.lazy_watchers.retain_mut(|w| {
-        let keep = upper_watcher(w, cand, view, &mut wakes);
-        out.lazy_wakes.append(&mut wakes);
-        keep
+        true
     });
+
+    if !group.lazy_watchers.is_empty() && cand.val < group.max_lazy_upper - EPSILON {
+        let view = &group.view;
+        let mut next_max = DEFAULT_LOWER;
+        group.lazy_watchers.retain_mut(|w| {
+            let (keep, eff_hi) = upper_watcher(w, cand, view, &mut out.lazy_wakes);
+            if keep {
+                if let Some(hi) = eff_hi {
+                    next_max = next_max.max(hi);
+                }
+            }
+            keep
+        });
+        group.max_lazy_upper = next_max;
+    }
 }
 
 fn weakest_lower(witnesses: &[JointWitness]) -> usize {
@@ -193,12 +203,12 @@ fn lower_watcher(
     cand: &JointWitness,
     view: &super::JointGroupView,
     wakes: &mut Vec<LazyWakeEvent>,
-) -> bool {
+) -> (bool, Option<f64>) {
     match w.kind {
         0 => {
             let alive = w.cached_upper - w.cached_lower > 1e-9;
             if !alive {
-                return false;
+                return (false, None);
             }
             if w.cached_lower < cand.val - EPSILON {
                 if let Some(mask) = joint_transfer_lower_mask(cand, &w.vec, &w.pp, view) {
@@ -214,7 +224,7 @@ fn lower_watcher(
                     w.cached_lower_drain = cand.used_drain;
                 }
             }
-            w.cached_upper - w.cached_lower > 1e-9
+            (w.cached_upper - w.cached_lower > 1e-9, Some(w.cached_lower))
         }
         1 => {
             let cur_valid = w.cached_lower > DEFAULT_LOWER + EPSILON
@@ -237,19 +247,9 @@ fn lower_watcher(
                     }
                 }
             }
-            eff < DEFAULT_UPPER - 1e-9
+            (eff < DEFAULT_UPPER - 1e-9, Some(eff))
         }
-        _ => {
-            let cur_valid = w.cached_upper < DEFAULT_UPPER - EPSILON
-                && (w.req_no_faint_mask == 0 || (w.cached_upper_faint & w.req_no_faint_mask) == 0)
-                && (!w.req_no_drain || !w.cached_upper_drain);
-            let eff = if cur_valid {
-                w.cached_upper
-            } else {
-                DEFAULT_UPPER
-            };
-            eff > DEFAULT_LOWER + 1e-9
-        }
+        _ => (true, None),
     }
 }
 
@@ -258,12 +258,12 @@ fn upper_watcher(
     cand: &JointWitness,
     view: &super::JointGroupView,
     wakes: &mut Vec<LazyWakeEvent>,
-) -> bool {
+) -> (bool, Option<f64>) {
     match w.kind {
         0 => {
             let alive = w.cached_upper - w.cached_lower > 1e-9;
             if !alive {
-                return false;
+                return (false, None);
             }
             if w.cached_upper > cand.val + EPSILON {
                 if let Some(mask) = joint_transfer_upper_mask(cand, &w.vec, &w.pp, view) {
@@ -279,7 +279,7 @@ fn upper_watcher(
                     w.cached_upper_drain = cand.used_drain;
                 }
             }
-            w.cached_upper - w.cached_lower > 1e-9
+            (w.cached_upper - w.cached_lower > 1e-9, Some(w.cached_upper))
         }
         2 => {
             let cur_valid = w.cached_upper < DEFAULT_UPPER - EPSILON
@@ -302,19 +302,9 @@ fn upper_watcher(
                     }
                 }
             }
-            eff > DEFAULT_LOWER + 1e-9
+            (eff > DEFAULT_LOWER + 1e-9, Some(eff))
         }
-        _ => {
-            let cur_valid = w.cached_lower > DEFAULT_LOWER + EPSILON
-                && (w.req_no_faint_mask == 0 || (w.cached_lower_faint & w.req_no_faint_mask) == 0)
-                && (!w.req_no_drain || !w.cached_lower_drain);
-            let eff = if cur_valid {
-                w.cached_lower
-            } else {
-                DEFAULT_LOWER
-            };
-            eff < DEFAULT_UPPER - 1e-9
-        }
+        _ => (true, None),
     }
 }
 

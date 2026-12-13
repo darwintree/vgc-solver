@@ -7,7 +7,7 @@ use smallvec::SmallVec;
 
 use crate::context::StaticContext;
 use crate::solver::signatures::analyzer::{AxisMonoMode, MonotoneAnalyzer};
-use crate::state::PersistentState;
+use crate::state::{fx_hash, PersistentState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MonotoneKind {
@@ -20,6 +20,7 @@ pub enum MonotoneKind {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MonotoneSignature {
     pub group_key: PersistentState,
+    pub group_hash: u64,
     pub kind: MonotoneKind,
     pub h1: Option<i16>,
     pub h2: Option<i16>,
@@ -29,6 +30,7 @@ pub struct MonotoneSignature {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PpSignature {
     pub group_key: PersistentState,
+    pub group_hash: u64,
     pub pp: SmallVec<[u8; 24]>,
     pub max_pp_loss_per_turn: u8,
 }
@@ -44,6 +46,7 @@ pub struct JointGroupKey {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct JointMonoPpSignature {
     pub group_key: JointGroupKey,
+    pub group_hash: u64,
     pub vec: SmallVec<[i16; 12]>,
     pub sides: SmallVec<[u8; 12]>,
     pub bits: SmallVec<[u16; 12]>,
@@ -160,6 +163,7 @@ impl MonotoneAnalyzer {
             return None;
         }
         let group_key = canonical_masked_state(ctx, state, false, mask_hp_bits, 0, false, false);
+        let group_hash = fx_hash(&group_key);
         if s0_count <= 1 && s1_count <= 1 {
             let h1 = if s0_count == 1 {
                 Some(s0_hp as i16)
@@ -179,6 +183,7 @@ impl MonotoneAnalyzer {
             };
             return Some(MonotoneSignature {
                 group_key,
+                group_hash,
                 kind,
                 h1,
                 h2,
@@ -187,6 +192,7 @@ impl MonotoneAnalyzer {
         }
         Some(MonotoneSignature {
             group_key,
+            group_hash,
             kind: MonotoneKind::ND,
             h1: None,
             h2: None,
@@ -219,8 +225,10 @@ impl MonotoneAnalyzer {
             }
         }
         let group_key = canonical_masked_state(ctx, state, true, 0, 0, false, false);
+        let group_hash = fx_hash(&group_key);
         Some(PpSignature {
             group_key,
+            group_hash,
             pp,
             max_pp_loss_per_turn: self.max_pp_loss_per_turn,
         })
@@ -309,13 +317,16 @@ impl MonotoneAnalyzer {
             return None;
         }
         let state_key = canonical_masked_state(ctx, state, true, mask_hp_bits, 0, false, false);
+        let group_key = JointGroupKey {
+            state: state_key,
+            mask_hp_bits,
+            mode_tag,
+            turn0_mask,
+        };
+        let group_hash = fx_hash(&group_key);
         Some(JointMonoPpSignature {
-            group_key: JointGroupKey {
-                state: state_key,
-                mask_hp_bits,
-                mode_tag,
-                turn0_mask,
-            },
+            group_key,
+            group_hash,
             vec,
             sides,
             bits,

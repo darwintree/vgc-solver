@@ -45,8 +45,10 @@ pub(crate) fn mono_sig(
     hp: i16,
     kind: MonotoneKind,
 ) -> MonotoneSignature {
+    let group_hash = crate::state::fx_hash(&state_key);
     MonotoneSignature {
         group_key: state_key,
+        group_hash,
         kind,
         h1: if matches!(kind, MonotoneKind::H1 | MonotoneKind::TwoD) {
             Some(hp)
@@ -67,8 +69,10 @@ pub(crate) fn mono_sig(
 }
 
 pub(crate) fn pp_sig(state_key: PersistentState, pp: [u8; 4], loss: u8) -> PpSignature {
+    let group_hash = crate::state::fx_hash(&state_key);
     PpSignature {
         group_key: state_key,
+        group_hash,
         pp: SmallVec::from_slice(&pp),
         max_pp_loss_per_turn: loss,
     }
@@ -80,13 +84,16 @@ pub(crate) fn joint_sig(
     pp: [u8; 4],
     modes: [u8; 2],
 ) -> JointMonoPpSignature {
+    let group_key = JointGroupKey {
+        state: state_key,
+        mask_hp_bits: 0,
+        mode_tag: 0,
+        turn0_mask: 0,
+    };
+    let group_hash = crate::state::fx_hash(&group_key);
     JointMonoPpSignature {
-        group_key: JointGroupKey {
-            state: state_key,
-            mask_hp_bits: 0,
-            mode_tag: 0,
-            turn0_mask: 0,
-        },
+        group_key,
+        group_hash,
         vec: SmallVec::from_slice(&vec),
         sides: SmallVec::from_slice(&[0u8, 1u8]),
         bits: SmallVec::from_slice(&[1u16, 2u16]),

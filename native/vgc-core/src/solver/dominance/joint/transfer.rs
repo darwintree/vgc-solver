@@ -8,16 +8,13 @@ use super::{JointGroupView, JointWitness};
 use crate::solver::dominance::pp::pp_vectors_compatible;
 
 /// Conservative faint mask after certifying `target.lower >= w.val`, or None.
+#[inline]
 pub fn joint_transfer_lower_mask(
     w: &JointWitness,
     t_vec: &[i16],
     t_pp: &[u8],
     group: &JointGroupView,
 ) -> Option<u16> {
-    let thr = group.max_pp_loss_per_turn as u16 * w.depth;
-    if !pp_vectors_compatible(t_pp, &w.pp, thr) {
-        return None;
-    }
     let mut out_faint = w.faint_mask;
     for (c, (&tv, &wv)) in t_vec.iter().zip(w.vec.iter()).enumerate() {
         if tv < wv {
@@ -42,20 +39,21 @@ pub fn joint_transfer_lower_mask(
             }
         }
     }
+    let thr = group.max_pp_loss_per_turn as u16 * w.depth;
+    if !pp_vectors_compatible(t_pp, &w.pp, thr) {
+        return None;
+    }
     Some(out_faint)
 }
 
 /// Conservative faint mask after certifying `target.upper <= w.val`, or None.
+#[inline]
 pub fn joint_transfer_upper_mask(
     w: &JointWitness,
     t_vec: &[i16],
     t_pp: &[u8],
     group: &JointGroupView,
 ) -> Option<u16> {
-    let thr = group.max_pp_loss_per_turn as u16 * w.depth;
-    if !pp_vectors_compatible(t_pp, &w.pp, thr) {
-        return None;
-    }
     let mut out_faint = w.faint_mask;
     for (c, (&tv, &wv)) in t_vec.iter().zip(w.vec.iter()).enumerate() {
         if tv > wv {
@@ -79,6 +77,10 @@ pub fn joint_transfer_upper_mask(
                 out_faint |= group.bits[c];
             }
         }
+    }
+    let thr = group.max_pp_loss_per_turn as u16 * w.depth;
+    if !pp_vectors_compatible(t_pp, &w.pp, thr) {
+        return None;
     }
     Some(out_faint)
 }

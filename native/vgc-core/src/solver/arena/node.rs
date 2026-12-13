@@ -3,13 +3,13 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
 use crate::solver::signatures::{
     JointMonoPpSignature, MonotoneSignature, PpSignature, ProtectContractionInfo,
 };
-use crate::state::{PersistentState, SideAction};
+use crate::state::{fx_hash, shard_for_hash, PersistentState, PreHashedBucketMap, SideAction};
 
 use super::cell::{CellConcurrency, NodeMatrix};
 use super::seqlock::{BoundSnapshot, SeqlockBound};
@@ -257,7 +257,7 @@ impl Default for ChunkedArena {
 /// Sharded transposition table keyed by canonical persistent state.
 #[derive(Debug)]
 pub struct ShardedTT {
-    shards: Box<[RwLock<FxHashMap<PersistentState, NodeId>>]>,
+    shards: Box<[RwLock<PreHashedBucketMap<PersistentState, NodeId>>]>,
 }
 
 impl ShardedTT {
@@ -265,23 +265,16 @@ impl ShardedTT {
 
     pub fn new() -> Self {
         let shards = (0..Self::NUM_SHARDS)
-            .map(|_| RwLock::new(FxHashMap::default()))
+            .map(|_| RwLock::new(PreHashedBucketMap::new()))
             .collect();
         Self { shards }
     }
 
-    #[inline]
-    fn shard_index(state: &PersistentState) -> usize {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = rustc_hash::FxHasher::default();
-        state.hash(&mut hasher);
-        hasher.finish() as usize % Self::NUM_SHARDS
-    }
-
     pub fn get(&self, state: &PersistentState) -> Option<NodeId> {
-        let shard = &self.shards[Self::shard_index(state)];
+        let hash = fx_hash(state);
+        let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
         let map = shard.read().unwrap_or_else(|e| e.into_inner());
-        map.get(state).copied()
+        map.get(hash, state).copied()
     }
 
     /// Interns a state, allocating a node when absent. Lock order is shard write
@@ -293,19 +286,20 @@ impl ShardedTT {
         arena: &ChunkedArena,
         max_nodes: usize,
     ) -> Option<(NodeId, bool)> {
-        let shard = &self.shards[Self::shard_index(&state)];
+        let hash = fx_hash(&state);
+        let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
         {
             let map = shard.read().unwrap_or_else(|e| e.into_inner());
-            if let Some(&id) = map.get(&state) {
+            if let Some(&id) = map.get(hash, &state) {
                 return Some((id, false));
             }
         }
         let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(&id) = map.get(&state) {
+        if let Some(&id) = map.get(hash, &state) {
             return Some((id, false));
         }
         let id = arena.alloc_limited(state.clone(), terminal, max_nodes)?;
-        map.insert(state, id);
+        map.insert(hash, state, id);
         Some((id, true))
     }
 

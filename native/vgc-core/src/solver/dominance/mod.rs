@@ -6,17 +6,14 @@
 //! ever held while taking a SearchNode matrix or parents lock; matrix/parents
 //! mutation happens in the free post-lock helpers in apply.rs.
 
-use std::hash::{Hash, Hasher};
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
-
-use rustc_hash::FxHashMap;
 
 use crate::context::StaticContext;
 use crate::solver::arena::{
     CellGroupId, ChunkedArena, NodeId, ShardedTT, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
 };
 use crate::solver::signatures::{JointMonoPpSignature, MonotoneAnalyzer};
-use crate::state::PersistentState;
+use crate::state::{shard_for_hash, PersistentState, PreHashedBucketMap};
 
 pub mod apply;
 pub mod joint;
@@ -44,40 +41,35 @@ use watchers::ExactWatcherStore;
 pub(crate) const MAX_EXACT_WATCHERS_PER_STATE: usize = 128;
 pub(crate) const NUM_SHARDS: usize = 64;
 
-/// Hash a key into one of the 64 shards.
-pub(crate) fn shard_index<K: Hash + ?Sized>(key: &K) -> usize {
-    let mut hasher = rustc_hash::FxHasher::default();
-    key.hash(&mut hasher);
-    (hasher.finish() as usize) % NUM_SHARDS
-}
-
-/// Fixed-size 64-way sharded map.
+/// Fixed-size 64-way pre-hashed sharded map (zero double-hashing).
 pub(crate) struct ShardedMap<K, V> {
-    shards: Box<[RwLock<FxHashMap<K, V>>]>,
+    shards: Box<[RwLock<PreHashedBucketMap<K, V>>]>,
 }
 
-impl<K: Hash + Eq, V> ShardedMap<K, V> {
+impl<K: Eq, V> ShardedMap<K, V> {
     pub(crate) fn new() -> Self {
         let shards = (0..NUM_SHARDS)
-            .map(|_| RwLock::new(FxHashMap::default()))
+            .map(|_| RwLock::new(PreHashedBucketMap::new()))
             .collect();
         Self { shards }
     }
 
-    pub(crate) fn read(&self, key: &K) -> RwLockReadGuard<'_, FxHashMap<K, V>> {
-        self.shards[shard_index(key)]
+    #[inline]
+    pub(crate) fn read_hash(&self, hash: u64) -> RwLockReadGuard<'_, PreHashedBucketMap<K, V>> {
+        self.shards[shard_for_hash(hash, NUM_SHARDS)]
             .read()
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn write(&self, key: &K) -> RwLockWriteGuard<'_, FxHashMap<K, V>> {
-        self.shards[shard_index(key)]
+    #[inline]
+    pub(crate) fn write_hash(&self, hash: u64) -> RwLockWriteGuard<'_, PreHashedBucketMap<K, V>> {
+        self.shards[shard_for_hash(hash, NUM_SHARDS)]
             .write()
             .unwrap_or_else(|e| e.into_inner())
     }
 }
 
-impl<K: Hash + Eq, V> Default for ShardedMap<K, V> {
+impl<K: Eq, V> Default for ShardedMap<K, V> {
     fn default() -> Self {
         Self::new()
     }

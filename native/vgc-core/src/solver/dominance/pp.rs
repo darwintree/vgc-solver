@@ -55,10 +55,13 @@ impl PpShardStore {
         let Some(sig) = signature(node) else {
             return false;
         };
-        let mut map = self.groups.write(&sig.group_key);
-        let group = map
-            .entry(sig.group_key.clone())
-            .or_insert_with(|| PpGroup { nodes: Vec::new() });
+        let mut map = self.groups.write_hash(sig.group_hash);
+        let group = map.get_or_insert_with(
+            sig.group_hash,
+            &sig.group_key,
+            || sig.group_key.clone(),
+            || PpGroup { nodes: Vec::new() },
+        );
         if group.nodes.contains(&node_id) {
             return false;
         }
@@ -130,8 +133,8 @@ impl PpShardStore {
         let lost = sig.max_pp_loss_per_turn as u16;
         let lower_thr = lost * snap.lower_depth;
         let upper_thr = lost * snap.upper_depth;
-        let mut map = self.groups.write(&sig.group_key);
-        let Some(group) = map.get_mut(&sig.group_key) else {
+        let mut map = self.groups.write_hash(sig.group_hash);
+        let Some(group) = map.get_mut(sig.group_hash, &sig.group_key) else {
             return Vec::new();
         };
         let mut touched = Vec::new();
@@ -199,8 +202,8 @@ impl PpShardStore {
             return;
         };
         let (lo_faint, lo_drain, hi_faint, hi_drain) = req;
-        let map = self.groups.read(&sig.group_key);
-        let Some(group) = map.get(&sig.group_key) else {
+        let map = self.groups.read_hash(sig.group_hash);
+        let Some(group) = map.get(sig.group_hash, &sig.group_key) else {
             return;
         };
         for &peer_id in &group.nodes {
