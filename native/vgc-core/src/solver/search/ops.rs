@@ -32,7 +32,7 @@ use crate::solver::dominance::ExactWakeEvent;
 use crate::solver::search::SharedSolver;
 use crate::solver::signatures::{
     format_step_outcomes_owned, protect_contraction_info, MonotoneAnalyzer, SplitTarget,
-    ViolatedSide,
+    ViolationInfo,
 };
 use crate::state::{PersistentState, SideAction, SlotAction, TurnScratch};
 
@@ -420,14 +420,14 @@ pub fn split_outcome(
         };
         (
             data.clone(),
-            violated_side(solver, outcome),
+            violation_info(solver, outcome),
             outcome.uid,
             ilo,
             ihi,
         )
     };
 
-    let replacements = data.split_for(&solver.ctx, violated, target);
+    let replacements = data.split_with_violation(&solver.ctx, violated, target);
     if replacements.is_empty() {
         return false;
     }
@@ -556,32 +556,20 @@ fn corner_state(
     })
 }
 
-fn violated_side(solver: &SharedSolver, outcome: &BoundedOutcome) -> ViolatedSide {
+fn violation_info(solver: &SharedSolver, outcome: &BoundedOutcome) -> ViolationInfo {
     let arena = &solver.arena;
-    let lo = corner_state(arena, outcome, true);
-    let violated = |side: Option<(f64, u16, bool)>, k: usize| {
-        side.is_some_and(|(value, faint, drain)| {
-            let (req_faint, req_drain) = if k == 0 {
-                (outcome.lower_req_no_faint_mask, outcome.lower_req_no_drain)
-            } else {
-                (outcome.upper_req_no_faint_mask, outcome.upper_req_no_drain)
-            };
-            (if k == 0 {
-                value > DEFAULT_LOWER + EPSILON
-            } else {
-                value < DEFAULT_UPPER - EPSILON
-            }) && ((req_faint != 0 && faint & req_faint != 0) || (req_drain && drain))
-        })
-    };
-    let lo_violated = violated(lo, 0);
-
-    let hi = corner_state(arena, outcome, false);
-    let hi_violated = violated(hi, 1);
-
-    match (lo_violated, hi_violated) {
-        (true, true) => ViolatedSide::Both,
-        (true, false) => ViolatedSide::Lower,
-        (false, true) => ViolatedSide::Upper,
-        (false, false) => ViolatedSide::None,
+    let mut info = ViolationInfo::default();
+    if let Some((value, faint, drain)) = corner_state(arena, outcome, true) {
+        if value > DEFAULT_LOWER + EPSILON {
+            info.lo_faint = faint & outcome.lower_req_no_faint_mask;
+            info.lo_drain = outcome.lower_req_no_drain && drain;
+        }
     }
+    if let Some((value, faint, drain)) = corner_state(arena, outcome, false) {
+        if value < DEFAULT_UPPER - EPSILON {
+            info.hi_faint = faint & outcome.upper_req_no_faint_mask;
+            info.hi_drain = outcome.upper_req_no_drain && drain;
+        }
+    }
+    info
 }

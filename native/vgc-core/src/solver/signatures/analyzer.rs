@@ -5,7 +5,7 @@ use smallvec::SmallVec;
 
 use crate::context::{
     ability_flag, fnv1a_id, move_flag, AbilitySpec, ItemArchetype, MoveCategory, MoveSpecialKind,
-    StaticContext, StaticPokemonData, TerrainId,
+    StaticContext, StaticPokemonData, TerrainId, TypeId,
 };
 use crate::engine::speed::get_move_for_action;
 use crate::state::{BattlePhase, PersistentState, SideAction, SlotAction};
@@ -23,6 +23,7 @@ pub(super) struct MonStaticMonoInfo {
     pub(super) unsafe_self_ability: bool,
     pub(super) unsafe_self_move: bool,
     pub(super) has_fairy_aura: bool,
+    pub(super) can_deal_fairy_damage: bool,
     pub(super) damages_attacker_on_hit: bool,
     pub(super) has_self_recoil_item: bool,
     pub(super) has_drain: bool,
@@ -124,9 +125,25 @@ impl MonotoneAnalyzer {
                 if mon.item_spec.opt_flags & 1 != 0 {
                     battle_has_hp_berry = true;
                 }
+                let mon_has_pixilate = abilities(mon)
+                    .iter()
+                    .any(|ab| ab.ate_type == TypeId::Fairy);
                 let mut mon_endure = false;
                 let mut mon_fake_out = false;
                 for m in &mon.moves {
+                    if matches!(
+                        m.special_kind,
+                        MoveSpecialKind::Copycat
+                            | MoveSpecialKind::SleepTalk
+                            | MoveSpecialKind::Instruct
+                            | MoveSpecialKind::Transform
+                    ) || (m.category != MoveCategory::Status
+                        && (m.move_type == TypeId::Fairy
+                            || m.opt_flags & (1 << 5) != 0
+                            || (mon_has_pixilate && m.move_type == TypeId::Normal)))
+                    {
+                        st.can_deal_fairy_damage = true;
+                    }
                     if m.opt_hp_monotone == 3 {
                         any_axis_allowed = false;
                     }
@@ -251,6 +268,7 @@ impl MonotoneAnalyzer {
                     }
                     if ability_flag_set(ab, ability_flag::IMPOSTER) {
                         battle_has_pp_restorer = true;
+                        st.can_deal_fairy_damage = true;
                     }
                 }
                 if mon.item_spec.archetype == ItemArchetype::LeppaBerry {

@@ -18,6 +18,34 @@ pub enum ViolatedSide {
     Both,
 }
 
+/// Exact provenance violations observed on a monotone box's corners so a split
+/// targets only the axis whose condition actually failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ViolationInfo {
+    pub lo_faint: u16,
+    pub lo_drain: bool,
+    pub hi_faint: u16,
+    pub hi_drain: bool,
+}
+
+impl ViolationInfo {
+    #[inline]
+    pub fn any(self) -> bool {
+        self.lo_faint != 0 || self.lo_drain || self.hi_faint != 0 || self.hi_drain
+    }
+
+    pub fn from_box_side(b: &MonotoneBoxData, side: ViolatedSide) -> Self {
+        let v_lo = matches!(side, ViolatedSide::Lower | ViolatedSide::Both);
+        let v_hi = matches!(side, ViolatedSide::Upper | ViolatedSide::Both);
+        Self {
+            lo_faint: if v_lo { b.lower_req_no_faint_mask } else { 0 },
+            lo_drain: v_lo && b.lower_req_no_drain,
+            hi_faint: if v_hi { b.upper_req_no_faint_mask } else { 0 },
+            hi_drain: v_hi && b.upper_req_no_drain,
+        }
+    }
+}
+
 /// Which proof endpoint a box split is trying to unlock first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitTarget {
@@ -295,33 +323,6 @@ pub(crate) fn make_box_or_singleton(
     }))
 }
 
-fn downgrade_axis(
-    a: &MultiHpAxis,
-    entries: SmallVec<[HpEntry; 16]>,
-    v_lo: bool,
-    v_hi: bool,
-) -> MultiHpAxis {
-    let mut out = a.clone();
-    out.entries = entries;
-    if v_lo
-        && (a.mode == AxisMonoMode::NoDrainOpp
-            || (a.mode == AxisMonoMode::SurviveSelf && a.side == 0))
-    {
-        out.no_lower_cond = true;
-    }
-    if v_hi
-        && (a.mode == AxisMonoMode::NoDrainOpp
-            || (a.mode == AxisMonoMode::SurviveSelf && a.side == 1))
-    {
-        out.no_upper_cond = true;
-    }
-    out
-}
-
-fn axis_total(entries: &[HpEntry]) -> f64 {
-    entries.iter().map(|e| e.prob).sum()
-}
-
 impl MonotoneBoxData {
     // Deferred boxes in a tail do not need corner states until selected.
     pub fn lower_state(&self) -> Option<PersistentState> {
@@ -332,239 +333,5 @@ impl MonotoneBoxData {
     pub fn upper_state(&self) -> Option<PersistentState> {
         self.can_upper
             .then(|| materialize_hp_vector(&self.base_state, &self.axes, Some(true)))
-    }
-
-    pub fn split(
-        &self,
-        ctx: &StaticContext,
-        violated: ViolatedSide,
-    ) -> Vec<SolverTransitionOutcome> {
-        self.split_for(ctx, violated, SplitTarget::Any)
-    }
-
-    pub fn split_for(
-        &self,
-        ctx: &StaticContext,
-        violated: ViolatedSide,
-        target_side: SplitTarget,
-    ) -> Vec<SolverTransitionOutcome> {
-        if let Some(tail) = &self.tail {
-            let count = tail.len().min(4);
-            let mut out = Vec::with_capacity(count + 1);
-            out.extend_from_slice(&tail[..count]);
-            if count < tail.len() {
-                let mut rest = tail.clone();
-                rest.start += count;
-                let prob = rest.iter().map(SolverTransitionOutcome::prob).sum();
-                out.push(SolverTransitionOutcome::MonotoneBox(Arc::new(Self {
-                    prob,
-                    tail: Some(rest),
-                    ..self.clone()
-                })));
-            }
-            return out;
-        }
-        let axes = &self.axes;
-        let parent_fainted = self.parent_fainted_mask;
-        let base = &self.base_state;
-        let probability = self.prob;
-        let v_lo = matches!(violated, ViolatedSide::Lower | ViolatedSide::Both);
-        let v_hi = matches!(violated, ViolatedSide::Upper | ViolatedSide::Both);
-        let mut out = Vec::new();
-
-        if !self.can_lower || !self.can_upper || v_lo || v_hi {
-            let mut blocking_lo: SmallVec<[usize; 4]> = SmallVec::new();
-            let mut blocking_hi: SmallVec<[usize; 4]> = SmallVec::new();
-            let mut blocking_any: SmallVec<[usize; 4]> = SmallVec::new();
-            for (i, a) in axes.iter().enumerate() {
-                if a.entries.len() <= 1 {
-                    continue;
-                }
-                let is_lower_cond = a.mode == AxisMonoMode::NoDrainOpp
-                    || (a.mode == AxisMonoMode::SurviveSelf && a.side == 0);
-                let is_upper_cond = a.mode == AxisMonoMode::NoDrainOpp
-                    || (a.mode == AxisMonoMode::SurviveSelf && a.side == 1);
-                let blocks_lower = (!self.can_lower
-                    && (a.mode == AxisMonoMode::Opaque
-                        || a.no_lower_cond
-                        || (a.mode == AxisMonoMode::SurviveSelf && a.side == 1)))
-                    || (v_lo && is_lower_cond);
-                let blocks_upper = (!self.can_upper
-                    && (a.mode == AxisMonoMode::Opaque
-                        || a.no_upper_cond
-                        || (a.mode == AxisMonoMode::SurviveSelf && a.side == 0)))
-                    || (v_hi && is_upper_cond);
-                if blocks_lower {
-                    blocking_lo.push(i);
-                }
-                if blocks_upper {
-                    blocking_hi.push(i);
-                }
-                if blocks_lower || blocks_upper {
-                    blocking_any.push(i);
-                }
-            }
-
-            // Direction-aware selection: when proving one side (e.g. Upper), peel ONLY
-            // the axes blocking that side so opposite-side SurviveSelf axes stay intact.
-            let blocking: &[usize] = match target_side {
-                SplitTarget::Lower if !blocking_lo.is_empty() => &blocking_lo,
-                SplitTarget::Upper if !blocking_hi.is_empty() => &blocking_hi,
-                _ => &blocking_any,
-            };
-
-            if blocking.len() >= 2 {
-                let mut cur_axes = axes.clone();
-                let mut cur_prob = probability;
-                for &ax_idx in blocking {
-                    let target = &cur_axes[ax_idx];
-                    let len = target.entries.len();
-                    let total = axis_total(&target.entries);
-                    if total <= 0.0 {
-                        continue;
-                    }
-                    let med_idx = len / 2;
-                    let med_entry = target.entries[med_idx];
-                    let mut rem_entries: SmallVec<[HpEntry; 16]> = SmallVec::new();
-                    let mut rem_sum = 0.0;
-                    for (i, e) in target.entries.iter().enumerate() {
-                        if i != med_idx {
-                            rem_entries.push(*e);
-                            rem_sum += e.prob;
-                        }
-                    }
-                    if !rem_entries.is_empty() && rem_sum > 0.0 {
-                        let mut rem_axes = cur_axes.clone();
-                        rem_axes[ax_idx] = downgrade_axis(target, rem_entries, v_lo, v_hi);
-                        out.push(make_box_or_singleton(
-                            ctx,
-                            parent_fainted,
-                            base,
-                            cur_prob * (rem_sum / total),
-                            rem_axes,
-                        ));
-                    }
-                    cur_axes[ax_idx].entries = SmallVec::from_slice(&[med_entry]);
-                    cur_prob *= med_entry.prob / total;
-                }
-                if cur_prob > 0.0 {
-                    out.push(make_box_or_singleton(
-                        ctx,
-                        parent_fainted,
-                        base,
-                        cur_prob,
-                        cur_axes,
-                    ));
-                }
-                return out;
-            }
-
-            if blocking.len() == 1 {
-                let axis_idx = blocking[0];
-                let target = &axes[axis_idx];
-                let len = target.entries.len();
-                let total = axis_total(&target.entries);
-                if total <= 0.0 {
-                    return out;
-                }
-                if len <= 4 {
-                    for e in target.entries.iter() {
-                        let mut next = axes.clone();
-                        let mut single = target.clone();
-                        single.entries = SmallVec::from_slice(&[*e]);
-                        next[axis_idx] = single;
-                        out.push(make_box_or_singleton(
-                            ctx,
-                            parent_fainted,
-                            base,
-                            probability * (e.prob / total),
-                            next,
-                        ));
-                    }
-                    return out;
-                }
-                let i0 = 0usize;
-                let i1 = len / 3;
-                let i2 = (2 * len) / 3;
-                let i3 = len - 1;
-                let mut rem_entries: SmallVec<[HpEntry; 16]> = SmallVec::new();
-                let mut rem_sum = 0.0;
-                for (i, e) in target.entries.iter().enumerate() {
-                    if i == i0 || i == i1 || i == i2 || i == i3 {
-                        let mut next = axes.clone();
-                        let mut single = target.clone();
-                        single.entries = SmallVec::from_slice(&[*e]);
-                        next[axis_idx] = single;
-                        out.push(make_box_or_singleton(
-                            ctx,
-                            parent_fainted,
-                            base,
-                            probability * (e.prob / total),
-                            next,
-                        ));
-                    } else {
-                        rem_entries.push(*e);
-                        rem_sum += e.prob;
-                    }
-                }
-                if !rem_entries.is_empty() && rem_sum > 0.0 {
-                    let mut rem_axes = axes.clone();
-                    rem_axes[axis_idx] = downgrade_axis(target, rem_entries, v_lo, v_hi);
-                    out.push(make_box_or_singleton(
-                        ctx,
-                        parent_fainted,
-                        base,
-                        probability * (rem_sum / total),
-                        rem_axes,
-                    ));
-                }
-                return out;
-            }
-        }
-
-        let mut split_idx = 0usize;
-        let mut best_len = 0usize;
-        for (i, a) in axes.iter().enumerate() {
-            if a.entries.len() > 1 && a.entries.len() > best_len {
-                best_len = a.entries.len();
-                split_idx = i;
-            }
-        }
-        if best_len <= 1 {
-            return out;
-        }
-        let target = &axes[split_idx];
-        let mid = target.entries.len() / 2;
-        let left: SmallVec<[HpEntry; 16]> = target.entries[..mid].iter().copied().collect();
-        let right: SmallVec<[HpEntry; 16]> = target.entries[mid..].iter().copied().collect();
-        let s_l = axis_total(&left);
-        let s_r = axis_total(&right);
-        let total = s_l + s_r;
-        if total <= 0.0 {
-            return out;
-        }
-        let mut left_axes = axes.clone();
-        let mut la = target.clone();
-        la.entries = left;
-        left_axes[split_idx] = la;
-        out.push(make_box_or_singleton(
-            ctx,
-            parent_fainted,
-            base,
-            probability * (s_l / total),
-            left_axes,
-        ));
-        let mut right_axes = axes.clone();
-        let mut ra = target.clone();
-        ra.entries = right;
-        right_axes[split_idx] = ra;
-        out.push(make_box_or_singleton(
-            ctx,
-            parent_fainted,
-            base,
-            probability * (s_r / total),
-            right_axes,
-        ));
-        out
     }
 }

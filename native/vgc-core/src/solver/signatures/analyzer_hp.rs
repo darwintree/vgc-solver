@@ -134,6 +134,25 @@ impl MonotoneAnalyzer {
         false
     }
 
+    fn any_other_alive_can_deal_fairy_damage(
+        &self,
+        state: &PersistentState,
+        s: usize,
+        poke_idx: usize,
+    ) -> bool {
+        for os in 0..2 {
+            for (oj, op) in state.sides[os].pokemon.iter().enumerate() {
+                if (os == s && oj == poke_idx) || op.fainted {
+                    continue;
+                }
+                if self.info[os][oj].can_deal_fairy_damage {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn ability_still_has_threshold(
         &self,
@@ -314,7 +333,10 @@ impl MonotoneAnalyzer {
             }
         }
 
-        let mut blocked_non_drain = alive_bench > 0 || (my_alive > 1 && my_info.has_fairy_aura);
+        let fairy_aura_blocks = my_alive > 1
+            && my_info.has_fairy_aura
+            && self.any_other_alive_can_deal_fairy_damage(state, s, poke_idx);
+        let mut blocked_non_drain = alive_bench > 0 || fairy_aura_blocks;
         if my_alive > 1 {
             for (j, q) in side.pokemon.iter().enumerate() {
                 if j == poke_idx || q.fainted {
