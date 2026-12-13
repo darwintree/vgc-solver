@@ -12,7 +12,7 @@ import {createPPTransitionCache, auditPPBattle} from './pp-transition-cache';
 import {createTurnCursor} from './progressive-transition';
 import {createEventPlan} from './event-plan';
 import {auditNativeRules} from './native-rules';
-import {solveBattleNative} from './native/solve-battle';
+import {solveBattleNative, trySolveBattleNative} from './native/solve-battle';
 import {createTerminalEnvelope} from './terminal-envelope';
 import {canRunInEngine, createEngineBoundedAdapter} from './engine';
 import {
@@ -1605,6 +1605,10 @@ class BoundedSolver extends BoundedSearch {
   solve(battle): BoundedResult {
     if (!this.explicitAdapter && this.options.engine === 'native') {
       return solveBattleNative(battle, this.options);
+    }
+    if (!this.explicitAdapter && this.options.engine === 'auto' && !this.options.gpuOrderingPrior) {
+      const nativeResult = trySolveBattleNative(battle, this.options);
+      if (nativeResult) return nativeResult;
     }
     return this.solveSync(battle);
   }

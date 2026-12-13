@@ -99,8 +99,8 @@ function parseArgs(argv) {
       options.selectionPolicySpecified = true;
     } else if (arg === '--engine') {
       options.engine = next();
-      if (!['auto', 'compact', 'showdown'].includes(options.engine)) {
-        throw new Error(`Invalid engine '${options.engine}'. Choose auto, compact, or showdown`);
+      if (!['auto', 'native', 'compact', 'showdown'].includes(options.engine)) {
+        throw new Error(`Invalid engine '${options.engine}'. Choose auto, native, compact, or showdown`);
       }
       options.engineSpecified = true;
     }

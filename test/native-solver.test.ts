@@ -239,9 +239,18 @@ test('native engine: fail-closed on unadmitted abilities', {skip: !hasNativeCore
   assert.throws(() => new BoundedSolver({engine: 'native'}).solve(imposter), /Native solver cannot run this battle/);
 });
 
-test('native engine: engine auto stays on the compact path', {skip: !hasNativeCore}, () => {
+test('native engine: engine auto routes admitted battles to native and falls back cleanly', {skip: !hasNativeCore}, () => {
   const result = solve(cases.trivialPriorityKO().battle, 'compact');
   const auto = new BoundedSolver({tolerance: 1e-3, maxSearchMs: 10000}).solve(cases.trivialPriorityKO().battle);
-  assert.equal(auto.engine, 'compact');
+  assert.equal(auto.engine, 'native');
   assert.equal(auto.value, result.value);
+
+  // Unadmitted ability falls back cleanly without throwing.
+  const trace = createChampionsModBattle(
+    [mon({species: 'Gardevoir', ability: 'Trace', moves: ['Moonblast', 'Protect']})],
+    [mon({species: 'Pikachu', ability: 'Static', moves: ['Seismic Toss']})]
+  );
+  const fallback = new BoundedSolver({tolerance: 0.05, maxSearchMs: 1000}).solve(trace);
+  assert.ok(fallback.engine === 'compact' || fallback.engine === 'showdown');
+  assert.ok(fallback.lowerBound <= fallback.upperBound + 1e-9);
 });

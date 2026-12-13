@@ -32,7 +32,7 @@ export {
   type NativeSolveStats,
   type SelectionPolicy,
 } from './solver-codec';
-export {solveBattleNative} from './solve-battle';
+export {solveBattleNative, trySolveBattleNative} from './solve-battle';
 
 export interface NativeEngineInfo {
   version: string;

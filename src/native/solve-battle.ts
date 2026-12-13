@@ -3,8 +3,9 @@ import type {SideAction} from '../engine/types';
 import {canRunInEngine, compileContextFromBattle} from '../engine/context';
 import {formatSideAction} from '../engine/adapter';
 import {stateFromBattle} from '../engine/state';
+import {auditNativeRules} from '../native-rules';
 import {encodePersistentState, encodeStaticContext} from './codec';
-import {checkAdmission, solveBoundedNative} from './index';
+import {checkAdmission, loadNativeCore, solveBoundedNative} from './index';
 import type {NativeSolveOptions} from './solver-codec';
 
 function toMatrix(flat: number[], rows: number, cols: number): number[][] {
@@ -20,22 +21,16 @@ function toStrategy(ctx, state, side: 0 | 1, actions: SideAction[], weights: num
   }));
 }
 
-/**
- * Solve a battle entirely inside the Rust engine. Fails closed when the native
- * addon is unavailable or the position is not admitted.
- */
-export function solveBattleNative(battle: any, options: BoundedOptions = {}): BoundedResult {
-  const support = canRunInEngine(battle);
-  if (!support.supported) {
-    throw new Error(`Native solver cannot run this battle: ${support.reasons.join('; ')}`);
-  }
-  const ctx = compileContextFromBattle(battle);
-  const state = stateFromBattle(ctx, battle);
-  const ctxBuf = encodeStaticContext(ctx);
-  const admission = checkAdmission(ctxBuf);
-  if (!admission.supported) {
-    throw new Error(`Native solver cannot run this battle: ${admission.reason}`);
-  }
+function isChampionsModBattle(battle: any): boolean {
+  return battle?.dex?.currentMod === 'champions' || battle?.dex?.currentMod === 'championsregmb';
+}
+
+function runAdmittedNativeSolve(
+  ctx: ReturnType<typeof compileContextFromBattle>,
+  state: ReturnType<typeof stateFromBattle>,
+  ctxBuf: Buffer,
+  options: BoundedOptions
+): BoundedResult {
   const nativeOptions: NativeSolveOptions = {
     tolerance: options.tolerance ?? 0.02,
     maxSearchMs: options.maxSearchMs ?? Infinity,
@@ -93,4 +88,40 @@ export function solveBattleNative(battle: any, options: BoundedOptions = {}): Bo
     backend: 'sync',
     engine: 'native',
   };
+}
+
+/**
+ * Attempt to solve a battle inside the Rust engine for `engine: 'auto'`.
+ * Returns `null` cleanly when the native addon is unavailable, the battle fails
+ * stock-rules audit, or the position is not admitted by the Rust core.
+ */
+export function trySolveBattleNative(battle: any, options: BoundedOptions = {}): BoundedResult | null {
+  if (!loadNativeCore()) return null;
+  const support = canRunInEngine(battle);
+  if (!support.supported) return null;
+  if (!isChampionsModBattle(battle) && !auditNativeRules(battle)) return null;
+  const ctx = compileContextFromBattle(battle);
+  const ctxBuf = encodeStaticContext(ctx);
+  if (!checkAdmission(ctxBuf).supported) return null;
+  const state = stateFromBattle(ctx, battle);
+  return runAdmittedNativeSolve(ctx, state, ctxBuf, options);
+}
+
+/**
+ * Solve a battle entirely inside the Rust engine. Fails closed when the native
+ * addon is unavailable or the position is not admitted.
+ */
+export function solveBattleNative(battle: any, options: BoundedOptions = {}): BoundedResult {
+  const support = canRunInEngine(battle);
+  if (!support.supported) {
+    throw new Error(`Native solver cannot run this battle: ${support.reasons.join('; ')}`);
+  }
+  const ctx = compileContextFromBattle(battle);
+  const state = stateFromBattle(ctx, battle);
+  const ctxBuf = encodeStaticContext(ctx);
+  const admission = checkAdmission(ctxBuf);
+  if (!admission.supported) {
+    throw new Error(`Native solver cannot run this battle: ${admission.reason}`);
+  }
+  return runAdmittedNativeSolve(ctx, state, ctxBuf, options);
 }
