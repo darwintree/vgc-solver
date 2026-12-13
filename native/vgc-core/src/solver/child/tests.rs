@@ -330,3 +330,53 @@ fn large_matrix_weights_uninitialized_faint_and_skips_visited_children() {
         scratch.path.insert(expected);
     }
 }
+
+#[test]
+fn one_sided_boxes_split_to_expose_the_requested_endpoint() {
+    let (arena, child) = arena_with_child(0.4, 0);
+    for lower in [false, true] {
+        let mut outcome = box_outcome(1.0);
+        if lower {
+            outcome.upper_child = Some(child);
+        } else {
+            outcome.child = Some(child);
+        }
+        assert!(matches!(
+            select(&arena, vec![outcome.clone()], lower, lower),
+            ChildSelection::Split { outcome_idx: 0, .. }
+        ));
+        assert!(matches!(
+            select(&arena, vec![outcome], !lower, !lower),
+            ChildSelection::Child { node_id, .. } if node_id == child
+        ));
+    }
+}
+
+#[test]
+fn a_large_opaque_mass_takes_priority_over_a_small_unresolved_branch() {
+    let arena = ChunkedArena::new();
+    let node = SearchNode::new(NodeId(0), state(200), None);
+    let mut matrix = NodeMatrix::new(6, 5);
+    let (gid, _) = matrix.get_or_create_group(0, 0);
+    matrix.group_mut(gid).outcomes = Some(vec![
+        BoundedOutcome::concrete_lazy(0.01, state(100), 0),
+        box_outcome(0.99),
+    ]);
+    let mut scratch = ChildSelectScratch::new();
+    for lower in [true, false] {
+        let choice = select_cell_child(
+            &arena,
+            &node,
+            &matrix,
+            gid,
+            lower,
+            !lower,
+            lower,
+            &mut scratch,
+        );
+        assert!(matches!(
+            choice,
+            ChildSelection::Split { outcome_idx: 1, .. }
+        ));
+    }
+}

@@ -54,7 +54,14 @@ pub(crate) fn plan_node(
         None
     };
     let at_root = cur_id == root_id;
+    let bound = cur.bound.read();
     let node_policy = match config.selection_policy {
+        SelectionPolicy::Auto if security::probe_pure(config, bound, is_large) => {
+            if at_root {
+                scratch.auto_joint = false;
+            }
+            SelectionPolicy::Security
+        }
         SelectionPolicy::Auto if at_root => {
             super::selection_policy_for_root(config, &matrix, root_bound, scratch)
         }
@@ -63,7 +70,6 @@ pub(crate) fn plan_node(
         SelectionPolicy::Auto => SelectionPolicy::Security,
         explicit => explicit,
     };
-    let bound = cur.bound.read();
     if at_root && node_policy == SelectionPolicy::Security {
         scratch.begin_turn();
         *lower_proof = choose_direction(config, &matrix, bound, scratch);

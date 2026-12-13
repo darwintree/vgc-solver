@@ -13,7 +13,7 @@ use crate::solver::backup::{backup_from, BackupScratch};
 use crate::solver::frontier::{
     scan_with_path, select_frontier_with_path, FrontierAction, FrontierConfig, FrontierScratch,
 };
-use crate::solver::search::{frontier_config, ops, refresh_only, SharedSolver};
+use crate::solver::search::{frontier_config, ops, SharedSolver};
 use crate::state::TurnScratch;
 
 /// Runs the bounded search on `options.threads` workers until convergence or a
@@ -46,7 +46,7 @@ pub fn run_parallel_search(solver: &SharedSolver, root_id: NodeId) -> bool {
         }
     });
 
-    // Blocking flush of any dirty node a skipped try_lock left behind.
+    // Flush any pending root changes after all backup owners have exited.
     let mut backup = BackupScratch::new();
     backup_from(solver, &[root_id], &mut backup, false);
     true
@@ -172,8 +172,10 @@ fn worker_loop(
 
         let (node_id, did_work) = execute_action(solver, action, &path, &mut turn, &mut backup);
         if did_work {
-            // Coalescing: a sibling may already hold this node's matrix lock.
-            backup_from(solver, &[node_id], &mut backup, true);
+            // RefreshOnly already observed dirty groups. Wait for their
+            // publisher instead of selecting the same pending refresh again.
+            let coalesce = !matches!(action, FrontierAction::RefreshOnly { .. });
+            backup_from(solver, &[node_id], &mut backup, coalesce);
         } else {
             std::thread::yield_now();
         }
@@ -182,7 +184,10 @@ fn worker_loop(
 
 #[inline]
 fn global_progress(solver: &SharedSolver) -> u64 {
-    solver.stats.expanded_cells.load(Ordering::Relaxed)
+    solver
+        .stats
+        .expanded_cells
+        .load(Ordering::Relaxed)
         .wrapping_add(solver.stats.box_splits.load(Ordering::Relaxed))
         .wrapping_add(solver.arena.len() as u64)
 }
@@ -227,10 +232,7 @@ fn execute_action(
                 node,
                 ops::materialize_lazy(solver, node, group_id, outcome_idx, kind, backup),
             ),
-            FrontierAction::RefreshOnly { node } => {
-                refresh_only(solver, node);
-                (node, true)
-            }
+            FrontierAction::RefreshOnly { node } => (node, true),
         };
         // Guards are released here, before any backup pass takes a lock.
         drop(guards);

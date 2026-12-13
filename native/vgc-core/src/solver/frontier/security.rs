@@ -10,7 +10,17 @@ use super::joint;
 use super::scan::{
     adjust_score, can_expand_cell, cell_bounds, is_unexpanded, tie_break, tie_prefers,
 };
-use super::{Candidate, FrontierConfig, FrontierScratch};
+use super::{Candidate, FrontierConfig, FrontierScratch, SelectionPolicy};
+
+/// A mixed solution on a partially revealed matrix can concentrate every
+/// worker on one reply. While just one endpoint is flat, the pilot and even
+/// workers keep probing pure certificates. Odd workers retain auto selection.
+pub(super) fn probe_pure(config: &FrontierConfig, bound: BoundSnapshot, large: bool) -> bool {
+    large
+        && config.selection_policy == SelectionPolicy::Auto
+        && config.worker_id.is_multiple_of(2)
+        && ((bound.lower <= DEFAULT_LOWER + EPSILON) != (bound.upper >= DEFAULT_UPPER - EPSILON))
+}
 
 struct Axis<'a> {
     matrix: &'a NodeMatrix,
@@ -276,7 +286,7 @@ pub(crate) fn choose(
             .as_ref()
             .is_some_and(|s| s.value < matrix.best_pure_col_ceil - eps)
     };
-    if mixed {
+    if mixed && !probe_pure(config, bound, axis.large) {
         return joint::choose_unexpanded(config, matrix, false, conc, scratch);
     }
     let a = axis.select(

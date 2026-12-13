@@ -531,3 +531,52 @@ fn virtual_loss_outweighs_a_busy_responses_raw_gap() {
     .unwrap();
     assert_eq!((c.j, c.score), (1, 1.5));
 }
+
+#[test]
+fn one_sided_auto_search_shares_work_between_pure_and_mixed_certificates() {
+    use crate::solver::matrix::MatrixSolution;
+
+    let arena = ChunkedArena::new();
+    let id = root_with_actions(&arena, 6, 6, true);
+    let node = arena.get(id);
+    node.bound.update_lower(0.0, 1, 0, false);
+    {
+        let mut m = node.matrix.get().unwrap().lock().unwrap();
+        // The first two rows mix to guarantee zero. The third has the
+        // highest pure floor and a single response pinning it below zero.
+        for i in 0..3 {
+            for j in 0..6 {
+                let lo = match (i, j) {
+                    (0, 1) | (1, 0) => -1.0,
+                    (2, 0) => -0.2,
+                    _ => 1.0,
+                };
+                set_cell(&mut m, i, j, lo, 1.0);
+            }
+        }
+        let weights = vec![0.5, 0.5, 0., 0., 0., 0.];
+        m.lower_solution = Some(MatrixSolution {
+            value: 0.0,
+            p1: weights.clone(),
+            p2: weights.clone(),
+        });
+        m.upper_solution = Some(MatrixSolution {
+            value: 1.0,
+            p1: weights.clone(),
+            p2: weights,
+        });
+    }
+    for worker in 0..4 {
+        let mut cfg = config(SelectionPolicy::Auto, worker != 0, worker);
+        cfg.root_is_large_matrix = true;
+        let action = select_frontier(&arena, id, &cfg, &mut FrontierScratch::new());
+        let Some(FrontierAction::ExpandCell { i, j, .. }) = action else {
+            panic!("expected expansion, got {action:?}");
+        };
+        if worker % 2 == 0 {
+            assert_eq!((i, j), (2, 0));
+        } else {
+            assert!(i < 2 && j < 2);
+        }
+    }
+}

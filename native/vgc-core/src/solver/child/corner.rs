@@ -21,7 +21,14 @@ pub(crate) fn resolve_corner_box(
     let (hi_val, hi_faint, hi_drain) = realized_upper(box_outcome, ctx.arena);
     let lo_bad = has_lower(box_outcome) && lower_violated(box_outcome, lo_val, lo_faint, lo_drain);
     let hi_bad = has_upper(box_outcome) && upper_violated(box_outcome, hi_val, hi_faint, hi_drain);
-    if !limit_reached && ((ctx.prefer_lower && lo_bad) || (!ctx.prefer_lower && hi_bad)) {
+    // A one-sided box cannot improve its missing endpoint by descending
+    // the opposite corner. Expose the blocking HP axis instead (L5/L6).
+    let blocked = if ctx.prefer_lower {
+        !has_lower(box_outcome) || lo_bad
+    } else {
+        !has_upper(box_outcome) || hi_bad
+    };
+    if !limit_reached && blocked {
         return ChildSelection::Split {
             outcome_idx: idx,
             max_single_score: max_single,

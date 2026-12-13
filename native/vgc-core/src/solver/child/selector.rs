@@ -348,10 +348,12 @@ pub(crate) fn select(
         .max(best_group_score)
         .max(best_single_score)
         .max(best_lazy_score);
+    // A tiny unresolved branch must not indefinitely defer a larger
+    // unknown mass. Prefer a fresh concrete branch of comparable mass.
     let defer_opaque = ctx.large
         && !best_opaque_violated
         && best_concrete > 0.0
-        && best_untouched >= best_opaque_prob * 0.002;
+        && best_untouched >= best_opaque_prob;
     if let Some(idx) = best_opaque {
         if !limit_reached && !defer_opaque && best_opaque_score >= best_concrete - EPSILON {
             return ChildSelection::Split {

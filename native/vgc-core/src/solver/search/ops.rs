@@ -31,7 +31,7 @@ use crate::solver::search::SharedSolver;
 use crate::solver::signatures::{
     format_step_outcomes, protect_contraction_info, MonotoneAnalyzer, ViolatedSide,
 };
-use crate::state::{PersistentState, TurnScratch};
+use crate::state::{PersistentState, SideAction, SlotAction, TurnScratch};
 
 /// Interns a canonical state, returning the existing or freshly allocated node.
 pub fn intern_state(
@@ -88,6 +88,46 @@ pub fn intern_state(
     Some(node_id)
 }
 
+/// A critically weakened attacker may get only one chance to act. Try
+/// unconditional priority damage first, retaining the engine's order within
+/// each class. Both strategies and the full payoff matrices use this order.
+fn order_actions(
+    solver: &SharedSolver,
+    state: &PersistentState,
+    side: usize,
+    actions: &mut [SideAction],
+) {
+    use crate::context::{MoveCategory, MoveSpecialKind};
+    sort_legal_actions(&solver.ctx, state, side, actions);
+    let team = &solver.ctx.sides[side].team;
+    let current = &state.sides[side];
+    actions.sort_by_key(|action| {
+        !action.iter().any(|slot_action| {
+            let SlotAction::Move {
+                slot,
+                move_index,
+                target_side,
+                ..
+            } = *slot_action
+            else {
+                return false;
+            };
+            let idx = current.active[slot as usize] as usize;
+            let Some(pokemon) = team.get(idx) else {
+                return false;
+            };
+            let Some(mv) = pokemon.moves.get(move_index as usize) else {
+                return false;
+            };
+            current.pokemon[idx].hp.saturating_mul(4) <= pokemon.max_hp
+                && mv.priority > 0
+                && mv.category != MoveCategory::Status
+                && mv.special_kind == MoveSpecialKind::Standard
+                && target_side == Some((1 - side) as u8)
+        })
+    });
+}
+
 /// Initializes action dimensions and the flat matrix for one node.
 pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let node = solver.arena.get(node_id);
@@ -97,8 +137,8 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     }
     let mut actions1 = legal_side_actions(&solver.ctx, &node.state, 0);
     let mut actions2 = legal_side_actions(&solver.ctx, &node.state, 1);
-    sort_legal_actions(&solver.ctx, &node.state, 0, &mut actions1);
-    sort_legal_actions(&solver.ctx, &node.state, 1, &mut actions2);
+    order_actions(solver, &node.state, 0, &mut actions1);
+    order_actions(solver, &node.state, 1, &mut actions2);
     assert!(
         !actions1.is_empty() && !actions2.is_empty(),
         "bounded solver requires at least one legal action per player"

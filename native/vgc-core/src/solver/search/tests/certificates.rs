@@ -356,3 +356,118 @@ fn tightening_a_folded_group_reverses_each_coordinates_probes() {
     assert_eq!(m.row_blockers[0], m.n - 2);
     assert_eq!(m.col_blockers[1], m.m - 1);
 }
+
+#[test]
+fn concurrent_backups_reuse_a_saddle_and_publish_a_changed_floor_once() {
+    use crate::solver::backup::backup_from;
+    use std::sync::atomic::Ordering;
+
+    let ctx = large_position();
+    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let mut scratch = BackupScratch::new();
+    let id = ops::intern_state(&solver, root, &mut scratch).unwrap();
+    ops::initialize_node(&solver, id);
+    let node = solver.arena.get(id);
+    let lock = node.matrix.get().unwrap();
+    backup_from(&solver, &[id], &mut scratch, false);
+    let before = solver.stats.matrix_solves.load(Ordering::Relaxed);
+    for workers in [1, 4, 8] {
+        let floor = workers as f64 / 10.0;
+        {
+            let mut m = lock.lock().unwrap();
+            let gid = m.get_or_create_group(0, 0).0;
+            for j in 1..m.n {
+                m.fold_equivalent_cell(gid, 0, j);
+            }
+            m.group_mut(gid).lower = floor;
+            m.mark_group_dirty(gid);
+            node.mark_dirty();
+        }
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| backup_from(&solver, &[id, id], &mut BackupScratch::new(), true));
+            }
+        });
+        let m = lock.lock().unwrap();
+        assert_eq!(m.row_floor[0], floor);
+        assert_eq!(m.lower_solution.as_ref().unwrap().value, floor);
+        assert!((node.bound.read().lower - floor).abs() < 1e-9);
+        assert_eq!(solver.stats.matrix_solves.load(Ordering::Relaxed), before);
+        assert!(m.dirty_groups.is_empty() && !node.is_dirty());
+    }
+}
+
+#[test]
+fn concurrent_workers_share_one_mixed_solve_per_dirty_batch() {
+    use crate::solver::backup::backup_from;
+    use std::sync::atomic::Ordering;
+
+    let ctx = large_position();
+    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let id = ops::intern_state(&solver, root, &mut BackupScratch::new()).unwrap();
+    ops::initialize_node(&solver, id);
+    let node = solver.arena.get(id);
+    let lock = node.matrix.get().unwrap();
+    // Matching pennies in the first two rows, with every extra column
+    // paying +1 against both. All other rows have floor -1.
+    {
+        let mut m = lock.lock().unwrap();
+        for i in 0..2 {
+            for j in 0..m.n {
+                if j == i || j >= 2 {
+                    let gid = m.get_or_create_group(i, j).0;
+                    m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::terminal(1.0, 1.0, 0)]);
+                    m.mark_group_dirty(gid);
+                }
+            }
+        }
+        node.mark_dirty();
+    }
+    for workers in [8, 4, 1] {
+        let barrier = std::sync::Barrier::new(workers);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    barrier.wait();
+                    backup_from(&solver, &[id], &mut BackupScratch::new(), true);
+                });
+            }
+        });
+        assert_eq!(solver.stats.matrix_solves.load(Ordering::Relaxed), 1);
+        assert!(node.bound.read().lower.abs() < 1e-9);
+        assert!(!node.is_dirty());
+        // Re-evaluating the same group also exercises the unchanged path.
+        let mut m = lock.lock().unwrap();
+        let gid = m.group_id(0, 0).unwrap();
+        m.mark_group_dirty(gid);
+        node.mark_dirty();
+    }
+}
+
+#[test]
+fn fragile_attackers_try_priority_damage_while_retaining_every_reply() {
+    use crate::state::SlotAction;
+
+    let mut ctx = large_position();
+    for side in &mut ctx.sides {
+        side.team[0].moves[2].priority = 1;
+    }
+    let mut state = make_state(&ctx);
+    for side in &mut state.sides {
+        side.pokemon[0].hp = 20;
+    }
+    let (solver, root, _) = prepare(ctx, state, options(100, 0.04));
+    let id = ops::intern_state(&solver, root, &mut BackupScratch::new()).unwrap();
+    ops::initialize_node(&solver, id);
+    let node = solver.arena.get(id);
+    for (side, actions) in [&node.actions1, &node.actions2].into_iter().enumerate() {
+        let legal = crate::engine::legal_side_actions(&solver.ctx, &node.state, side);
+        let ordered = actions.get().unwrap();
+        assert_eq!(ordered.len(), legal.len());
+        assert!(legal.iter().all(|action| ordered.contains(action)));
+        assert!(matches!(
+            ordered[0][0],
+            SlotAction::Move { move_index: 2, .. }
+        ));
+    }
+}

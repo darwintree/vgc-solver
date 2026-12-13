@@ -5,6 +5,7 @@
 //! at a time and dropped before dominance, transposition-table or parents locks.
 
 mod cell;
+mod certificate;
 
 pub(crate) use cell::box_side;
 pub use cell::compute_cell_bounds;
@@ -128,13 +129,7 @@ struct CellChange {
 }
 
 /// Records one flat matrix cell change and updates axis accumulators.
-fn record_changed(
-    matrix: &mut NodeMatrix,
-    change: CellChange,
-    mask: &mut u8,
-    need: &mut [bool; 2],
-    prev: [Option<&[f64]>; 2],
-) {
+fn record_changed(matrix: &mut NodeMatrix, change: CellChange, mask: &mut u8) {
     let CellChange {
         i,
         j,
@@ -158,9 +153,6 @@ fn record_changed(
         if delta > 1e-4 {
             matrix.row_stall_probes[i] = 0;
         }
-        if !need[LOWER] && (delta < 0.0 || prev[UPPER].is_some_and(|p| p[j] > 0.0)) {
-            need[LOWER] = true;
-        }
     }
     if new_hi != old_hi {
         *mask |= 2;
@@ -174,9 +166,6 @@ fn record_changed(
         matrix.col_upper_sum[j] += delta;
         if delta < -1e-4 {
             matrix.col_stall_probes[j] = 0;
-        }
-        if !need[UPPER] && (delta > 0.0 || prev[LOWER].is_some_and(|p| p[i] > 0.0)) {
-            need[UPPER] = true;
         }
     }
     if probes > 0
@@ -255,26 +244,31 @@ fn solve_side(
     scratch: &mut BackupScratch,
 ) {
     let (m, n) = (matrix.m, matrix.n);
-    solver.stats.matrix_solves.fetch_add(1, Ordering::Relaxed);
-    let (prev_p1, prev_p2) = match solution_slot(matrix, k) {
-        Some(previous) => (Some(previous.p1.clone()), Some(previous.p2.clone())),
-        None => (None, None),
-    };
+    let previous = [&matrix.lower_solution, &matrix.upper_solution][k].as_ref();
     let row_mins = [matrix.row_floor.as_slice(), matrix.row_opt_floor.as_slice()][k];
     let col_maxs = [matrix.col_opt_ceil.as_slice(), matrix.col_ceil.as_slice()][k];
     let data = [
         matrix.lower_matrix.as_slice(),
         matrix.upper_matrix.as_slice(),
     ][k];
-    let hints = FastSolveHints {
-        prev_p1: prev_p1.as_deref(),
-        prev_p2: prev_p2.as_deref(),
-        row_mins: Some(row_mins),
-        col_maxs: Some(col_maxs),
-        ..FastSolveHints::default()
-    };
-    let Ok(solution) = solve_matrix_fast(data, m, n, hints, &mut scratch.matrix_scratch) else {
+    if previous.is_some_and(|s| certificate::reusable(s, data, row_mins, col_maxs)) {
         return;
+    }
+    let solution = if let Some(saddle) = certificate::saddle(row_mins, col_maxs) {
+        saddle
+    } else {
+        let hints = FastSolveHints {
+            prev_p1: previous.map(|s| s.p1.as_slice()),
+            prev_p2: previous.map(|s| s.p2.as_slice()),
+            row_mins: Some(row_mins),
+            col_maxs: Some(col_maxs),
+            ..FastSolveHints::default()
+        };
+        solver.stats.matrix_solves.fetch_add(1, Ordering::Relaxed);
+        let Ok(solution) = solve_matrix_fast(data, m, n, hints, &mut scratch.matrix_scratch) else {
+            return;
+        };
+        solution
     };
 
     let weights = if k == LOWER {
@@ -285,7 +279,7 @@ fn solve_side(
     scratch.sup_idx.clear();
     scratch.sup_w.clear();
     for (idx, &weight) in weights.iter().enumerate() {
-        if weight > 1e-15 {
+        if weight > 0.0 {
             scratch.sup_idx.push(idx);
             scratch.sup_w.push(weight);
         }
@@ -388,14 +382,8 @@ pub fn refresh_node(
     }
 
     let before = node.bound.read();
-    let mut mask: u8 = if matrix.lower_solution.is_none() {
-        3
-    } else {
-        0
-    };
-    let prev_p1 = matrix.upper_solution.as_ref().map(|s| s.p1.clone());
-    let prev_p2 = matrix.lower_solution.as_ref().map(|s| s.p2.clone());
-    let mut need = [prev_p2.is_none(), prev_p1.is_none()];
+    let mut mask = u8::from(matrix.lower_solution.is_none())
+        | (u8::from(matrix.upper_solution.is_none()) << 1);
     let (m, n) = (matrix.m, matrix.n);
     if m == 0 || n == 0 {
         return RefreshStatus::Unchanged;
@@ -430,8 +418,6 @@ pub fn refresh_node(
                     probes: coord.probes,
                 },
                 &mut mask,
-                &mut need,
-                [prev_p1.as_deref(), prev_p2.as_deref()],
             );
             if coord.probes > 0
                 && old_lo <= DEFAULT_LOWER + EPSILON
@@ -448,14 +434,12 @@ pub fn refresh_node(
         group.needs_sync = false;
     }
 
-    recompute_dirty_axes(matrix);
-
-    if mask != 0 && (need[LOWER] || need[UPPER]) {
-        if need[LOWER] || matrix.lower_solution.is_none() {
-            solve_side(solver, node, matrix, LOWER, scratch);
-        }
-        if need[UPPER] || matrix.upper_solution.is_none() {
-            solve_side(solver, node, matrix, UPPER, scratch);
+    if mask != 0 {
+        recompute_dirty_axes(matrix);
+        for k in [LOWER, UPPER] {
+            if mask & (1 << k) != 0 {
+                solve_side(solver, node, matrix, k, scratch);
+            }
         }
     }
     if node_id != solver.root_id
@@ -475,16 +459,15 @@ pub fn backup_from(
     solver: &SharedSolver,
     start_nodes: &[NodeId],
     scratch: &mut BackupScratch,
-    try_lock: bool,
+    coalesce: bool,
 ) {
     scratch.queue.clear();
     scratch.queued.clear();
-    let seeded: Vec<NodeId> = start_nodes
+    for id in start_nodes
         .iter()
         .copied()
         .chain(scratch.dirty_parents.drain(..))
-        .collect();
-    for id in seeded {
+    {
         if scratch.queued.insert(id) {
             scratch.queue.push_back(id);
         }
@@ -498,15 +481,20 @@ pub fn backup_from(
             solver.set_stop_reason("time");
             break;
         }
-        if solver.arena.try_get(node_id).is_none() {
+        let Some(node) = solver.arena.try_get(node_id) else {
+            continue;
+        };
+        // A single worker drains this node's dirty groups. The AcqRel handoff
+        // pairs a losing worker's dirty publication with the owner's recheck.
+        // After release, a new publisher can itself become the next owner.
+        if coalesce && node.backup_active.swap(true, Ordering::AcqRel) {
             continue;
         }
-        let status = refresh_node(solver, node_id, scratch, try_lock);
+        let status = refresh_node(solver, node_id, scratch, false);
         solver.stats.backup_updates.fetch_add(1, Ordering::Relaxed);
-        // A sibling may have re-dirtied the node right after this pass. Re-queue
-        // so coalescing try_locks never strand an update. Uninitialized nodes
-        // are skipped by refresh_node, so they must not re-enter the queue.
-        let node = solver.arena.get(node_id);
+        if coalesce {
+            node.backup_active.swap(false, Ordering::AcqRel);
+        }
         if node.is_initialized() && node.is_dirty() && scratch.queued.insert(node_id) {
             scratch.queue.push_back(node_id);
         }

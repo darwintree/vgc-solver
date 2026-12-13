@@ -418,17 +418,6 @@ pub(crate) fn frontier_config(solver: &SharedSolver) -> FrontierConfig {
     }
 }
 
-pub(crate) fn refresh_only(solver: &SharedSolver, node_id: NodeId) {
-    let node = solver.arena.get(node_id);
-    if let Some(lock) = node.matrix.get() {
-        let mut matrix = lock.lock().unwrap_or_else(|e| e.into_inner());
-        if matrix.dirty_groups.is_empty() {
-            matrix.full_refresh_needed = true;
-        }
-    }
-    node.mark_dirty();
-}
-
 /// Solves one battle position to a certified interval.
 pub fn solve_bounded(
     ctx: StaticContext,
@@ -588,10 +577,7 @@ fn search(
                 ops::materialize_lazy(solver, node, group_id, outcome_idx, kind, &mut backup);
                 node
             }
-            FrontierAction::RefreshOnly { node } => {
-                refresh_only(solver, node);
-                node
-            }
+            FrontierAction::RefreshOnly { node } => node,
         };
         backup_from(solver, &[node_id], &mut backup, false);
     }
