@@ -130,6 +130,27 @@ function pokeReadsExactDamage(sp: StaticPokemonData): boolean {
   return false;
 }
 
+/** Materialize an observed HP value without expanding unrelated slots. */
+function resolveSlotHp(
+  branch: ActiveBranch, side: 0 | 1, index: number, policy: BranchPolicy, stats: StepStats
+): ActiveBranch[] {
+  const dist = branch.state.sides[side].pokemon[index].hpDist;
+  if (!dist) return [branch];
+  stats.hpSplits++;
+  const choices = pickChoices(dist.map(({hp, prob}) => ({item: hp, prob})), policy, stats);
+  return choices.map(({item: hp, prob}) => {
+    const state = cloneState(branch.state);
+    const p = state.sides[side].pokemon[index];
+    p.hp = hp;
+    p.hpDist = null;
+    p.fainted = hp === 0;
+    return {
+      state, probability: branch.probability * prob,
+      remainingActions: branch.remainingActions.map(a => ({...a, action: {...a.action}})),
+    };
+  });
+}
+
 function midTurnBranchKey(
   ctx: StaticBattleContext,
   ab: ActiveBranch,
@@ -183,7 +204,7 @@ function mergeActiveBranches(
   const activeList: {side: 0 | 1; idx: number}[] = [];
   for (let i = 0; i < batch.length; i++) {
     const ab = batch[i];
-    if (ab.probability <= EPS || ab.state.phase.kind === 'ended') continue;
+    if (ab.probability <= 0 || ab.state.phase.kind === 'ended') continue;
     for (let s = 0; s < 2; s++) {
       const sideIdx: 0 | 1 = s === 0 ? 0 : 1;
       const act = ab.state.sides[sideIdx].active;
@@ -209,7 +230,7 @@ function mergeActiveBranches(
   const byBase = new Map<string, IndexedBranch[]>();
   for (let i = 0; i < batch.length; i++) {
     const ab = batch[i];
-    if (ab.probability <= EPS) continue;
+    if (ab.probability <= 0) continue;
     const baseKey = midTurnBranchKey(ctx, ab, activeMaskBits);
     const list = byBase.get(baseKey);
     if (list) list.push({ab, order: i});
@@ -341,10 +362,9 @@ function mergeActiveBranches(
         }
         const combined = new Array<HpEntry>(totalEntries);
         let w = 0;
-        const invTotal = 1 / totalProb;
         for (let i = 0; i < g.length; i++) {
           const ab = g[i].ab;
-          const scale = ab.probability * invTotal;
+          const scale = ab.probability / totalProb;
           const entries = getHpEntries(ab.state.sides[side].pokemon[idx]);
           for (let j = 0; j < entries.length; j++) {
             combined[w++] = {hp: entries[j].hp, prob: entries[j].prob * scale};
@@ -452,7 +472,7 @@ function pickChoices<T>(
   policy: BranchPolicy,
   stats: StepStats
 ): {item: T; prob: number}[] {
-  const nonzero = choices.filter(c => c.prob > EPS);
+  const nonzero = choices.filter(c => c.prob > 0);
   if (nonzero.length <= 1) return nonzero;
   if (policy.mode === 'compute') {
     const rng = policy.rng ?? Math.random;
@@ -1472,6 +1492,9 @@ function performSwitchIn(
   switchMeta?: PendingSwitchSlot
 ): ActiveBranch[] {
   const nextBatch: ActiveBranch[] = [];
+  if (batch.some(b => b.state.sides[sideIdx].healingWish[slot])) {
+    batch = batch.flatMap(b => resolveSlotHp(b, sideIdx, benchIndex, policy, stats));
+  }
   for (const ab of batch) {
     const side = ab.state.sides[sideIdx];
     const sp = ctx.sides[sideIdx].team[benchIndex];
@@ -3752,6 +3775,13 @@ function executeMoveAction(
   const outActive: ActiveBranch[] = [];
   const oppSide: 0 | 1 = actorSide === 0 ? 1 : 0;
 
+  switch (move.specialKind) {
+    case 'hp-scaled-bp': case 'flail': case 'final-gambit': case 'endeavor':
+    case 'pain-split': case 'rest': case 'roost': case 'heal-half': case 'heal-weather': case 'shed-tail':
+      preMoveBranches = preMoveBranches.flatMap(pre =>
+        resolveSlotHp(pre.ab, actorSide, pokeIdx, policy, stats).map(ab => ({...pre, ab})));
+      break;
+  }
   for (const pre of preMoveBranches) {
     const cur = pre.ab;
     const p = cur.state.sides[actorSide].pokemon[pokeIdx];
@@ -5028,12 +5058,14 @@ function executeMoveAction(
           continue;
         }
         if (move.specialKind === 'pain-split') {
-          const avg = Math.max(1, Math.floor((ap.hp + dp.hp) / 2));
-          ap.hp = Math.min(atkStatic.maxhp, avg);
-          ap.hpDist = null;
-          dp.hp = Math.min(defStatic.maxhp, avg);
-          dp.hpDist = null;
-          outActive.push(br);
+          for (const pair of resolveSlotHp(br, tSide, tIdx, policy, stats)) {
+            const user = pair.state.sides[actorSide].pokemon[pokeIdx];
+            const target = pair.state.sides[tSide].pokemon[tIdx];
+            const avg = Math.max(1, Math.floor((user.hp + target.hp) / 2));
+            user.hp = Math.min(atkStatic.maxhp, avg);
+            target.hp = Math.min(defStatic.maxhp, avg);
+            outActive.push(pair);
+          }
           continue;
         }
         if (move.specialKind === 'soak') {
@@ -5497,6 +5529,15 @@ function executeMoveAction(
     for (const t of targets) {
       const nextMoveBranches: {ab: ActiveBranch; hitAny: boolean; fickleDouble: boolean}[] = [];
 
+      const kind = move.specialKind;
+      if (kind === 'half-hp' || kind === 'endeavor' || kind === 'brine' ||
+          kind === 'hard-press' || kind === 'crush-grip' || moveBranches.some(({ab}) => {
+            const def = ab.state.sides[t.side].pokemon[t.pokeIdx];
+            return def.hpDist && activeAbilitySpec(ctx.sides[t.side].team[t.pokeIdx], def).innardsOut;
+          })) {
+        moveBranches = moveBranches.flatMap(mb =>
+          resolveSlotHp(mb.ab, t.side, t.pokeIdx, policy, stats).map(ab => ({...mb, ab})));
+      }
       for (const mb of moveBranches) {
         const atk = mb.ab.state.sides[actorSide].pokemon[pokeIdx];
         const def = mb.ab.state.sides[t.side].pokemon[t.pokeIdx];
@@ -6282,7 +6323,7 @@ function runActionLoop(
   stats.damageBatchHits += damageCache.hits;
   stats.damageBatchMisses += damageCache.misses;
   const totalRemaining = remainingMass + (defer ? defer.deferredMass : 0);
-  return {completed, paused, ended, remainingMass: totalRemaining, complete: complete && totalRemaining <= EPS};
+  return {completed, paused, ended, remainingMass: totalRemaining, complete: complete && totalRemaining === 0};
 }
 
 function runEndOfTurn(
@@ -6925,7 +6966,7 @@ function finalizeOutcomes(
     const activeList: {side: 0 | 1; idx: number}[] = [];
     for (let i = 0; i < expanded.length; i++) {
       const ws = expanded[i];
-      if (ws.probability <= EPS || ws.state.phase.kind === 'ended') continue;
+      if (ws.probability <= 0 || ws.state.phase.kind === 'ended') continue;
       for (let s = 0; s < 2; s++) {
         const sideIdx: 0 | 1 = s === 0 ? 0 : 1;
         const act = ws.state.sides[sideIdx].active;
@@ -6951,7 +6992,7 @@ function finalizeOutcomes(
     const exactMap = new Map<string, FinalItem>();
     for (let i = 0; i < expanded.length; i++) {
       const ws = expanded[i];
-      if (ws.probability <= EPS) continue;
+      if (ws.probability <= 0) continue;
       const baseKey = canonicalStateKey(ctx, ws.state, undefined, false, undefined, activeMaskBits);
       const hpKeys = new Array<string>(kLen);
       let fullKey = baseKey;
@@ -7041,7 +7082,7 @@ function finalizeOutcomes(
   } else {
     const merged = new Map<string, WeightedState>();
     for (const ws of expanded) {
-      if (ws.probability <= EPS) continue;
+      if (ws.probability <= 0) continue;
       const key = canonicalStateKey(ctx, ws.state);
       const prev = merged.get(key);
       if (prev) {
@@ -7088,7 +7129,7 @@ function finalizeOutcomes(
   return {
     outcomes,
     remainingMass: finalRemaining,
-    complete: complete && finalRemaining <= 1e-12,
+    complete: complete && finalRemaining === 0,
     stats,
   };
 }

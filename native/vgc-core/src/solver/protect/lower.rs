@@ -143,7 +143,7 @@ pub(crate) fn contract_lower(
                 feasible = false;
                 break;
             };
-            if group.remaining_probability > EPSILON {
+            if group.remaining_probability > 0.0 {
                 feasible = false;
                 break;
             }

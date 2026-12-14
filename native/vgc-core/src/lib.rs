@@ -377,6 +377,7 @@ mod tests {
             AbiError::BadMagic
         );
 
+        assert_eq!(ABI_VERSION, 2);
         let mut bad_ver = Vec::new();
         bad_ver.extend_from_slice(&ABI_MAGIC);
         bad_ver.extend_from_slice(&(ABI_VERSION + 1).to_le_bytes());

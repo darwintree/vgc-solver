@@ -10,24 +10,17 @@ export function solveMatrixFast(
   prevSolution?: MatrixSolution | null,
   rowMins?: Float64Array,
   colMaxs?: Float64Array,
-  rowPrior?: Float32Array | null,
-  colPrior?: Float32Array | null,
 ): MatrixSolution {
   const m = matrix.length;
   const n = matrix[0].length;
   let bestRow = 0;
   let bestRowMin = -Infinity;
-  let bestRowP = -Infinity;
   if (rowMins) {
     for (let i = 0; i < m; i++) {
       const rowMin = rowMins[i];
       if (rowMin > bestRowMin + 1e-12) {
         bestRowMin = rowMin;
         bestRow = i;
-        bestRowP = rowPrior ? rowPrior[i] : 0;
-      } else if (rowPrior && Math.abs(rowMin - bestRowMin) <= 1e-12 && rowPrior[i] > bestRowP + 0.03) {
-        bestRow = i;
-        bestRowP = rowPrior[i];
       }
     }
   } else {
@@ -40,26 +33,17 @@ export function solveMatrixFast(
       if (rowMin > bestRowMin + 1e-12) {
         bestRowMin = rowMin;
         bestRow = i;
-        bestRowP = rowPrior ? rowPrior[i] : 0;
-      } else if (rowPrior && Math.abs(rowMin - bestRowMin) <= 1e-12 && rowPrior[i] > bestRowP + 0.03) {
-        bestRow = i;
-        bestRowP = rowPrior[i];
       }
     }
   }
   let bestCol = 0;
   let bestColMax = Infinity;
-  let bestColP = Infinity;
   if (colMaxs) {
     for (let j = 0; j < n; j++) {
       const colMax = colMaxs[j];
       if (colMax < bestColMax - 1e-12) {
         bestColMax = colMax;
         bestCol = j;
-        bestColP = colPrior ? colPrior[j] : 0;
-      } else if (colPrior && Math.abs(colMax - bestColMax) <= 1e-12 && colPrior[j] < bestColP - 0.03) {
-        bestCol = j;
-        bestColP = colPrior[j];
       }
     }
   } else {
@@ -71,10 +55,6 @@ export function solveMatrixFast(
       if (colMax < bestColMax - 1e-12) {
         bestColMax = colMax;
         bestCol = j;
-        bestColP = colPrior ? colPrior[j] : 0;
-      } else if (colPrior && Math.abs(colMax - bestColMax) <= 1e-12 && colPrior[j] < bestColP - 0.03) {
-        bestCol = j;
-        bestColP = colPrior[j];
       }
     }
   }
@@ -150,7 +130,6 @@ export function solveMatrixFast(
     // P1 best response over all m rows against sol.p2
     let brRow = -1;
     let brRowVal = -Infinity;
-    let brRowP = -Infinity;
     for (let i = 0; i < m; i++) {
       const row = matrix[i];
       let ev = 0;
@@ -158,27 +137,18 @@ export function solveMatrixFast(
       if (ev > brRowVal + 1e-12) {
         brRowVal = ev;
         brRow = i;
-        brRowP = rowPrior ? rowPrior[i] : 0;
-      } else if (rowPrior && Math.abs(ev - brRowVal) <= 1e-12 && rowPrior[i] > brRowP + 0.03) {
-        brRow = i;
-        brRowP = rowPrior[i];
       }
     }
 
     // P2 best response over all n columns against sol.p1
     let brCol = -1;
     let brColVal = Infinity;
-    let brColP = Infinity;
     for (let j = 0; j < n; j++) {
       let ev = 0;
       for (let k = 0; k < supR.length; k++) ev += supRw[k] * matrix[supR[k]][j];
       if (ev < brColVal - 1e-12) {
         brColVal = ev;
         brCol = j;
-        brColP = colPrior ? colPrior[j] : 0;
-      } else if (colPrior && Math.abs(ev - brColVal) <= 1e-12 && colPrior[j] < brColP - 0.03) {
-        brCol = j;
-        brColP = colPrior[j];
       }
     }
 

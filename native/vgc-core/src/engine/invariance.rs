@@ -5,7 +5,7 @@
 use smallvec::SmallVec;
 
 use crate::context::{ability_flag, MoveCategory, MoveSpecialKind, StaticContext};
-use crate::engine::branch::hp_min;
+use crate::engine::branch::{hp_max, hp_min};
 use crate::engine::damage::active_ability_spec_ctx;
 use crate::state::{BattlePhase, PersistentState, SideAction, SlotAction};
 
@@ -172,8 +172,12 @@ pub fn compute_equivalent_actions(
                 if ability_active
                     && ab.has_flag(ability_flag::GALE_WINGS)
                     && d_mv.move_type == crate::context::TypeId::Flying
-                    && hp_min(p) == sp.max_hp
+                    && hp_max(p) == sp.max_hp
                 {
+                    if hp_min(p) != sp.max_hp {
+                        matched = false;
+                        break;
+                    }
                     d_prio = d_prio.saturating_add(1);
                 }
                 let d_sub = if ability_active && ab.has_flag(ability_flag::STALL) {

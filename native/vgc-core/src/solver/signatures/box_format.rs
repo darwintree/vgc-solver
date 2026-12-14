@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 use std::sync::Arc;
 
 use crate::context::StaticContext;
-use crate::engine::branch::expand_state_hp_dists;
+use crate::engine::branch::{expand_state_hp_dists, probability_product};
 use crate::engine::{terminal_utility, StepOutcome};
 use crate::state::{BattlePhase, HpEntry, PersistentState};
 
@@ -127,7 +127,7 @@ fn emit_combos(
             metas,
             chunks,
             depth + 1,
-            prob * ch.sum,
+            probability_product(prob, ch.sum),
             chosen,
             out,
         );
@@ -326,6 +326,10 @@ fn bucket_small_tail(outcomes: Vec<SolverTransitionOutcome>) -> Vec<SolverTransi
     let mut count = 0;
     let mut head = 0;
     for o in &outcomes {
+        // Keep underflowed products visible to the cell's mass accounting.
+        if o.prob().is_subnormal() {
+            return outcomes;
+        }
         if !matches!(o, SolverTransitionOutcome::Terminal { .. }) {
             count += 1;
             head += usize::from(o.prob() >= 0.005);

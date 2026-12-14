@@ -1,3 +1,4 @@
+import {eventAverage, TransitionWeights} from '../analysis/certificate-math';
 import type {Snapshot} from '../types';
 import {
   DEFAULT_LOWER,
@@ -29,9 +30,13 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
   const s1 = stallSlots === 2 ? (info.streaks ? info.streaks[1]! : info.streak) : s0;
   const k = Math.min(s0, s1);
   if (k < 1 || k >= 6 || s0 > 6 || s1 > 6) return;
-  const p0 = 1 / Math.min(729, 3 ** s0);
+  // Use exact success counts for the backup. Floating probabilities below
+  // only screen whether the transition matches the contraction pattern.
+  const d0 = 3 ** s0;
+  const d1 = 3 ** s1;
+  const p0 = 1 / d0;
   const q0 = 1 - p0;
-  const p1 = 1 / Math.min(729, 3 ** s1);
+  const p1 = 1 / d1;
   const q1 = 1 - p1;
   const pBoth0 = p0 * p1;
   const pOne0 = p0 * q1 + q0 * p1;
@@ -175,7 +180,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
         const sm = rowStallMask[i];
         if (sm === 0) continue;
         const c = cells[i][j];
-        if (!c.outcomes || c.cursor || (c.remainingProbability && c.remainingProbability > EPSILON)) {
+        if (!c.outcomes || c.cursor || c.remainingProbability) {
           feasible = false;
           break;
         }
@@ -185,7 +190,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           let succProb = 0;
           let succCount = 0;
           let succIsExactSelf = false;
-          let failUpperSum = 0;
+          const fail = (c.weights ?? new TransitionWeights(c.outcomes)).event(true);
           let failProb = 0;
           let tailProb = 0;
           let rowFailDepth = 1;
@@ -194,7 +199,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
             const oFaint = o.faintMask || 0;
             if (o.utility !== null) {
               failProb += o.probability;
-              failUpperSum += o.probability * o.utility;
+              fail.add(oi, o.utility);
               if (o.utility < DEFAULT_UPPER - EPSILON) colFaint |= oFaint;
               continue;
             }
@@ -223,7 +228,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
             } else if (insp.succCount === 0) {
               failProb += o.probability;
               const st = getUpperStats(o);
-              failUpperSum += o.probability * st.u;
+              fail.add(oi, st.u);
               if (st.u < DEFAULT_UPPER - EPSILON) {
                 const d = st.depth + 1;
                 if (d > rowFailDepth) rowFailDepth = d;
@@ -243,10 +248,10 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
             feasible = false;
             break;
           }
-          const missingFail = Math.max(0, qSlot - failProb);
-          const uFail = Math.max(DEFAULT_LOWER, Math.min(DEFAULT_UPPER, (failUpperSum + missingFail * DEFAULT_UPPER) / qSlot));
+          const d = sm === 1 ? d0 : d1;
+          const uFail = fail.conditional(d - 1, d);
           if (rowFailDepth > maxProofDepth) maxProofDepth = rowFailDepth;
-          if (stallSlots === 1 && Math.abs(succProb - pSlot) <= 1e-7 && succCount === 1 && succIsExactSelf) {
+          if (stallSlots === 1 && Math.abs(succProb - pSlot) <= 1e-12 && succCount === 1 && succIsExactSelf) {
             hasSelfStall = true;
             if (uFail > selfFailMax) selfFailMax = uFail;
             selfShiftActions.push(actions1[i]);
@@ -283,9 +288,10 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           let bothSuccCount = 0;
           let bothSuccExactSelf = false;
           let oneSuccProb = 0;
-          let oneSuccUpperSum = 0;
+          const weights = c.weights ?? new TransitionWeights(c.outcomes);
+          const nonSelf = weights.event(true);
           let bothFailProb = 0;
-          let bothFailUpperSum = 0;
+          const bothFail = weights.event(true);
           let tailProb = 0;
           let rowDepth = 1;
           for (let oi = 0; oi < c.outcomes.length; oi++) {
@@ -293,7 +299,8 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
             const oFaint = o.faintMask || 0;
             if (o.utility !== null) {
               bothFailProb += o.probability;
-              bothFailUpperSum += o.probability * o.utility;
+              bothFail.add(oi, o.utility);
+              nonSelf.add(oi, o.utility);
               if (o.utility < DEFAULT_UPPER - EPSILON) colFaint |= oFaint;
               continue;
             }
@@ -322,7 +329,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
             } else if (insp.succCount === 1) {
               oneSuccProb += o.probability;
               const st = getUpperStats(o);
-              oneSuccUpperSum += o.probability * st.u;
+              nonSelf.add(oi, st.u);
               if (st.u < DEFAULT_UPPER - EPSILON) {
                 const d = st.depth + 1;
                 if (d > rowDepth) rowDepth = d;
@@ -332,7 +339,8 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
             } else {
               bothFailProb += o.probability;
               const st = getUpperStats(o);
-              bothFailUpperSum += o.probability * st.u;
+              bothFail.add(oi, st.u);
+              nonSelf.add(oi, st.u);
               if (st.u < DEFAULT_UPPER - EPSILON) {
                 const d = st.depth + 1;
                 if (d > rowDepth) rowDepth = d;
@@ -350,13 +358,12 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
             feasible = false;
             break;
           }
-          const missingBothFail = Math.max(0, pNone0 - bothFailProb);
-          const uBothFail = Math.max(DEFAULT_LOWER, Math.min(DEFAULT_UPPER, (bothFailUpperSum + missingBothFail * DEFAULT_UPPER) / pNone0));
+          const uBothFail = bothFail.conditional((d0 - 1) * (d1 - 1), d0 * d1);
           if (rowDepth > maxProofDepth) maxProofDepth = rowDepth;
-          if (Math.abs(bothSuccProb - pBoth0) <= 1e-7 && bothSuccCount === 1 && bothSuccExactSelf) {
+          if (Math.abs(bothSuccProb - pBoth0) <= 1e-12 && bothSuccCount === 1 && bothSuccExactSelf) {
             hasSelfStall = true;
             if (uBothFail > selfFailMax) selfFailMax = uBothFail;
-            const atKBase = bothFailUpperSum + oneSuccUpperSum + tailProb * DEFAULT_UPPER;
+            const atKBase = nonSelf.conditional(d0 * d1 - 1, d0 * d1);
             if (atKBase > selfAtKBaseMax) selfAtKBaseMax = atKBase;
             selfShiftActions.push(actions1[i]);
           } else {
@@ -384,33 +391,32 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
 
       let uNext = DEFAULT_UPPER;
       for (let step = steps - 1; step >= 0; step--) {
-        const pk0 = 1 / Math.min(729, 3 ** Math.min(6, s0 + step));
-        const qk0 = 1 - pk0;
+        const dk0 = 3 ** Math.min(6, s0 + step);
         let vSelf: number;
         let vSingle0 = DEFAULT_LOWER;
         let vSingle1 = DEFAULT_LOWER;
         let vMix = DEFAULT_LOWER;
         if (stallSlots === 1) {
-          vSelf = qk0 * selfFailMax + pk0 * uNext;
+          vSelf = eventAverage(true, [dk0 - 1, selfFailMax], [1, uNext]);
           if (hasMixStall) {
-            const vMixCons = qk0 * mixFailMax + pk0 * DEFAULT_UPPER;
+            const vMixCons = eventAverage(true, [dk0 - 1, mixFailMax], [1, DEFAULT_UPPER]);
             vMix = step === 0 ? Math.min(mixAtKMax, vMixCons) : vMixCons;
           }
         } else {
-          const pk1 = 1 / Math.min(729, 3 ** Math.min(6, s1 + step));
-          const qk1 = 1 - pk1;
-          const vSelfCons = (qk0 * qk1) * selfFailMax + (pk0 * qk1 + qk0 * pk1) * DEFAULT_UPPER + (pk0 * pk1) * uNext;
-          vSelf = step === 0 ? Math.min(selfAtKBaseMax + (pk0 * pk1) * uNext, vSelfCons) : vSelfCons;
+          const dk1 = 3 ** Math.min(6, s1 + step);
+          const vSelfCons = eventAverage(true, [(dk0 - 1) * (dk1 - 1), selfFailMax],
+            [dk0 + dk1 - 2, DEFAULT_UPPER], [1, uNext]);
+          vSelf = step === 0 ? Math.min(eventAverage(true, [dk0 * dk1 - 1, selfAtKBaseMax], [1, uNext]), vSelfCons) : vSelfCons;
           if (hasSingle0) {
-            const vS0Cons = qk0 * single0FailMax + pk0 * DEFAULT_UPPER;
+            const vS0Cons = eventAverage(true, [dk0 - 1, single0FailMax], [1, DEFAULT_UPPER]);
             vSingle0 = step === 0 ? Math.min(single0AtKMax, vS0Cons) : vS0Cons;
           }
           if (hasSingle1) {
-            const vS1Cons = qk1 * single1FailMax + pk1 * DEFAULT_UPPER;
+            const vS1Cons = eventAverage(true, [dk1 - 1, single1FailMax], [1, DEFAULT_UPPER]);
             vSingle1 = step === 0 ? Math.min(single1AtKMax, vS1Cons) : vS1Cons;
           }
           if (hasMixStall) {
-            const vMixCons = (qk0 * qk1) * mixFailMax + (1 - qk0 * qk1) * DEFAULT_UPPER;
+            const vMixCons = eventAverage(true, [(dk0 - 1) * (dk1 - 1), mixFailMax], [dk0 + dk1 - 1, DEFAULT_UPPER]);
             vMix = step === 0 ? Math.min(mixAtKMax, vMixCons) : vMixCons;
           }
         }
@@ -498,7 +504,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
       const sm = colStallMask[j];
       if (sm === 0) continue;
       const c = row[j];
-      if (!c.outcomes || c.cursor || (c.remainingProbability && c.remainingProbability > EPSILON)) {
+      if (!c.outcomes || c.cursor || c.remainingProbability) {
         feasible = false;
         break;
       }
@@ -508,7 +514,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
         let succProb = 0;
         let succCount = 0;
         let succIsExactSelf = false;
-        let failLowerSum = 0;
+        const fail = (c.weights ?? new TransitionWeights(c.outcomes)).event(false);
         let failProb = 0;
         let tailProb = 0;
         let colFailDepth = 1;
@@ -517,7 +523,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           const oFaint = o.faintMask || 0;
           if (o.utility !== null) {
             failProb += o.probability;
-            failLowerSum += o.probability * o.utility;
+            fail.add(oi, o.utility);
             if (o.utility > DEFAULT_LOWER + EPSILON) rowFaint |= oFaint;
             continue;
           }
@@ -546,7 +552,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           } else if (insp.succCount === 0) {
             failProb += o.probability;
             const st = getLowerStats(o);
-            failLowerSum += o.probability * st.l;
+            fail.add(oi, st.l);
             if (st.l > DEFAULT_LOWER + EPSILON) {
               const d = st.depth + 1;
               if (d > colFailDepth) colFailDepth = d;
@@ -566,10 +572,10 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           feasible = false;
           break;
         }
-        const missingFail = Math.max(0, qSlot - failProb);
-        const lFail = Math.max(DEFAULT_LOWER, Math.min(DEFAULT_UPPER, (failLowerSum + missingFail * DEFAULT_LOWER) / qSlot));
+        const d = sm === 1 ? d0 : d1;
+        const lFail = fail.conditional(d - 1, d);
         if (colFailDepth > maxProofDepth) maxProofDepth = colFailDepth;
-        if (stallSlots === 1 && Math.abs(succProb - pSlot) <= 1e-7 && succCount === 1 && succIsExactSelf) {
+        if (stallSlots === 1 && Math.abs(succProb - pSlot) <= 1e-12 && succCount === 1 && succIsExactSelf) {
           hasSelfStall = true;
           if (lFail < selfFailMin) selfFailMin = lFail;
           selfShiftActions.push(actions2[j]);
@@ -606,9 +612,10 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
         let bothSuccCount = 0;
         let bothSuccExactSelf = false;
         let oneSuccProb = 0;
-        let oneSuccLowerSum = 0;
+        const weights = c.weights ?? new TransitionWeights(c.outcomes);
+        const nonSelf = weights.event(false);
         let bothFailProb = 0;
-        let bothFailLowerSum = 0;
+        const bothFail = weights.event(false);
         let tailProb = 0;
         let colDepth = 1;
         for (let oi = 0; oi < c.outcomes.length; oi++) {
@@ -616,7 +623,8 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           const oFaint = o.faintMask || 0;
           if (o.utility !== null) {
             bothFailProb += o.probability;
-            bothFailLowerSum += o.probability * o.utility;
+            bothFail.add(oi, o.utility);
+            nonSelf.add(oi, o.utility);
             if (o.utility > DEFAULT_LOWER + EPSILON) rowFaint |= oFaint;
             continue;
           }
@@ -645,7 +653,7 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           } else if (insp.succCount === 1) {
             oneSuccProb += o.probability;
             const st = getLowerStats(o);
-            oneSuccLowerSum += o.probability * st.l;
+            nonSelf.add(oi, st.l);
             if (st.l > DEFAULT_LOWER + EPSILON) {
               const d = st.depth + 1;
               if (d > colDepth) colDepth = d;
@@ -655,7 +663,8 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           } else {
             bothFailProb += o.probability;
             const st = getLowerStats(o);
-            bothFailLowerSum += o.probability * st.l;
+            bothFail.add(oi, st.l);
+            nonSelf.add(oi, st.l);
             if (st.l > DEFAULT_LOWER + EPSILON) {
               const d = st.depth + 1;
               if (d > colDepth) colDepth = d;
@@ -673,13 +682,12 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
           feasible = false;
           break;
         }
-        const missingBothFail = Math.max(0, pNone0 - bothFailProb);
-        const lBothFail = Math.max(DEFAULT_LOWER, Math.min(DEFAULT_UPPER, (bothFailLowerSum + missingBothFail * DEFAULT_LOWER) / pNone0));
+        const lBothFail = bothFail.conditional((d0 - 1) * (d1 - 1), d0 * d1);
         if (colDepth > maxProofDepth) maxProofDepth = colDepth;
-        if (Math.abs(bothSuccProb - pBoth0) <= 1e-7 && bothSuccCount === 1 && bothSuccExactSelf) {
+        if (Math.abs(bothSuccProb - pBoth0) <= 1e-12 && bothSuccCount === 1 && bothSuccExactSelf) {
           hasSelfStall = true;
           if (lBothFail < selfFailMin) selfFailMin = lBothFail;
-          const atKBase = bothFailLowerSum + oneSuccLowerSum + tailProb * DEFAULT_LOWER;
+          const atKBase = nonSelf.conditional(d0 * d1 - 1, d0 * d1);
           if (atKBase < selfAtKBaseMin) selfAtKBaseMin = atKBase;
           selfShiftActions.push(actions2[j]);
         } else {
@@ -707,33 +715,32 @@ export function tryProtectContraction(host: BoundedSearchHost, node: SearchNode)
 
     let lNext = DEFAULT_LOWER;
     for (let step = steps - 1; step >= 0; step--) {
-      const pk0 = 1 / Math.min(729, 3 ** Math.min(6, s0 + step));
-      const qk0 = 1 - pk0;
+      const dk0 = 3 ** Math.min(6, s0 + step);
       let vSelf: number;
       let vSingle0 = DEFAULT_UPPER;
       let vSingle1 = DEFAULT_UPPER;
       let vMix = DEFAULT_UPPER;
       if (stallSlots === 1) {
-        vSelf = qk0 * selfFailMin + pk0 * lNext;
+        vSelf = eventAverage(false, [dk0 - 1, selfFailMin], [1, lNext]);
         if (hasMixStall) {
-          const vMixCons = qk0 * mixFailMin + pk0 * DEFAULT_LOWER;
+          const vMixCons = eventAverage(false, [dk0 - 1, mixFailMin], [1, DEFAULT_LOWER]);
           vMix = step === 0 ? Math.max(mixAtKMin, vMixCons) : vMixCons;
         }
       } else {
-        const pk1 = 1 / Math.min(729, 3 ** Math.min(6, s1 + step));
-        const qk1 = 1 - pk1;
-        const vSelfCons = (qk0 * qk1) * selfFailMin + (pk0 * qk1 + qk0 * pk1) * DEFAULT_LOWER + (pk0 * pk1) * lNext;
-        vSelf = step === 0 ? Math.max(selfAtKBaseMin + (pk0 * pk1) * lNext, vSelfCons) : vSelfCons;
+        const dk1 = 3 ** Math.min(6, s1 + step);
+        const vSelfCons = eventAverage(false, [(dk0 - 1) * (dk1 - 1), selfFailMin],
+          [dk0 + dk1 - 2, DEFAULT_LOWER], [1, lNext]);
+        vSelf = step === 0 ? Math.max(eventAverage(false, [dk0 * dk1 - 1, selfAtKBaseMin], [1, lNext]), vSelfCons) : vSelfCons;
         if (hasSingle0) {
-          const vS0Cons = qk0 * single0FailMin + pk0 * DEFAULT_LOWER;
+          const vS0Cons = eventAverage(false, [dk0 - 1, single0FailMin], [1, DEFAULT_LOWER]);
           vSingle0 = step === 0 ? Math.max(single0AtKMin, vS0Cons) : vS0Cons;
         }
         if (hasSingle1) {
-          const vS1Cons = qk1 * single1FailMin + pk1 * DEFAULT_LOWER;
+          const vS1Cons = eventAverage(false, [dk1 - 1, single1FailMin], [1, DEFAULT_LOWER]);
           vSingle1 = step === 0 ? Math.max(single1AtKMin, vS1Cons) : vS1Cons;
         }
         if (hasMixStall) {
-          const vMixCons = (qk0 * qk1) * mixFailMin + (1 - qk0 * qk1) * DEFAULT_LOWER;
+          const vMixCons = eventAverage(false, [(dk0 - 1) * (dk1 - 1), mixFailMin], [dk0 + dk1 - 1, DEFAULT_LOWER]);
           vMix = step === 0 ? Math.max(mixAtKMin, vMixCons) : vMixCons;
         }
       }

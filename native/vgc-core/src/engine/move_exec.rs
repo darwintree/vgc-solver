@@ -8,7 +8,7 @@ use crate::context::{
     MoveSpecialKind, MoveTargetType, StaticContext, StatusId, TerrainId, TypeId, WeatherId,
 };
 use crate::engine::actions::{check_ended, legal_bench_switches};
-use crate::engine::branch::{apply_heal_to_hp, hp_min, merge_active_branches, WorkingBranch, EPS};
+use crate::engine::branch::{apply_heal_to_hp, hp_min, merge_active_branches, WorkingBranch};
 use crate::engine::damage::{
     active_ability_spec_ctx, active_item_spec, active_stats, active_types, apply_boost_to_stat,
     clamp_i64, effective_field_weather, effective_speed, get_slot_trans, has_type, is_grounded,
@@ -518,10 +518,10 @@ pub fn execute_move_action(
             } else {
                 let p_thaw = ctx.ruleset.freeze_thaw_chance;
                 let mut thawed = ab.clone();
-                thawed.prob = ab.prob * p_thaw;
+                thawed.scale_probability(p_thaw);
                 thawed.state.sides[actor_side].pokemon[poke_idx].status = StatusId::None;
                 thawed.state.sides[actor_side].pokemon[poke_idx].status_turns = 0;
-                ab.prob *= 1.0 - p_thaw;
+                ab.scale_probability(1.0 - p_thaw);
                 pre_branches.push((thawed, false));
                 pre_branches.push((ab, true));
             }
@@ -529,8 +529,8 @@ pub fn execute_move_action(
         StatusId::Par => {
             let p_para = ctx.ruleset.paralysis_chance;
             let mut full_para = ab.clone();
-            full_para.prob = ab.prob * p_para;
-            ab.prob *= 1.0 - p_para;
+            full_para.scale_probability(p_para);
+            ab.scale_probability(1.0 - p_para);
             pre_branches.push((ab, false));
             pre_branches.push((full_para, true));
         }
@@ -551,10 +551,10 @@ pub fn execute_move_action(
                 after_conf.push((b, false));
             } else {
                 let mut clear_b = b.clone();
-                clear_b.prob = b.prob * 0.67;
+                clear_b.scale_probability(0.67);
                 after_conf.push((clear_b, false));
 
-                b.prob *= 0.33;
+                b.scale_probability(0.33);
                 let p = &b.state.sides[actor_side].pokemon[poke_idx];
                 let ps = active_stats(atk_sp, p);
                 let a_st = apply_boost_to_stat(ps.atk, p.boosts[0]);
@@ -572,7 +572,7 @@ pub fn execute_move_action(
                 }
                 for (d, cnt) in counts {
                     let mut rb = b.clone();
-                    rb.prob = b.prob * (cnt as f64) / 16.0;
+                    rb.scale_probability(cnt as f64 / 16.0);
                     for hb in apply_fixed_damage_with_thresholds(
                         ctx, rb, actor_side, poke_idx, d, true, false, scratch,
                     ) {
@@ -945,10 +945,15 @@ fn execute_damaging_targets(
     let mut move_branches: Vec<(WorkingBranch, bool, bool)> =
         if mv.special_kind == MoveSpecialKind::FickleBeam {
             let mut dbl = cur.clone();
-            dbl.prob = cur.prob * 0.3;
+            dbl.scale_probability(0.3);
             let mut norm = cur;
-            norm.prob *= 0.7;
+            norm.scale_probability(0.7);
             vec![(norm, false, false), (dbl, false, true)]
+        } else if mv.move_type == TypeId::Flying && atk_ab.has_flag(ability_flag::GALE_WINGS) {
+            crate::engine::branch::expand_slot_hp(vec![cur], actor_side, poke_idx)
+                .into_iter()
+                .map(|b| (b, false, false))
+                .collect()
         } else {
             vec![(cur, false, false)]
         };
@@ -958,6 +963,19 @@ fn execute_damaging_targets(
         let mut next_mb: Vec<(WorkingBranch, bool, bool)> =
             Vec::with_capacity(move_branches.len() * 2);
 
+        // Endeavor may fail for only some HP pairs. Keep each hit flag
+        // local to that pair through post-move effects.
+        if mv.special_kind == MoveSpecialKind::Endeavor {
+            let mut resolved = Vec::new();
+            for (branch, hit, dbl) in move_branches {
+                let users =
+                    crate::engine::branch::expand_slot_hp(vec![branch], actor_side, poke_idx);
+                for pair in crate::engine::branch::expand_slot_hp(users, t.side, t.poke_idx) {
+                    resolved.push((pair, hit, dbl));
+                }
+            }
+            move_branches = resolved;
+        }
         for (mut mb, hit_any, fickle_dbl) in move_branches {
             let atk = &mb.state.sides[actor_side].pokemon[poke_idx];
             let def = &mb.state.sides[t.side].pokemon[t.poke_idx];
@@ -1203,13 +1221,13 @@ fn execute_damaging_targets(
                             next_ta.push((item_b, landed, false));
                             continue;
                         }
-                        if acc < 1.0 - EPS {
+                        if acc < 1.0 {
                             let mut miss = item_b.clone();
-                            miss.prob = item_b.prob * (1.0 - acc);
+                            miss.scale_probability(1.0 - acc);
                             next_ta.push((miss, landed, false));
-                            item_b.prob *= acc;
+                            item_b.scale_probability(acc);
                         }
-                        if acc > EPS {
+                        if acc > 0.0 {
                             let res = execute_single_hit_on_target(
                                 ctx,
                                 vec![item_b],
@@ -1254,13 +1272,13 @@ fn execute_damaging_targets(
                 t.poke_idx,
                 mv,
             );
-            if acc < 1.0 - EPS {
+            if acc < 1.0 {
                 let mut miss = mb.clone();
-                miss.prob = mb.prob * (1.0 - acc);
+                miss.scale_probability(1.0 - acc);
                 next_mb.push((miss, hit_any, fickle_dbl));
-                mb.prob *= acc;
+                mb.scale_probability(acc);
             }
-            if acc <= EPS {
+            if acc <= 0.0 {
                 continue;
             }
 
@@ -1305,7 +1323,7 @@ fn execute_damaging_targets(
                 } else {
                     mb_opt.as_ref().unwrap().clone()
                 };
-                hb.prob *= p_plan;
+                hb.scale_probability(p_plan);
                 let mut hit_batch = vec![hb];
                 let mut landed = hit_any;
                 for h in 1..=total_hits {
@@ -1361,7 +1379,7 @@ fn execute_damaging_targets(
                             let p_sw = 1.0 / (bench.len() as f64);
                             for &bi in &bench {
                                 let mut sw_b = hb.clone();
-                                sw_b.prob *= p_sw;
+                                sw_b.scale_probability(p_sw);
                                 sw_b.remaining_actions.retain(|ra| {
                                     !(ra.side as usize == t.side && ra.slot as usize == t.slot)
                                 });
@@ -1662,8 +1680,8 @@ fn execute_damaging_targets(
                     }
                     if ap.locked_move_idx < 0 {
                         let mut b3 = b.clone();
-                        b.prob *= 0.5;
-                        b3.prob *= 0.5;
+                        b.scale_probability(0.5);
+                        b3.scale_probability(0.5);
                         let p2 = &mut b.state.sides[actor_side].pokemon[poke_idx];
                         p2.locked_move_idx = move_index;
                         p2.locked_move_duration = 2;

@@ -301,6 +301,7 @@ const SPECIAL_MOVE_KINDS: Record<string, {kind: MoveSpecialKind; featureBits?: n
   magmastorm: {kind: 'partial-trap'},
   thundercage: {kind: 'partial-trap'},
   crushgrip: {kind: 'crush-grip'},
+  wringout: {kind: 'crush-grip'},
   conversion: {kind: 'conversion'},
   conversion2: {kind: 'conversion2', featureBits: FeatureBit.LAST_MOVE_ID},
   doodle: {kind: 'doodle'},

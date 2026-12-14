@@ -8,7 +8,7 @@ use crate::context::{
 use crate::engine::actions::{check_ended, legal_bench_switches};
 use crate::engine::branch::{
     apply_damage_rolls_to_hp, apply_heal_to_hp, is_unnerved, split_branch_by_threshold,
-    HpThreshold, TransientSide, WorkingBranch, EPS,
+    HpThreshold, TransientSide, WorkingBranch,
 };
 use crate::engine::damage::{
     active_ability_spec_ctx, active_item_spec, active_types, effective_field_weather,
@@ -103,11 +103,11 @@ pub fn inflict_status_ext(
         let mut out = Vec::with_capacity(count);
         for i in 0..count {
             let (dur, p_dur) = ctx.ruleset.sleep_durations[i];
-            if p_dur <= EPS {
+            if p_dur <= 0.0 {
                 continue;
             }
             let mut b = branch.clone();
-            b.prob = branch.prob * p_dur;
+            b.scale_probability(p_dur);
             let pk = &mut b.state.sides[side_idx].pokemon[poke_idx];
             pk.status = StatusId::Slp;
             pk.status_turns = dur;
@@ -182,7 +182,7 @@ pub fn inflict_confusion_ext(
     let mut out = Vec::with_capacity(4);
     for dur in 2u8..=5u8 {
         let mut b = branch.clone();
-        b.prob = branch.prob * 0.25;
+        b.scale_probability(0.25);
         b.state.sides[side_idx].pokemon[poke_idx].confusion_turns = dur;
         maybe_trigger_status_berry(ctx, &mut b.state, side_idx, poke_idx, scratch);
         out.push(b);
@@ -559,11 +559,11 @@ pub fn run_end_of_turn(
                 }
                 let mut cur_list = if ab_active && ab.has_flag(ability_flag::SHED_SKIN) && b.state.sides[entry.side].pokemon[entry.poke_idx].status != StatusId::None {
                     let mut cured = b.clone();
-                    cured.prob *= 0.33;
+                    cured.scale_probability(0.33);
                     let pm = &mut cured.state.sides[entry.side].pokemon[entry.poke_idx];
                     pm.status = StatusId::None;
                     pm.status_turns = 0;
-                    b.prob *= 0.67;
+                    b.scale_probability(0.67);
                     vec![cured, b]
                 } else {
                     vec![b]
@@ -576,11 +576,11 @@ pub fn run_end_of_turn(
                         let a_idx = br.state.sides[entry.side].active[ally_slot];
                         if a_idx >= 0 && !br.state.sides[entry.side].pokemon[a_idx as usize].fainted && br.state.sides[entry.side].pokemon[a_idx as usize].status != StatusId::None {
                             let mut cured = br.clone();
-                            cured.prob *= p_cure;
+                            cured.scale_probability(p_cure);
                             let am = &mut cured.state.sides[entry.side].pokemon[a_idx as usize];
                             am.status = StatusId::None;
                             am.status_turns = 0;
-                            br.prob *= 1.0 - p_cure;
+                            br.scale_probability(1.0 - p_cure);
                             after_h.push(cured);
                             after_h.push(br);
                         } else {
@@ -643,7 +643,7 @@ pub fn run_end_of_turn(
                         } else {
                             for (up, down, pr) in pairs {
                                 let mut child = br.clone();
-                                child.prob = br.prob * pr;
+                                child.scale_probability(pr);
                                 if let Some(u) = up {
                                     apply_stat_boost(ctx, &mut child, entry.side, entry.poke_idx, u, 2, false, false, None, true, scratch);
                                 }

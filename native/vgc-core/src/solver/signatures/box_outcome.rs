@@ -134,6 +134,16 @@ pub fn compute_faint_mask(parent: &PersistentState, child: &PersistentState) -> 
 }
 
 impl SolverTransitionOutcome {
+    /// Products rounded to zero are carried as the smallest subnormal.
+    /// Bound the entire subnormal range as unknown, never as an exact leaf.
+    pub(crate) fn defer_subnormal(&self, remaining: &mut f64) -> bool {
+        if !self.prob().is_subnormal() {
+            return false;
+        }
+        crate::engine::branch::add_unknown_mass(remaining, f64::MIN_POSITIVE);
+        true
+    }
+
     pub(crate) fn prob(&self) -> f64 {
         match self {
             Self::Terminal { prob, .. } | Self::Concrete { prob, .. } => *prob,

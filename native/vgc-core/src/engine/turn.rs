@@ -142,6 +142,7 @@ fn step_battle_impl(
     let mut root = WorkingBranch::from_root(state.clone(), 1.0);
     let mut switches: SmallVec<[(usize, usize, usize, i32); 4]> = SmallVec::new();
     let mut megas: SmallVec<[(usize, usize, i32); 2]> = SmallVec::new();
+    let mut gale_wings = SmallVec::<[(usize, usize, usize); 4]>::new();
     let mut move_queue: SmallVec<[PendingQueuedAction; 4]> = SmallVec::new();
 
     for (s, actions) in side_actions.iter().enumerate() {
@@ -190,10 +191,21 @@ fn step_battle_impl(
                         move_index
                     };
                     let mv = get_move_for_action(ctx, s, ui, eff_idx);
-                    let prio = effective_priority(ctx, &root.state, s, sl, mv);
+                    let prio = effective_priority(ctx, &root.state, s, ui, mv);
                     let sub_order = effective_sub_order(ctx, &root.state, s, ui, false);
                     let sp = &ctx.sides[s].team[ui];
+                    let mixed_priority = mv.move_type == crate::context::TypeId::Flying
+                        && p.hp_dist.is_some()
+                        && p.ability_active
+                        && !p.gastro_acid
+                        && active_ability_spec_ctx(ctx, sp, p).has_flag(ability_flag::GALE_WINGS)
+                        && crate::engine::branch::hp_min(p) < sp.max_hp
+                        && crate::engine::branch::hp_max(p) == sp.max_hp;
+                    if mixed_priority {
+                        gale_wings.push((s, ui, move_queue.len()));
+                    }
                     let exact_init = mega
+                        || mixed_priority
                         || p.charging_move_idx >= 0
                         || p.locked_move_idx >= 0
                         || p.encore_move_idx >= 0
@@ -238,6 +250,23 @@ fn step_battle_impl(
     // 1. Voluntary switches (descending speed)
     switches.sort_by(|a, b| b.3.cmp(&a.3));
     let mut batch: Vec<WorkingBranch> = vec![root];
+    for (s, ui, index) in gale_wings {
+        let max = ctx.sides[s].team[ui].max_hp;
+        let mut next = Vec::with_capacity(batch.len() * 2);
+        for branch in batch {
+            let split =
+                crate::engine::branch::split_branch_by_hp_predicate(branch, s, ui, scratch, |hp| {
+                    hp == max
+                });
+            if let Some(mut full) = split.matched {
+                let action = &mut full.remaining_actions[index];
+                action.priority = action.priority.saturating_add(1);
+                next.push(full);
+            }
+            next.extend(split.unmatched);
+        }
+        batch = next;
+    }
     for (s, sl, bi, _) in switches {
         batch = perform_switch_in(ctx, batch, s, sl, bi, None, scratch);
     }
@@ -315,9 +344,9 @@ fn step_battle_impl(
                 };
                 if triggers {
                     let mut proc_b = b.clone();
-                    proc_b.prob = b.prob * 0.3;
+                    proc_b.scale_probability(0.3);
                     proc_b.remaining_actions[qi].sub_order = 2;
-                    b.prob *= 0.7;
+                    b.scale_probability(0.7);
                     next.push(proc_b);
                     next.push(b);
                 } else {
@@ -409,7 +438,7 @@ fn step_battle_impl(
     all_done.extend(paused);
     all_done.extend(ended);
 
-    let mut res = finalize_any(ctx, all_done, 0.0, eval_count, dist, scratch);
+    let mut res = finalize_any(ctx, all_done, eval_count, dist, scratch);
     res.obs = scratch.obs;
     res
 }
@@ -471,7 +500,7 @@ fn step_switch_phase(
         };
         all_done.extend(paused);
         all_done.extend(ended);
-        return finalize_any(ctx, all_done, 0.0, eval_count, dist, scratch);
+        return finalize_any(ctx, all_done, eval_count, dist, scratch);
     }
 
     for b in &mut batch {
@@ -482,13 +511,12 @@ fn step_switch_phase(
     } else {
         batch
     };
-    finalize_any(ctx, final_done, 0.0, 1, dist, scratch)
+    finalize_any(ctx, final_done, 1, dist, scratch)
 }
 
 fn finalize_any(
     ctx: &StaticContext,
     mut branches: Vec<WorkingBranch>,
-    remaining_mass: f64,
     branches_evaluated: u32,
     dist: bool,
     scratch: &mut TurnScratch,
@@ -504,11 +532,12 @@ fn finalize_any(
                     state: b.state,
                 })
                 .collect(),
-            remaining_mass,
+            remaining_mass: 0.0,
             branches_evaluated,
             obs: scratch.obs,
         };
     }
+    let remaining_mass = scratch.discarded_mass;
     if dist {
         finalize_outcomes_dist(ctx, branches, remaining_mass, branches_evaluated)
     } else {

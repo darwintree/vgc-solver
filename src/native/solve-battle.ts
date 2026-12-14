@@ -37,6 +37,7 @@ function runAdmittedNativeSolve(
     maxNodes: options.maxNodes ?? options.maxStates ?? 100000,
     warmStartRoot: options.warmStartRoot ?? true,
     lazyCells: options.lazyCells ?? true,
+    enablePrior: options.enablePrior ?? true,
     selectionPolicy: options.selectionPolicy ?? 'auto',
     threads: options.threads ?? 1,
   };
@@ -81,8 +82,8 @@ function runAdmittedNativeSolve(
       boxSplits: result.stats.boxSplits,
       equivCellsFilled: result.stats.equivCellsFilled,
       protectContractions: result.stats.protectContractions,
-      gpuPriorCalls: 0,
-      gpuPriorMs: 0,
+      gpuPriorCalls: result.stats.gpuPriorCalls,
+      gpuPriorMs: result.stats.gpuPriorMs,
       nodes: result.stats.nodes,
     },
     backend: 'sync',

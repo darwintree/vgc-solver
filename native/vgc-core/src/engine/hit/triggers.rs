@@ -82,10 +82,10 @@ pub(super) fn apply_cursed_body(
             && !side_has_active_ability_flag(ctx, &b.state, atk_side, ability_flag::AROMA_VEIL)
         {
             let mut proc_b = b.clone();
-            proc_b.prob = b.prob * 0.3;
+            proc_b.scale_probability(0.3);
             proc_b.state.sides[atk_side].pokemon[atk_idx].disabled_move_idx = move_idx;
             proc_b.state.sides[atk_side].pokemon[atk_idx].disabled_turns = 4;
-            b.prob *= 0.7;
+            b.scale_probability(0.7);
             out.push(b);
             out.push(proc_b);
         } else {
@@ -596,8 +596,8 @@ pub(super) fn run_surviving_hit_triggers(
             let dp = &sb.state.sides[target_side].pokemon[target_idx];
             if !dp.fainted && dp.partial_trap_turns == 0 {
                 let mut b6 = sb.clone();
-                sb.prob *= 0.5;
-                b6.prob *= 0.5;
+                sb.scale_probability(0.5);
+                b6.scale_probability(0.5);
                 sb.state.sides[target_side].pokemon[target_idx].partial_trap_turns = 5;
                 b6.state.sides[target_side].pokemon[target_idx].partial_trap_turns = 6;
                 next.push(sb);

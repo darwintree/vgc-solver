@@ -259,21 +259,7 @@ pub(super) fn plan_node(
         ChildSelection::RefreshOnly { .. } => {
             Some(Next::Action(FrontierAction::RefreshOnly { node: cur_id }))
         }
-        ChildSelection::Split {
-            outcome_idx,
-            max_single_score,
-        } => {
-            let group = matrix.group(gid);
-            if group.remaining_probability > 0.0
-                && 2.0 * group.remaining_probability >= max_single_score
-            {
-                return Some(Next::Action(FrontierAction::ExpandCell {
-                    node: cur_id,
-                    i: cand.i,
-                    j: cand.j,
-                    group_id: Some(gid),
-                }));
-            }
+        ChildSelection::Split { outcome_idx, .. } => {
             let split_target = if prefer_lower {
                 SplitTarget::Lower
             } else {
@@ -294,17 +280,7 @@ pub(super) fn plan_node(
             outcome_idx,
             kind,
         })),
-        ChildSelection::Child { node_id, .. } => {
-            if matrix.group(gid).remaining_probability > 0.0 {
-                return Some(Next::Action(FrontierAction::ExpandCell {
-                    node: cur_id,
-                    i: cand.i,
-                    j: cand.j,
-                    group_id: Some(gid),
-                }));
-            }
-            Some(Next::Descend(node_id))
-        }
+        ChildSelection::Child { node_id, .. } => Some(Next::Descend(node_id)),
         ChildSelection::None { .. } => {
             let empty = FxHashSet::default();
             if !scratch.child_scratch.limit_reached
@@ -450,15 +426,6 @@ pub(crate) fn find_any_frontier(
                         group_id: Some(gid),
                     });
                 };
-                if group.remaining_probability > 0.0 {
-                    path.push((id, i, j));
-                    return Some(FrontierAction::ExpandCell {
-                        node: id,
-                        i,
-                        j,
-                        group_id: Some(gid),
-                    });
-                }
                 for (k, outcome) in outcomes.iter().enumerate() {
                     if outcome.utility.is_some() {
                         continue;

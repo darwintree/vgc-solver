@@ -61,6 +61,8 @@ pub struct SideTurnTransient {
 /// Owned one-per-worker thread and cleared (keeping capacity) between turns.
 #[derive(Debug)]
 pub struct TurnScratch {
+    /// Absolute probability pruned during this turn, before finalization.
+    pub(crate) discarded_mass: f64,
     pub(crate) sample: Option<SplitMix64>,
     pub sides: [SideTurnTransient; 2],
     pub obs: ActionObservation,
@@ -90,6 +92,7 @@ impl Default for TurnScratch {
 impl TurnScratch {
     pub fn new() -> Self {
         Self {
+            discarded_mass: 0.0,
             sample: None,
             sides: [SideTurnTransient::default(), SideTurnTransient::default()],
             obs: ActionObservation::all_observed(),
@@ -106,6 +109,7 @@ impl TurnScratch {
     }
 
     pub fn clear(&mut self) {
+        self.discarded_mass = 0.0;
         self.sample = None;
         self.sides = [SideTurnTransient::default(), SideTurnTransient::default()];
         self.obs = ActionObservation::all_observed();

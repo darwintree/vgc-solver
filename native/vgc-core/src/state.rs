@@ -13,24 +13,17 @@ use smallvec::SmallVec;
 
 use crate::context::{feature_bit, StaticContext, StatusId, TerrainId, TypeId, WeatherId};
 /// Sparse HP distribution entry.
-/// `PartialEq`, `Eq`, and `Hash` quantize `prob` at `1e-9` matching `hpDistKey` in TS.
+/// Weights are part of the exact state key, including subnormal tails.
 #[derive(Debug, Clone, Copy)]
 pub struct HpEntry {
     pub hp: u16,
     pub prob: f64,
 }
 
-impl HpEntry {
-    #[inline]
-    fn quantized_prob(&self) -> u64 {
-        (self.prob * 1e9).round() as u64
-    }
-}
-
 impl PartialEq for HpEntry {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.hp == other.hp && self.quantized_prob() == other.quantized_prob()
+        self.hp == other.hp && self.prob.to_bits() == other.prob.to_bits()
     }
 }
 
@@ -40,7 +33,7 @@ impl Hash for HpEntry {
     #[inline]
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.hp.hash(state);
-        self.quantized_prob().hash(state);
+        self.prob.to_bits().hash(state);
     }
 }
 

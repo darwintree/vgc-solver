@@ -6,8 +6,8 @@ use crate::context::{
 };
 use crate::engine::actions::legal_bench_switches;
 use crate::engine::branch::{
-    apply_heal_to_hp, hp_min, side_has_active_ability_flag, split_branch_by_hp_predicate,
-    WorkingBranch, EPS,
+    apply_heal_to_hp, expand_slot_hp, side_has_active_ability_flag, split_branch_by_hp_predicate,
+    WorkingBranch,
 };
 use crate::engine::damage::{
     active_ability_spec_ctx, active_item_spec, active_stats, active_types, apply_boost_to_stat,
@@ -85,14 +85,14 @@ pub fn try_execute_status_move(
         };
         let p_succ = 1.0 / denom;
         let mut active = Vec::with_capacity(2);
-        if p_succ >= 1.0 - EPS {
+        if p_succ >= 1.0 {
             apply_protect_success(&mut cur, actor_side, actor_slot, poke_idx, mv.special_kind);
             active.push(cur);
         } else {
             let mut succ = cur.clone();
-            succ.prob = cur.prob * p_succ;
+            succ.scale_probability(p_succ);
             apply_protect_success(&mut succ, actor_side, actor_slot, poke_idx, mv.special_kind);
-            cur.prob *= 1.0 - p_succ;
+            cur.scale_probability(1.0 - p_succ);
             let pk = &mut cur.state.sides[actor_side].pokemon[poke_idx];
             pk.protect_streak = 0;
             pk.last_move_failed = true;
@@ -453,6 +453,44 @@ pub fn try_execute_status_move(
             }
             return done_active(cur);
         }
+        MoveSpecialKind::ShedTail => {
+            let cost = atk_sp.max_hp.div_ceil(2);
+            if cur.state.sides[actor_side].pokemon[poke_idx].substitute_hp > 0
+                || legal_bench_switches(&cur.state.sides[actor_side]).is_empty()
+            {
+                cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
+                return done_active(cur);
+            }
+            let split =
+                split_branch_by_hp_predicate(cur, actor_side, poke_idx, scratch, |hp| hp > cost);
+            let mut active = Vec::new();
+            let mut paused = Vec::new();
+            if let Some(mut failed) = split.unmatched {
+                failed.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
+                active.push(failed);
+            }
+            if let Some(mut paid) = split.matched {
+                let sub_hp = (atk_sp.max_hp / 4).max(1);
+                paid.state.sides[actor_side].pokemon[poke_idx].substitute_hp = sub_hp;
+                for mut b in apply_fixed_damage_with_thresholds(
+                    ctx, paid, actor_side, poke_idx, cost, true, false, scratch,
+                ) {
+                    b.state.phase = BattlePhase::Switch {
+                        pending_slots: vec![PendingSwitchSlot {
+                            side: actor_side as u8,
+                            slot: actor_slot as u8,
+                            revive: false,
+                            baton_pass: false,
+                            shed_tail_hp: sub_hp,
+                        }],
+                        remaining_actions: b.remaining_actions.iter().copied().collect(),
+                        needs_end_of_turn: true,
+                    };
+                    paused.push(b);
+                }
+            }
+            return StatusMoveOutcome::Handled { active, paused };
+        }
         MoveSpecialKind::Substitute => {
             let cost = atk_sp.max_hp / 4;
             if cur.state.sides[actor_side].pokemon[poke_idx].substitute_hp == 0 && cost > 0 {
@@ -690,67 +728,83 @@ pub fn try_execute_status_move(
             }
             return done_active(cur);
         }
-        MoveSpecialKind::HealHalf | MoveSpecialKind::Roost | MoveSpecialKind::HealWeather => {
-            let p = &cur.state.sides[actor_side].pokemon[poke_idx];
-            if hp_min(p) >= atk_sp.max_hp && p.hp >= atk_sp.max_hp {
-                cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
-                return done_active(cur);
+        MoveSpecialKind::HealHalf
+        | MoveSpecialKind::Roost
+        | MoveSpecialKind::HealWeather
+        | MoveSpecialKind::Rest => {
+            let split = split_branch_by_hp_predicate(cur, actor_side, poke_idx, scratch, |hp| {
+                hp >= atk_sp.max_hp
+            });
+            let mut active = Vec::with_capacity(2);
+            if let Some(mut full) = split.matched {
+                full.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
+                active.push(full);
             }
-            let heal_amt = match mv.special_kind {
-                MoveSpecialKind::HealWeather => {
-                    let w = effective_field_weather(ctx, &cur.state);
-                    let f = if mv.id_hash == id_hash::SHORE_UP {
-                        if w == WeatherId::Sand {
+            let Some(mut cur) = split.unmatched else {
+                return StatusMoveOutcome::Handled {
+                    active,
+                    paused: Vec::new(),
+                };
+            };
+            if mv.special_kind == MoveSpecialKind::Rest {
+                let leaf_guard = atk_ab_active
+                    && atk_ab.has_flag(ability_flag::LEAF_GUARD)
+                    && effective_field_weather(ctx, &cur.state) == WeatherId::Sun;
+                let slp_imm = (atk_ab_active
+                    && (atk_ab.status_immune == StatusId::Slp as u8
+                        || atk_ab.status_immune == 255))
+                    || side_has_active_ability_flag(
+                        ctx,
+                        &cur.state,
+                        actor_side,
+                        ability_flag::SWEET_VEIL,
+                    );
+                if !leaf_guard && !slp_imm {
+                    let pm = &mut cur.state.sides[actor_side].pokemon[poke_idx];
+                    pm.hp = atk_sp.max_hp;
+                    pm.hp_dist = None;
+                    pm.status = StatusId::Slp;
+                    pm.status_turns = 3;
+                    maybe_trigger_status_berry(ctx, &mut cur.state, actor_side, poke_idx, scratch);
+                } else {
+                    cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
+                }
+            } else {
+                let heal_amt = match mv.special_kind {
+                    MoveSpecialKind::HealWeather => {
+                        let w = effective_field_weather(ctx, &cur.state);
+                        let f = if mv.id_hash == id_hash::SHORE_UP {
+                            if w == WeatherId::Sand {
+                                2.0 / 3.0
+                            } else {
+                                0.5
+                            }
+                        } else if w == WeatherId::Sun {
                             2.0 / 3.0
+                        } else if w != WeatherId::None {
+                            0.25
                         } else {
                             0.5
-                        }
-                    } else if w == WeatherId::Sun {
-                        2.0 / 3.0
-                    } else if w != WeatherId::None {
-                        0.25
-                    } else {
-                        0.5
-                    };
-                    js_round((atk_sp.max_hp as f64) * f).max(1) as u16
-                }
-                _ => js_round((atk_sp.max_hp as f64) / 2.0).max(1) as u16,
-            };
-            apply_heal_to_hp(
-                &mut cur.state.sides[actor_side].pokemon[poke_idx],
-                atk_sp.max_hp,
-                heal_amt,
-                scratch,
-            );
-            if mv.special_kind == MoveSpecialKind::Roost {
-                cur.transient[actor_side].slots[actor_slot].roosted = true;
-            }
-            return done_active(cur);
-        }
-        MoveSpecialKind::Rest => {
-            let p = &cur.state.sides[actor_side].pokemon[poke_idx];
-            let leaf_guard = atk_ab_active
-                && atk_ab.has_flag(ability_flag::LEAF_GUARD)
-                && effective_field_weather(ctx, &cur.state) == WeatherId::Sun;
-            let slp_imm = (atk_ab_active
-                && (atk_ab.status_immune == StatusId::Slp as u8 || atk_ab.status_immune == 255))
-                || side_has_active_ability_flag(
-                    ctx,
-                    &cur.state,
-                    actor_side,
-                    ability_flag::SWEET_VEIL,
+                        };
+                        js_round((atk_sp.max_hp as f64) * f).max(1) as u16
+                    }
+                    _ => js_round((atk_sp.max_hp as f64) / 2.0).max(1) as u16,
+                };
+                apply_heal_to_hp(
+                    &mut cur.state.sides[actor_side].pokemon[poke_idx],
+                    atk_sp.max_hp,
+                    heal_amt,
+                    scratch,
                 );
-            if hp_min(p) < atk_sp.max_hp && !leaf_guard && !slp_imm {
-                let pm = &mut cur.state.sides[actor_side].pokemon[poke_idx];
-                pm.hp = atk_sp.max_hp;
-                pm.hp_dist = None;
-                pm.status = StatusId::Slp;
-                pm.status_turns = 3;
-                maybe_trigger_status_berry(ctx, &mut cur.state, actor_side, poke_idx, scratch);
-            } else {
-                cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
+                if mv.special_kind == MoveSpecialKind::Roost {
+                    cur.transient[actor_side].slots[actor_slot].roosted = true;
+                }
             }
-            return done_active(cur);
+            active.push(cur);
+            return StatusMoveOutcome::Handled {
+                active,
+                paused: Vec::new(),
+            };
         }
         MoveSpecialKind::Encore
         | MoveSpecialKind::Taunt
@@ -941,14 +995,14 @@ fn execute_disruption_move(
         )
     };
     let mut active = Vec::with_capacity(2);
-    if acc < 1.0 - EPS {
+    if acc < 1.0 {
         let mut miss = cur.clone();
-        miss.prob = cur.prob * (1.0 - acc);
+        miss.scale_probability(1.0 - acc);
         miss.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
         active.push(miss);
-        cur.prob *= acc;
+        cur.scale_probability(acc);
     }
-    if acc > EPS {
+    if acc > 0.0 {
         let will_move = cur
             .remaining_actions
             .iter()
@@ -1107,14 +1161,14 @@ fn execute_targeted_status_move(
     };
     let mut active = Vec::with_capacity(2);
     let mut paused = Vec::new();
-    if acc < 1.0 - EPS {
+    if acc < 1.0 {
         let mut miss = cur.clone();
-        miss.prob = cur.prob * (1.0 - acc);
+        miss.scale_probability(1.0 - acc);
         miss.state.sides[actor_side].pokemon[poke_idx].last_move_failed = true;
         active.push(miss);
-        cur.prob *= acc;
+        cur.scale_probability(acc);
     }
-    if acc <= EPS {
+    if acc <= 0.0 {
         return StatusMoveOutcome::Handled { active, paused };
     }
 
@@ -1162,7 +1216,7 @@ fn execute_targeted_status_move(
                 let p_sw = 1.0 / (bench.len() as f64);
                 for &bi in &bench {
                     let mut child = cur.clone();
-                    child.prob = cur.prob * p_sw;
+                    child.scale_probability(p_sw);
                     child
                         .remaining_actions
                         .retain(|ra| !(ra.side as usize == t_side && ra.slot as usize == t_slot));
@@ -1303,15 +1357,15 @@ fn execute_targeted_status_move(
             }
         }
         MoveSpecialKind::PainSplit => {
-            let avg = ((cur.state.sides[actor_side].pokemon[poke_idx].hp as u32
-                + cur.state.sides[t_side].pokemon[t_idx].hp as u32)
-                / 2)
-            .max(1) as u16;
-            cur.state.sides[actor_side].pokemon[poke_idx].hp = avg.min(atk_sp.max_hp);
-            cur.state.sides[actor_side].pokemon[poke_idx].hp_dist = None;
-            cur.state.sides[t_side].pokemon[t_idx].hp = avg.min(def_sp.max_hp);
-            cur.state.sides[t_side].pokemon[t_idx].hp_dist = None;
-            active.push(cur);
+            let users = expand_slot_hp(vec![cur], actor_side, poke_idx);
+            for mut branch in expand_slot_hp(users, t_side, t_idx) {
+                let sum = branch.state.sides[actor_side].pokemon[poke_idx].hp as u32
+                    + branch.state.sides[t_side].pokemon[t_idx].hp as u32;
+                let avg = (sum / 2).max(1) as u16;
+                branch.state.sides[actor_side].pokemon[poke_idx].hp = avg.min(atk_sp.max_hp);
+                branch.state.sides[t_side].pokemon[t_idx].hp = avg.min(def_sp.max_hp);
+                active.push(branch);
+            }
         }
         MoveSpecialKind::Soak => {
             cur.state.sides[t_side].pokemon[t_idx].types_override = [TypeId::Water, TypeId::None];

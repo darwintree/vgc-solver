@@ -7,6 +7,7 @@ export const PAYLOAD_SOLVE_RESULT = 6;
 
 const OPT_FLAG_WARM_START_ROOT = 1 << 0;
 const OPT_FLAG_LAZY_CELLS = 1 << 1;
+const OPT_FLAG_DISABLE_PRIOR = 1 << 2;
 const RESULT_FLAG_CONVERGED = 1 << 0;
 const RESULT_FLAG_EXACT = 1 << 1;
 
@@ -24,6 +25,7 @@ export interface NativeSolveOptions {
   maxNodes: number;
   warmStartRoot: boolean;
   lazyCells: boolean;
+  enablePrior?: boolean;
   selectionPolicy: SelectionPolicy;
   threads: number;
 }
@@ -48,6 +50,10 @@ export interface NativeSolveStats {
   boxSplits: number;
   equivCellsFilled: number;
   protectContractions: number;
+  /** Root rollout attempts, including attempts that exhaust their budget. */
+  gpuPriorCalls: number;
+  /** Wall time spent on the scheduling hint, included in searchMs. */
+  gpuPriorMs: number;
 }
 
 export interface NativeSolveResult {
@@ -90,6 +96,7 @@ export function encodeSolveOptions(opts: NativeSolveOptions): Buffer {
   let flags = 0;
   if (opts.warmStartRoot) flags |= OPT_FLAG_WARM_START_ROOT;
   if (opts.lazyCells) flags |= OPT_FLAG_LAZY_CELLS;
+  if (opts.enablePrior === false) flags |= OPT_FLAG_DISABLE_PRIOR;
   w.writeU8(flags);
   w.writeU8(policyIndex);
   w.writeU16(Math.min(opts.threads, 0xffff));
@@ -146,6 +153,8 @@ function readStats(r: BinReader): NativeSolveStats {
     boxSplits: Number(r.readU64()),
     equivCellsFilled: Number(r.readU64()),
     protectContractions: Number(r.readU64()),
+    gpuPriorCalls: Number(r.readU64()),
+    gpuPriorMs: r.readF64(),
   };
 }
 

@@ -58,7 +58,7 @@ fn group_has_outcomes(matrix: &NodeMatrix, i: usize, j: usize) -> bool {
     matrix
         .group_id(i, j)
         .map(|gid| matrix.group(gid))
-        .is_some_and(|g| g.outcomes.is_some() && g.remaining_probability <= EPSILON)
+        .is_some_and(|g| g.outcomes.is_some())
 }
 
 /// Keep independent security probes on odd workers to hedge a bad rollout.

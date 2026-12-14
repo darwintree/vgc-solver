@@ -49,3 +49,38 @@ test('bounded search certifies rectangular stochastic DAGs with shared successor
     }
   }
 });
+
+test('normalization preserves positive mass below an ulp of the total', () => {
+  const adapter = {
+    snapshotBattle: s => s, restoreBattle: s => s, stateKey: String, terminalUtility: () => null,
+    legalActions: () => ['play'],
+    enumerateTurn: () => ({outcomes: [
+      {probability: 1, utility: 1},
+      {probability: Number.MIN_VALUE, utility: 0},
+    ]}),
+  };
+  const result = new BoundedSolver({adapter, tolerance: 0}).solve('root');
+  assert.equal(result.lowerBound, 1 - 2 ** -53);
+  assert.equal(result.upperBound, 1);
+  assert.equal(result.converged, false);
+});
+
+test('rounded midpoint error covers both endpoints of a one-ulp interval', () => {
+  const lower = 0.25;
+  const upper = lower + 2 ** -54;
+  const adapter = {
+    snapshotBattle: s => s, restoreBattle: s => s, stateKey: String, terminalUtility: () => null,
+    legalActions: () => ['play'],
+    enumerateTurn: () => ({outcomes: [
+      {probability: 0.25, utility: lower},
+      {probability: 0.75, utility: upper},
+    ]}),
+  };
+  const result = new BoundedSolver({adapter, tolerance: 0}).solve('root');
+  assert.equal(result.lowerBound, lower);
+  assert.equal(result.upperBound, upper);
+  assert.equal(result.value, lower);
+  // The true value is lower + 3 * 2^-56, while half the width is 2^-55.
+  assert.ok(result.valueErrorBound >= 3 * 2 ** -56);
+  assert.equal(result.valueErrorBound, 2 ** -54);
+});

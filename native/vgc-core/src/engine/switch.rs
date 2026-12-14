@@ -141,7 +141,7 @@ pub fn trigger_entry_abilities_branching(
                 } else {
                     branch_opt.as_ref().unwrap().clone()
                 };
-                child.prob *= prob;
+                child.scale_probability(prob);
                 child.state.sides[side_idx].pokemon[poke_idx].ability_override_hash = ab_hash;
                 trigger_entry_abilities(ctx, &mut child, side_idx, poke_idx, scratch);
                 out.push(child);
@@ -429,6 +429,14 @@ pub fn perform_switch_in(
 ) -> Vec<WorkingBranch> {
     let mut next_batch = Vec::with_capacity(batch.len());
     let sp = &ctx.sides[side_idx].team[bench_index];
+    let batch = if batch
+        .iter()
+        .any(|b| b.state.sides[side_idx].healing_wish[slot])
+    {
+        crate::engine::branch::expand_slot_hp(batch, side_idx, bench_index)
+    } else {
+        batch
+    };
 
     for mut ab in batch {
         if let Some(meta) = switch_meta {

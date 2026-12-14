@@ -1,5 +1,6 @@
 use super::triggers::*;
 use super::*;
+use crate::engine::branch::{conditional_product, expand_slot_hp};
 
 struct HitContext<'a> {
     ctx: &'a StaticContext,
@@ -32,6 +33,35 @@ pub fn execute_single_hit_on_target(
 ) -> HitResult {
     let atk_sp = &ctx.sides[atk_side].team[atk_idx];
     let def_sp = &ctx.sides[target_side].team[target_idx];
+    // A distributed slot stores its minimum as a representative. Resolve
+    // exactly the variables read by the damage formula or a KO trigger.
+    let batch = if matches!(
+        mv.special_kind,
+        MoveSpecialKind::FinalGambit
+            | MoveSpecialKind::Endeavor
+            | MoveSpecialKind::HpScaledBp
+            | MoveSpecialKind::Flail
+    ) {
+        expand_slot_hp(batch, atk_side, atk_idx)
+    } else {
+        batch
+    };
+    let batch = if matches!(
+        mv.special_kind,
+        MoveSpecialKind::HalfHp
+            | MoveSpecialKind::Endeavor
+            | MoveSpecialKind::Brine
+            | MoveSpecialKind::HardPress
+            | MoveSpecialKind::CrushGrip
+    ) || batch.iter().any(|b| {
+        let p = &b.state.sides[target_side].pokemon[target_idx];
+        p.hp_dist.is_some()
+            && active_ability_spec_ctx(ctx, def_sp, p).has_flag(ability_flag::INNARDS_OUT)
+    }) {
+        expand_slot_hp(batch, target_side, target_idx)
+    } else {
+        batch
+    };
     let no_crit_move = mv.fixed_damage_kind != 0
         || matches!(
             mv.special_kind,
@@ -52,7 +82,9 @@ pub fn execute_single_hit_on_target(
         mv,
         opts,
         no_crit_move,
-        has_joint_coupling: mv.recoil_num > 0 || mv.drain_num > 0,
+        has_joint_coupling: mv.recoil_num > 0
+            || mv.drain_num > 0
+            || poke_reads_exact_damage(ctx, target_side, target_idx),
     };
 
     let mut any_hit_landed = false;
@@ -390,8 +422,8 @@ fn run_crit_and_damage(
     } else {
         let p_crit = 1.0 / (denom as f64);
         let mut crit_b = b.clone();
-        crit_b.prob = b.prob * p_crit;
-        b.prob *= 1.0 - p_crit;
+        crit_b.scale_probability(p_crit);
+        b.scale_probability(1.0 - p_crit);
         execute_damage_entry(
             hctx,
             b,
@@ -587,7 +619,7 @@ fn execute_damage_entry(
         }
         for (rem, pr) in grouped {
             let mut child = b.clone();
-            child.prob = b.prob * pr;
+            child.scale_probability(pr);
             child.state.sides[target_side].pokemon[target_idx].substitute_hp = rem;
             if opts.is_final_hit {
                 apply_final_hit_field_effects(&mut child, target_side, mv);
@@ -655,7 +687,7 @@ fn execute_damage_entry(
         );
     };
 
-    if can_survive_1 {
+    let b = if can_survive_1 {
         let sp = split_branch_by_threshold(
             b,
             target_side,
@@ -667,12 +699,15 @@ fn execute_damage_entry(
         if let Some(m) = sp.matched {
             apply_pre(m, true, true, scratch, all);
         }
-        if let Some(u) = sp.unmatched {
-            let above = hp_min(&u.state.sides[target_side].pokemon[target_idx]) > half_hp;
-            apply_pre(u, false, above, scratch, all);
-        }
-    } else if half_elig && hp_min(def_p) <= half_hp {
-        let sp = split_branch_by_hp_predicate(b, target_side, target_idx, scratch, |hp| hp > half_hp);
+        let Some(rest) = sp.unmatched else { return };
+        rest
+    } else {
+        b
+    };
+    let def_p = &b.state.sides[target_side].pokemon[target_idx];
+    if half_elig && hp_min(def_p) <= half_hp {
+        let sp =
+            split_branch_by_hp_predicate(b, target_side, target_idx, scratch, |hp| hp > half_hp);
         if let Some(m) = sp.matched {
             apply_pre(m, false, true, scratch, all);
         }
@@ -839,8 +874,16 @@ fn apply_damage_and_post(
                     };
                 }
                 let is_ko = new_hp == 0;
-                let key = (atk_delta, sash_used, is_ko, if def_reads { new_hp } else { 0 });
-                let pr = he.prob * roll_prob;
+                let key = (
+                    atk_delta,
+                    sash_used,
+                    is_ko,
+                    if def_reads { dealt } else { 0 },
+                );
+                let pr = conditional_product(he.prob, roll_prob, scratch);
+                if pr == 0.0 {
+                    continue;
+                }
                 let g = groups.entry(key).or_insert_with(|| JointGroup {
                     dealt,
                     prob: 0.0,
@@ -855,7 +898,7 @@ fn apply_damage_and_post(
         }
         for ((atk_delta, sash_used, is_ko, _), g) in groups {
             let mut child = pre_b.clone();
-            child.prob = pre_b.prob * g.prob;
+            child.scale_probability(g.prob);
             {
                 let dp = &mut child.state.sides[target_side].pokemon[target_idx];
                 if is_ko {
@@ -923,12 +966,12 @@ fn apply_damage_and_post(
                 normal_prob += roll_prob;
             }
         }
-        if normal_prob > EPS {
-            let mut child = if sash_prob > EPS {
+        if normal_prob > 0.0 {
+            let mut child = if sash_prob > 0.0 {
                 pre_b.clone()
             } else {
                 let mut c = pre_b;
-                c.prob *= normal_prob;
+                c.scale_probability(normal_prob);
                 let dp = &mut c.state.sides[target_side].pokemon[target_idx];
                 dp.times_attacked = dp.times_attacked.saturating_add(1);
                 set_normalized_hp_dist(dp, &normal_entries, scratch);
@@ -944,7 +987,7 @@ fn apply_damage_and_post(
                 finish_tb(c, scratch, all);
                 return;
             };
-            child.prob = pre_b.prob * normal_prob;
+            child.scale_probability(normal_prob);
             let dp = &mut child.state.sides[target_side].pokemon[target_idx];
             dp.times_attacked = dp.times_attacked.saturating_add(1);
             set_normalized_hp_dist(dp, &normal_entries, scratch);
@@ -959,9 +1002,9 @@ fn apply_damage_and_post(
             );
             finish_tb(child, scratch, all);
         }
-        if sash_prob > EPS {
+        if sash_prob > 0.0 {
             let mut child = pre_b;
-            child.prob *= sash_prob;
+            child.scale_probability(sash_prob);
             {
                 let dp = &mut child.state.sides[target_side].pokemon[target_idx];
                 dp.hp = 1;

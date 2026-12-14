@@ -14,6 +14,7 @@ import {
   stepBattle,
 } from '../src/engine';
 import {BoundedSolver} from '../src/bounded-solver';
+import type {BranchPolicy} from '../src/engine/types';
 import {
   leftoversThreeHKO,
   suckerPunchGame,
@@ -535,3 +536,46 @@ test('Outrage lockedmove multi-turn lifecycle matches Showdown exactly (T1, T2 2
   assert.ok(resFairy.totalVariationDistance < 1e-8);
 });
 
+function finalGambitTurn(tail: number, policy: BranchPolicy) {
+  const battle = new Battle({
+    formatid: toID('gen9customgame'), seed: FIXED_SEED,
+    p1: {name: 'P1', team: [
+      makeSet({species: 'Tauros', ability: 'Shell Armor', nature: 'Jolly', moves: ['Seismic Toss']}),
+    ]},
+    p2: {name: 'P2', team: [
+      makeSet({species: 'Staraptor', ability: 'Reckless', nature: 'Adamant', moves: ['Final Gambit']}),
+      makeSet({species: 'Blissey', ability: 'Natural Cure', nature: 'Calm', moves: ['Seismic Toss']}),
+    ]},
+  });
+  battle.makeChoices('team 1', 'team 12');
+  const ctx = compileContextFromBattle(battle);
+  const state = stateFromBattle(ctx, battle);
+  state.sides[0].pokemon[0].hp = 90;
+  const staraptor = state.sides[1].pokemon[0];
+  staraptor.hp = 60;
+  staraptor.hpDist = [{hp: 60, prob: tail}, {hp: 150, prob: 1 - tail}];
+  return stepBattle(ctx, state, parseShowdownCommand(ctx, state, 0, 'move 1'),
+    parseShowdownCommand(ctx, state, 1, 'move 1'), policy);
+}
+
+for (const tail of [2 ** -41, 2 ** -50]) {
+  test(`compact Final Gambit preserves a ${tail} HP tail after Seismic Toss`, () => {
+    for (const hpOutputMode of ['discrete', 'distributional'] as const) {
+      const step = finalGambitTurn(tail, {mode: 'certified', hpOutputMode});
+      assert.equal(step.complete, true);
+      assert.equal(step.remainingMass, 0);
+      const wins = step.outcomes.filter(o => o.state.phase.kind === 'ended' && o.state.phase.winner === 1);
+      assert.equal(wins.reduce((sum, o) => sum + o.probability, 0), 1 - tail);
+      assert.ok(step.outcomes.some(o => o.probability === tail && o.state.sides[0].pokemon[0].hp === 80));
+    }
+  });
+}
+
+test('compute mode samples one Final Gambit HP outcome with the supplied RNG', () => {
+  for (const [draw, hp] of [[0.125, 80], [0.5, 0]]) {
+    const step = finalGambitTurn(0.25, {mode: 'compute', rng: () => draw});
+    assert.equal(step.outcomes.length, 1);
+    assert.equal(step.outcomes[0].probability, 1);
+    assert.equal(step.outcomes[0].state.sides[0].pokemon[0].hp, hp);
+  }
+});

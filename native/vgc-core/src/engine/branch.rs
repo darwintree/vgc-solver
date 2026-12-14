@@ -30,7 +30,36 @@ pub struct WorkingBranch {
     pub remaining_actions: SmallVec<[PendingQueuedAction; 4]>,
 }
 
+/// Keep a positive upper bound for an underflowed branch until retain_mass
+/// transfers it to the unknown tail. A genuinely impossible event stays zero.
+#[inline]
+pub(crate) fn probability_product(p: f64, factor: f64) -> f64 {
+    let product = p * factor;
+    if product == 0.0 && p > 0.0 && factor > 0.0 {
+        f64::from_bits(1)
+    } else {
+        product
+    }
+}
+
+/// A conditional weight can be folded back into another distribution
+/// before absolute branch pruning. Charge any lost product here instead.
+/// An upper bound on conditional mass also bounds its absolute contribution.
+#[inline]
+pub(crate) fn conditional_product(p: f64, factor: f64, scratch: &mut TurnScratch) -> f64 {
+    let product = p * factor;
+    if product == 0.0 && p > 0.0 && factor > 0.0 {
+        add_unknown_mass(&mut scratch.discarded_mass, f64::from_bits(1));
+    }
+    product
+}
+
 impl WorkingBranch {
+    #[inline]
+    pub(crate) fn scale_probability(&mut self, factor: f64) {
+        self.prob = probability_product(self.prob, factor);
+    }
+
     #[inline]
     pub fn from_root(state: PersistentState, prob: f64) -> Self {
         Self {
@@ -110,7 +139,7 @@ pub fn set_normalized_hp_dist(
     }
     if entries.len() == 1 {
         let e0 = entries[0];
-        set_hp_det(p, if e0.prob <= EPS { 0 } else { e0.hp });
+        set_hp_det(p, if e0.prob <= 0.0 { 0 } else { e0.hp });
         return;
     }
 
@@ -120,7 +149,7 @@ pub fn set_normalized_hp_dist(
     let mut overflow = false;
 
     for &e in entries {
-        if e.prob <= EPS {
+        if e.prob <= 0.0 {
             continue;
         }
         let hp_idx = e.hp as usize;
@@ -137,7 +166,7 @@ pub fn set_normalized_hp_dist(
 
     if !overflow {
         let count = scratch.hp_dense_idx.len();
-        if count == 0 || total <= EPS {
+        if count == 0 || total <= 0.0 {
             for &hp in &scratch.hp_dense_idx {
                 dense[hp as usize] = 0.0;
             }
@@ -153,10 +182,9 @@ pub fn set_normalized_hp_dist(
             return;
         }
         scratch.hp_dense_idx.sort_unstable();
-        let inv_total = 1.0 / total;
         let mut dist = HpDist::with_capacity(count);
         for &hp in &scratch.hp_dense_idx {
-            let prob = dense[hp as usize] * inv_total;
+            let prob = dense[hp as usize] / total;
             dense[hp as usize] = 0.0;
             dist.push(HpEntry { hp, prob });
         }
@@ -174,12 +202,12 @@ pub fn set_normalized_hp_dist(
     let mut by_hp: FxHashMap<u16, f64> = FxHashMap::default();
     total = 0.0;
     for &e in entries {
-        if e.prob > EPS {
+        if e.prob > 0.0 {
             *by_hp.entry(e.hp).or_insert(0.0) += e.prob;
             total += e.prob;
         }
     }
-    if by_hp.is_empty() || total <= EPS {
+    if by_hp.is_empty() || total <= 0.0 {
         set_hp_det(p, 0);
         return;
     }
@@ -189,12 +217,11 @@ pub fn set_normalized_hp_dist(
         set_hp_det(p, sorted[0].0);
         return;
     }
-    let inv_total = 1.0 / total;
     let mut dist = HpDist::with_capacity(sorted.len());
     for (hp, prob) in sorted {
         dist.push(HpEntry {
             hp,
-            prob: prob * inv_total,
+            prob: prob / total,
         });
     }
     p.hp = dist[0].hp;
@@ -215,6 +242,10 @@ pub fn apply_damage_rolls_to_hp(
         Some(ref dist) => {
             for &e in dist.iter() {
                 let ep = e.prob * ROLL_PROB;
+                if ep == 0.0 && e.prob > 0.0 {
+                    add_unknown_mass(&mut scratch.discarded_mass, e.prob);
+                    continue;
+                }
                 for &dmg in rolls {
                     buf.push(HpEntry {
                         hp: e.hp.saturating_sub(dmg).max(min_hp),
@@ -334,7 +365,7 @@ pub fn split_branch_by_hp_predicate<F: Fn(u16) -> bool>(
     }
 
     let mut b_yes = branch.clone();
-    b_yes.prob = branch.prob * yes_prob;
+    b_yes.scale_probability(yes_prob);
     set_normalized_hp_dist(
         &mut b_yes.state.sides[side_idx].pokemon[poke_idx],
         &yes,
@@ -342,7 +373,7 @@ pub fn split_branch_by_hp_predicate<F: Fn(u16) -> bool>(
     );
 
     let mut b_no = branch;
-    b_no.prob *= no_prob;
+    b_no.scale_probability(no_prob);
     set_normalized_hp_dist(
         &mut b_no.state.sides[side_idx].pokemon[poke_idx],
         &no,
@@ -390,42 +421,51 @@ pub fn split_branch_by_threshold(
     }
 }
 
+/// Materialize only the HP variable observed by an exact-value effect.
+pub(crate) fn expand_slot_hp(
+    current: Vec<WorkingBranch>,
+    s: usize,
+    i: usize,
+) -> Vec<WorkingBranch> {
+    if !current
+        .iter()
+        .any(|b| b.state.sides[s].pokemon[i].hp_dist.is_some())
+    {
+        return current;
+    }
+    let mut next = Vec::with_capacity(current.len() * 4);
+    for mut item in current {
+        let Some(dist) = item.state.sides[s].pokemon[i].hp_dist.take() else {
+            next.push(item);
+            continue;
+        };
+        let Some((&last, rest)) = dist.split_last() else {
+            continue;
+        };
+        for &e in rest {
+            let mut cloned = item.clone();
+            let pk = &mut cloned.state.sides[s].pokemon[i];
+            pk.hp = e.hp;
+            pk.fainted = e.hp == 0;
+            cloned.scale_probability(e.prob);
+            next.push(cloned);
+        }
+        let pk = &mut item.state.sides[s].pokemon[i];
+        pk.hp = last.hp;
+        pk.fainted = last.hp == 0;
+        item.scale_probability(last.prob);
+        next.push(item);
+    }
+    next
+}
+
 /// Collapses all `HpDist`s in a `WorkingBranch` into discrete branches.
 pub fn expand_branch_hp_dists(branch: WorkingBranch) -> Vec<WorkingBranch> {
     let mut current = vec![branch];
     for s in 0..2 {
         let team_len = current[0].state.sides[s].pokemon.len();
         for i in 0..team_len {
-            if !current
-                .iter()
-                .any(|b| b.state.sides[s].pokemon[i].hp_dist.is_some())
-            {
-                continue;
-            }
-            let mut next = Vec::with_capacity(current.len() * 4);
-            for mut item in current {
-                let Some(dist) = item.state.sides[s].pokemon[i].hp_dist.take() else {
-                    next.push(item);
-                    continue;
-                };
-                let Some((&last, rest)) = dist.split_last() else {
-                    continue;
-                };
-                for &e in rest {
-                    let mut cloned = item.clone();
-                    let pk = &mut cloned.state.sides[s].pokemon[i];
-                    pk.hp = e.hp;
-                    pk.fainted = e.hp == 0;
-                    cloned.prob = item.prob * e.prob;
-                    next.push(cloned);
-                }
-                let pk = &mut item.state.sides[s].pokemon[i];
-                pk.hp = last.hp;
-                pk.fainted = last.hp == 0;
-                item.prob *= last.prob;
-                next.push(item);
-            }
-            current = next;
+            current = expand_slot_hp(current, s, i);
         }
     }
     current
@@ -470,7 +510,7 @@ fn build_mid_turn_key_into(
     }
     let mut remaining = b.remaining_actions.clone();
     for a in &mut remaining {
-        a.priority = 0;
+        // Gale Wings priority is fixed before the first move and can differ by HP.
         a.speed = 0;
     }
     (trans, remaining)
@@ -532,6 +572,13 @@ fn pair_hp_diff(a: &WorkingBranch, b: &WorkingBranch) -> Option<Option<(usize, u
 }
 
 #[inline]
+fn same_hp(a: &WorkingBranch, b: &WorkingBranch, (s, i): (usize, usize)) -> bool {
+    let x = &a.state.sides[s].pokemon[i];
+    let y = &b.state.sides[s].pokemon[i];
+    x.fainted == y.fainted && x.hp == y.hp && x.hp_dist == y.hp_dist
+}
+
+#[inline]
 fn hash_poke_hp(p: &PokemonState) -> u64 {
     let mut h = FxHasher::default();
     p.fainted.hash(&mut h);
@@ -569,7 +616,7 @@ fn fold_slot_hp_indices(
                 for &e in dist.iter() {
                     merged.push(HpEntry {
                         hp: e.hp,
-                        prob: e.prob * w,
+                        prob: conditional_product(e.prob, w, scratch),
                     });
                 }
             }
@@ -581,6 +628,34 @@ fn fold_slot_hp_indices(
     set_normalized_hp_dist(&mut branches[rep].state.sides[s].pokemon[idx], &merged, scratch);
 }
 
+/// FastTwoSum for nonnegative probabilities. Round up only if the sum
+/// lost mass, including when one contribution is below the other's ulp.
+pub(crate) fn add_unknown_mass(total: &mut f64, p: f64) {
+    let (large, small) = if *total >= p {
+        (*total, p)
+    } else {
+        (p, *total)
+    };
+    let sum = large + small;
+    *total = if sum - large < small {
+        sum.next_up()
+    } else {
+        sum
+    };
+}
+
+// Only prune absolute branch probabilities. HP entries are conditional
+// weights and must survive normalization until their branch is known.
+fn retain_mass(prob: f64, discarded: &mut f64) -> bool {
+    if prob > EPS {
+        return true;
+    }
+    if prob > 0.0 {
+        add_unknown_mass(discarded, prob);
+    }
+    false
+}
+
 /// Merges identical mid-turn `WorkingBranch`es in place using scratch-pooled
 /// base-key bucketing, 2-branch exact + single-slot HP folding, and stack HP signatures.
 pub fn merge_active_branches(
@@ -588,22 +663,11 @@ pub fn merge_active_branches(
     mut branches: Vec<WorkingBranch>,
     scratch: &mut TurnScratch,
 ) -> Vec<WorkingBranch> {
+    branches.retain(|b| retain_mass(b.prob, &mut scratch.discarded_mass));
     if branches.len() <= 1 {
-        branches.retain(|b| b.prob > EPS);
         return branches;
     }
     if branches.len() == 2 {
-        if branches[0].prob <= EPS {
-            branches.remove(0);
-            if branches[0].prob <= EPS {
-                branches.clear();
-            }
-            return branches;
-        }
-        if branches[1].prob <= EPS {
-            branches.pop();
-            return branches;
-        }
         if !matches!(pair_hp_diff(&branches[0], &branches[1]), Some(None)) {
             return branches;
         }
@@ -627,9 +691,6 @@ pub fn merge_active_branches(
     let mut buckets: SmallVec<[SmallVec<[usize; 4]>; 8]> = SmallVec::new();
 
     for (bi, b) in branches.iter().enumerate() {
-        if b.prob <= EPS {
-            continue;
-        }
         if keys_used == scratch.merge.keys.len() {
             scratch.merge.keys.push((
                 0,
@@ -720,12 +781,10 @@ pub fn merge_active_branches(
         }
         if bucket.len() == 2 {
             let (i0, i1) = (bucket[0], bucket[1]);
-            let sig0 = active_hp_sig(&branches[i0], &active_list);
-            let sig1 = active_hp_sig(&branches[i1], &active_list);
             let mut diff_count = 0usize;
             let mut diff_slot = (0usize, 0usize);
-            for (k, &(s, idx)) in active_list.iter().enumerate() {
-                if sig0[k] != sig1[k] {
+            for &(s, idx) in &active_list {
+                if !same_hp(&branches[i0], &branches[i1], (s, idx)) {
                     diff_count += 1;
                     diff_slot = (s, idx);
                 }
@@ -752,7 +811,11 @@ pub fn merge_active_branches(
         let mut items: SmallVec<[usize; 8]> = SmallVec::with_capacity(bucket.len());
         for bi in bucket {
             let hp_sig = active_hp_sig(&branches[bi], &active_list);
-            if let Some(&rep) = scratch.merge.exact_map.get(&hp_sig) {
+            if let Some(&rep) = scratch.merge.exact_map.get(&hp_sig).filter(|&&r| {
+                active_list
+                    .iter()
+                    .all(|&slot| same_hp(&branches[r], &branches[bi], slot))
+            }) {
                 branches[rep].prob += branches[bi].prob;
             } else {
                 scratch.merge.exact_map.insert(hp_sig, bi);
@@ -784,8 +847,16 @@ pub fn merge_active_branches(
             let groups: SmallVec<[SmallVec<[usize; 4]>; 8]> =
                 scratch.merge.group_map.drain().map(|(_, g)| g).collect();
             for g in groups {
-                if g.len() == 1 {
-                    next_items.push(g[0]);
+                // Signatures only index candidates. Folding one slot requires
+                // identical distributions on every other active slot.
+                if g.len() == 1
+                    || !g[1..].iter().all(|&bi| {
+                        active_list.iter().all(|&slot| {
+                            slot == (s, idx) || same_hp(&branches[g[0]], &branches[bi], slot)
+                        })
+                    })
+                {
+                    next_items.extend(g);
                 } else {
                     fold_slot_hp_indices(&mut branches, &g, s, idx, scratch);
                     next_items.push(g[0]);
@@ -834,12 +905,12 @@ pub fn expand_state_hp_dists(state: PersistentState, prob: f64) -> Vec<(Persiste
                     let pk = &mut out_st.sides[s].pokemon[i];
                     pk.hp = e.hp;
                     pk.fainted = e.hp == 0;
-                    next.push((out_st, p * e.prob));
+                    next.push((out_st, probability_product(p, e.prob)));
                 }
                 let pk = &mut st.sides[s].pokemon[i];
                 pk.hp = last.hp;
                 pk.fainted = last.hp == 0;
-                next.push((st, p * last.prob));
+                next.push((st, probability_product(p, last.prob)));
             }
             current = next;
         }
@@ -851,24 +922,21 @@ pub fn expand_state_hp_dists(state: PersistentState, prob: f64) -> Vec<(Persiste
 /// returned `StepOutcome.state` for multi-turn chaining), and attaches `terminal_utility`.
 pub fn finalize_outcomes(
     ctx: &StaticContext,
-    branches: Vec<WorkingBranch>,
-    remaining_mass: f64,
+    mut branches: Vec<WorkingBranch>,
+    mut remaining_mass: f64,
     branches_evaluated: u32,
 ) -> StepResult {
+    branches.retain(|b| retain_mass(b.prob, &mut remaining_mass));
     let mut outcomes: Vec<StepOutcome> = Vec::with_capacity(branches.len() * 4);
     // Fast single-branch path when no HP duplicates can exist across branches:
     // expand_state_hp_dists produces strictly distinct HP entries per single branch!
     if branches.len() == 1 {
         let b = branches.into_iter().next().unwrap();
-        if b.prob > EPS {
-            for (st, p) in expand_state_hp_dists(b.state, b.prob) {
-                if p <= EPS {
-                    continue;
-                }
-                let term = terminal_utility(&st);
+        for (st, p) in expand_state_hp_dists(b.state, b.prob) {
+            if retain_mass(p, &mut remaining_mass) {
                 outcomes.push(StepOutcome {
                     prob: p,
-                    terminal: term,
+                    terminal: terminal_utility(&st),
                     state: st,
                 });
             }
@@ -886,14 +954,11 @@ pub fn finalize_outcomes(
     let mut canon_keys: Vec<PersistentState> = Vec::with_capacity(branches.len() * 4);
 
     for b in branches {
-        if b.prob <= EPS {
-            continue;
-        }
         // Check if this branch only varies by single-pokemon HP dist (fast canonicalization!)
         let mut base_key = b.state.clone();
         base_key.canonicalize_in_place(ctx);
         for (st, p) in expand_state_hp_dists(b.state, b.prob) {
-            if p <= EPS {
+            if !retain_mass(p, &mut remaining_mass) {
                 continue;
             }
             // Update only HP/fainted/ended on base_key without re-running full canonicalize_in_place
@@ -962,9 +1027,10 @@ pub fn finalize_outcomes(
 pub fn finalize_outcomes_dist(
     ctx: &StaticContext,
     mut branches: Vec<WorkingBranch>,
-    remaining_mass: f64,
+    mut remaining_mass: f64,
     branches_evaluated: u32,
 ) -> StepResult {
+    branches.retain(|b| retain_mass(b.prob, &mut remaining_mass));
     if branches.is_empty() {
         return StepResult {
             outcomes: Vec::new(),
@@ -975,19 +1041,15 @@ pub fn finalize_outcomes_dist(
     }
     if branches.len() == 1 {
         let mut b = branches.pop().unwrap();
-        let outcomes = if b.prob > EPS {
-            let term = terminal_utility(&b.state);
-            if !matches!(b.state.phase, BattlePhase::Ended { .. }) {
-                b.state.canonicalize_in_place(ctx);
-            }
-            vec![StepOutcome {
-                prob: b.prob,
-                terminal: term,
-                state: b.state,
-            }]
-        } else {
-            Vec::new()
-        };
+        let term = terminal_utility(&b.state);
+        if !matches!(b.state.phase, BattlePhase::Ended { .. }) {
+            b.state.canonicalize_in_place(ctx);
+        }
+        let outcomes = vec![StepOutcome {
+            prob: b.prob,
+            terminal: term,
+            state: b.state,
+        }];
         return StepResult {
             outcomes,
             remaining_mass,
@@ -999,48 +1061,6 @@ pub fn finalize_outcomes_dist(
         let mut b1 = branches.pop().unwrap();
         let mut b0 = branches.pop().unwrap();
         let mut outcomes = Vec::with_capacity(2);
-        if b0.prob <= EPS && b1.prob <= EPS {
-            return StepResult {
-                outcomes,
-                remaining_mass,
-                branches_evaluated,
-                obs: ActionObservation::all_observed(),
-            };
-        }
-        if b0.prob <= EPS {
-            let term = terminal_utility(&b1.state);
-            if !matches!(b1.state.phase, BattlePhase::Ended { .. }) {
-                b1.state.canonicalize_in_place(ctx);
-            }
-            outcomes.push(StepOutcome {
-                prob: b1.prob,
-                terminal: term,
-                state: b1.state,
-            });
-            return StepResult {
-                outcomes,
-                remaining_mass,
-                branches_evaluated,
-                obs: ActionObservation::all_observed(),
-            };
-        }
-        if b1.prob <= EPS {
-            let term = terminal_utility(&b0.state);
-            if !matches!(b0.state.phase, BattlePhase::Ended { .. }) {
-                b0.state.canonicalize_in_place(ctx);
-            }
-            outcomes.push(StepOutcome {
-                prob: b0.prob,
-                terminal: term,
-                state: b0.state,
-            });
-            return StepResult {
-                outcomes,
-                remaining_mass,
-                branches_evaluated,
-                obs: ActionObservation::all_observed(),
-            };
-        }
         let same = match (b0.state.phase.clone(), b1.state.phase.clone()) {
             (BattlePhase::Ended { winner: w0 }, BattlePhase::Ended { winner: w1 }) => w0 == w1,
             (BattlePhase::Ended { .. }, _) => {
@@ -1093,9 +1113,6 @@ pub fn finalize_outcomes_dist(
     let mut ended_slots: [Option<usize>; 3] = [None; 3];
 
     for mut b in branches {
-        if b.prob <= EPS {
-            continue;
-        }
         if let BattlePhase::Ended { winner } = b.state.phase {
             let slot = (winner + 1).clamp(0, 2) as usize;
             if let Some(pos) = ended_slots[slot] {

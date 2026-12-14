@@ -6,6 +6,7 @@ use smallvec::SmallVec;
 use std::sync::Arc;
 
 use crate::context::StaticContext;
+use crate::engine::branch::probability_product;
 use crate::state::{HpEntry, PersistentState};
 
 use super::analyzer::AxisMonoMode;
@@ -67,7 +68,7 @@ fn emit_axis_slice(
         ctx,
         parent_fainted,
         base,
-        probability * (sub_prob / total),
+        probability_product(probability, sub_prob / total),
         next,
     ));
 }
@@ -323,7 +324,7 @@ impl MonotoneBoxData {
                     );
                 }
                 cur_axes[ax_idx].entries = SmallVec::from_slice(&[peel_entry]);
-                cur_prob *= peel_entry.prob / total;
+                cur_prob = probability_product(cur_prob, peel_entry.prob / total);
             } else {
                 let med_idx = len / 2;
                 let med_entry = target.entries[med_idx];
@@ -342,12 +343,12 @@ impl MonotoneBoxData {
                         ctx,
                         parent_fainted,
                         base,
-                        cur_prob * (rem_sum / total),
+                        probability_product(cur_prob, rem_sum / total),
                         rem_axes,
                     ));
                 }
                 cur_axes[ax_idx].entries = SmallVec::from_slice(&[med_entry]);
-                cur_prob *= med_entry.prob / total;
+                cur_prob = probability_product(cur_prob, med_entry.prob / total);
             }
         }
         if cur_prob > 0.0 {
@@ -519,7 +520,7 @@ impl MonotoneBoxData {
                 ctx,
                 parent_fainted,
                 base,
-                probability * (rem_sum / total),
+                probability_product(probability, rem_sum / total),
                 rem_axes,
             ));
         }

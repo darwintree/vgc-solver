@@ -166,6 +166,8 @@ export interface BoundedOptions extends SolverOptions {
   maxNodes?: number;
   warmStartRoot?: boolean;
   lazyCells?: boolean;
+  /** Allow root scheduling hints on eligible positions (default true). */
+  enablePrior?: boolean;
   selectionPolicy?: 'auto' | 'security' | 'joint';
   engine?: 'auto' | 'compact' | 'showdown' | 'native';
   /** Worker threads passed to the native solver (positive integer, default 1). */
@@ -264,6 +266,7 @@ export interface CellCoord {
 }
 
 export interface BoundedCell {
+  weights?: import('../analysis/certificate-math').TransitionWeights;
   cursor?: BoundedTransitionCursor | null;
   remainingProbability?: number;
   outcomes: BoundedOutcome[] | null;

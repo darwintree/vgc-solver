@@ -28,7 +28,7 @@ import type {
 } from '../engine/types';
 
 export const ABI_MAGIC = Buffer.from('VGCN', 'ascii');
-export const ABI_VERSION = 1;
+export const ABI_VERSION = 2;
 export const PAYLOAD_STATIC_CONTEXT = 1;
 export const PAYLOAD_PERSISTENT_STATE = 2;
 export const PAYLOAD_SIDE_ACTION = 3;

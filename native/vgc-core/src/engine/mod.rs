@@ -40,7 +40,8 @@ pub struct StepOutcome {
     pub state: PersistentState,
 }
 
-/// Complete result returned by `step_battle`.
+/// Outcomes keep their absolute weights. Any discarded probability is
+/// unknown and contributes [-remaining_mass, +remaining_mass] to utility.
 #[derive(Debug, Clone)]
 pub struct StepResult {
     pub outcomes: Vec<StepOutcome>,

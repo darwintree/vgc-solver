@@ -107,9 +107,8 @@ pub(crate) fn can_expand_cell(
     let Some(outcomes) = group.outcomes.as_ref() else {
         return true;
     };
-    if group.remaining_probability > EPSILON {
-        return true;
-    }
+    // Native turns are single-pass. Discarded mass widens the certificate
+    // but only retained successors can be refined after publication.
     for outcome in outcomes {
         if outcome.utility.is_some() {
             continue;

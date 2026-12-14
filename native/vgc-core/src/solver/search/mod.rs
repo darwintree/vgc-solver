@@ -36,6 +36,8 @@ pub struct BoundedSolveOptions {
     pub max_nodes: usize,
     pub warm_start_root: bool,
     pub lazy_cells: bool,
+    /// Allow the root rollout to guide frontier ordering.
+    pub enable_prior: bool,
     pub selection_policy: SelectionPolicy,
     pub threads: usize,
 }
@@ -48,6 +50,7 @@ impl Default for BoundedSolveOptions {
             max_nodes: 500_000,
             warm_start_root: true,
             lazy_cells: true,
+            enable_prior: true,
             selection_policy: SelectionPolicy::Auto,
             threads: 1,
         }
@@ -341,37 +344,54 @@ impl SharedSolver {
             .map(|(lo, hi)| (lo + hi) / 2.0)
             .collect::<Vec<f64>>();
 
-        let p1_strategy = match lower_solution {
-            Some(solution) => solution.p1,
-            None if m > 0 && n > 0 && lower_matrix.len() == m * n => {
-                let mut scratch = MatrixScratch::new();
-                let hints = FastSolveHints::default();
-                solve_matrix_fast(&payoff_matrix, m, n, hints, &mut scratch)
-                    .map(|solution| solution.p1)
-                    .unwrap_or_else(|_| vec![0.0; m])
+        let solve = |matrix: &[f64]| {
+            if m == 0 || n == 0 || matrix.len() != m * n {
+                return None;
             }
-            None => Vec::new(),
+            solve_matrix_fast(
+                matrix,
+                m,
+                n,
+                FastSolveHints::default(),
+                &mut MatrixScratch::new(),
+            )
+            .ok()
         };
-        let p2_strategy = match upper_solution {
-            Some(solution) => solution.p2,
-            None if m > 0 && n > 0 && upper_matrix.len() == m * n => {
-                let mut scratch = MatrixScratch::new();
-                let hints = FastSolveHints::default();
-                solve_matrix_fast(&payoff_matrix, m, n, hints, &mut scratch)
-                    .map(|solution| solution.p2)
-                    .unwrap_or_else(|_| vec![1.0 / n as f64; n])
-            }
-            None => Vec::new(),
-        };
+        let p1_strategy = distribution(
+            lower_solution
+                .or_else(|| solve(&lower_matrix))
+                .map(|s| s.p1),
+            m,
+        );
+        let p2_strategy = distribution(
+            upper_solution
+                .or_else(|| solve(&upper_matrix))
+                .map(|s| s.p2),
+            n,
+        );
 
         let width = (bound.upper - bound.lower).max(0.0);
+        let value = (bound.lower + bound.upper) / 2.0;
+        // FastTwoSum detects a downward-rounded distance from the actual
+        // midpoint. Keep representable distances (including zero) exact.
+        let distance = |mut a: f64, mut b: f64| {
+            if a.abs() < b.abs() {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let sum = a + b;
+            if sum - a < b {
+                sum.next_up()
+            } else {
+                sum
+            }
+        };
         let stop_reason = self.stop_reason();
         let converged = width <= self.options.tolerance;
         BoundedSolveResult {
-            value: (bound.lower + bound.upper) / 2.0,
+            value,
             lower_bound: bound.lower,
             upper_bound: bound.upper,
-            value_error_bound: width / 2.0,
+            value_error_bound: distance(value, -bound.lower).max(distance(bound.upper, -value)),
             converged,
             exact: bound.exact_certified && width <= 1e-8,
             stop_reason: if converged { None } else { stop_reason },
@@ -411,6 +431,26 @@ impl SharedSolver {
             ),
         }
     }
+}
+
+fn distribution(candidate: Option<Vec<f64>>, size: usize) -> Vec<f64> {
+    if size == 0 {
+        return Vec::new();
+    }
+    if let Some(mut weights) = candidate {
+        let total: f64 = weights.iter().sum();
+        if weights.len() == size
+            && total.is_finite()
+            && total > 0.0
+            && weights.iter().all(|&p| p >= 0.0)
+        {
+            for p in &mut weights {
+                *p /= total;
+            }
+            return weights;
+        }
+    }
+    vec![1.0 / size as f64; size]
 }
 
 pub(crate) fn frontier_config(solver: &SharedSolver) -> FrontierConfig {

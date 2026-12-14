@@ -461,3 +461,4 @@ fn pure_chain_backup_has_zero_width_drift_past_ten_plies() {
 mod certificates;
 mod lazy;
 mod switches;
+mod probability;

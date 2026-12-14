@@ -841,7 +841,13 @@ test('getOrderingPrior accelerates large-matrix frontier discovery and stays los
   const guided = new BoundedSolver({adapter: makeAdapter('accurate'), tolerance: 0.01}).solve('root');
   const adversarial = new BoundedSolver({adapter: makeAdapter('adversarial'), tolerance: 0.01}).solve('root');
 
-  for (const res of [baseline, guided, adversarial]) {
+  const disabled = new BoundedSolver({
+    adapter: makeAdapter('accurate'), enablePrior: false, tolerance: 0.01,
+  }).solve('root');
+  assert.equal(disabled.stats.gpuPriorCalls, 0);
+  assert.equal(disabled.stats.gpuPriorMs, 0);
+  assert.equal(disabled.stats.expandedCells, baseline.stats.expandedCells);
+  for (const res of [baseline, guided, adversarial, disabled]) {
     assert.equal(res.converged, true);
     assert.ok(res.lowerBound <= 1 + 1e-9 && res.upperBound >= 1 - 1e-9, `bounds=[${res.lowerBound},${res.upperBound}]`);
     assert.ok(Math.abs(res.value - 1) <= 0.01);

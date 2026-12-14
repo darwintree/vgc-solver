@@ -1210,3 +1210,43 @@ mod m2a {
         assert_eq!(actions[2], ally_attack);
     }
 }
+
+#[test]
+fn tiny_branches_and_discrete_hp_tails_accumulate_once() {
+    use crate::engine::branch::{finalize_outcomes_dist, EPS};
+    use crate::state::HpEntry;
+
+    let p = make_poke(
+        b"test",
+        [TypeId::Normal, TypeId::None],
+        100,
+        50,
+        empty_ability(),
+        empty_item(),
+        vec![],
+    );
+    let ctx = make_ctx(GameType::Singles, vec![p.clone()], vec![p]);
+    let branch = |prob| WorkingBranch::from_root(make_state(&ctx), prob);
+    let mut scratch = TurnScratch::new();
+    let tail = EPS / 2.;
+    for count in 1..=3 {
+        let batch = vec![branch(tail); count];
+        assert!(merge_active_branches(&ctx, batch, &mut scratch).is_empty());
+        for finish in [finalize_outcomes, finalize_outcomes_dist] {
+            let result = finish(&ctx, vec![branch(EPS); count], scratch.discarded_mass, 1);
+            assert!(result.outcomes.is_empty());
+            assert!((result.remaining_mass - (tail + EPS) * count as f64).abs() < 1e-26);
+        }
+        scratch.clear();
+    }
+    let sub_ulp = finalize_outcomes(&ctx, vec![branch(1e-40)], tail, 1);
+    assert_eq!(sub_ulp.remaining_mass, tail.next_up());
+    let mut hp = branch(0.5);
+    hp.state.sides[0].pokemon[0].hp_dist = Some(Box::new(smallvec::smallvec![
+        HpEntry { hp: 99, prob: EPS },
+        HpEntry { hp: 100, prob: 1. - EPS },
+    ]));
+    for branches in [vec![hp.clone()], vec![hp, branch(0.5)]] {
+        assert_eq!(finalize_outcomes(&ctx, branches, 0., 1).remaining_mass, tail);
+    }
+}

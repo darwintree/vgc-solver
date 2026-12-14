@@ -34,7 +34,13 @@ pub(super) fn resolve_forced_switches(
                     step.branches_evaluated = step
                         .branches_evaluated
                         .saturating_add(sw.branches_evaluated);
-                    step.remaining_mass += parent.prob * sw.remaining_mass;
+                    if sw.remaining_mass > 0.0 {
+                        // Enclose the scaled unknown mass with one outward rounding.
+                        step.remaining_mass = parent
+                            .prob
+                            .mul_add(sw.remaining_mass, step.remaining_mass)
+                            .next_up();
+                    }
                     for mut child in sw.outcomes {
                         child.prob *= parent.prob;
                         next.push(child);

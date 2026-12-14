@@ -515,3 +515,89 @@ fn complete_cross_is_reproducible_across_worker_counts() {
     assert_eq!(single, estimate(4));
     assert!(position.estimate(2, Instant::now()).is_none());
 }
+
+#[test]
+fn disabled_prior_skips_rollout_on_eligible_doubles_root() {
+    let mut ctx = large_position();
+    ctx.game_type = GameType::Doubles;
+    ctx.active_count = 2;
+    let state = make_state(&ctx);
+    let mut opts = options(3, 0.04);
+    opts.enable_prior = false;
+    let result = solve_bounded(ctx, state, opts);
+    assert!(result.payoff_matrix.len() >= 4096);
+    assert_eq!(result.stats.gpu_prior_calls, 0);
+    assert_eq!(result.stats.gpu_prior_ms, 0.0);
+}
+
+#[test]
+fn root_strategies_secure_their_respective_endpoints() {
+    let mut ctx = large_position();
+    for side in &mut ctx.sides {
+        side.team.truncate(1);
+        side.team[0].moves.truncate(2);
+    }
+    let state = make_state(&ctx);
+    let (solver, root, _) = prepare(ctx, state, options(100, 0.04));
+    let id = ops::intern_state(&solver, root, &mut BackupScratch::new()).unwrap();
+    ops::initialize_node(&solver, id);
+    let lock = solver.arena.get(id).matrix.get().unwrap();
+    {
+        let mut matrix = lock.write().unwrap();
+        assert_eq!((matrix.m, matrix.n), (2, 2));
+        matrix.lower_matrix = vec![0., 0., -0.99, -0.1];
+        matrix.upper_matrix = vec![0., 0., 1., 0.7];
+    }
+    let result = solver.build_result(0., 0.);
+    assert_eq!(result.p1_strategy, [1., 0.]);
+    assert_eq!(result.p2_strategy, [0., 1.]);
+
+    // Exercise LP validation failure on both sides.
+    {
+        let mut matrix = lock.write().unwrap();
+        matrix.lower_matrix[0] = f64::NAN;
+        matrix.upper_matrix[0] = f64::NAN;
+    }
+    let result = solver.build_result(0., 0.);
+    assert_eq!(result.p1_strategy, [0.5, 0.5]);
+    assert_eq!(result.p2_strategy, [0.5, 0.5]);
+}
+
+#[test]
+fn tiny_paralysis_branch_reaches_backup_as_unknown_mass() {
+    use crate::engine::{legal_side_actions, step_battle, step_battle_dist};
+    use crate::state::TurnScratch;
+
+    let mut ctx = damage_position();
+    let p = 2_f64.powi(-41);
+    ctx.ruleset.paralysis_chance = p;
+    // Check a single exactly representable drop before any damage rolls.
+    ctx.sides[0].team[0].moves[0].priority = 1;
+    ctx.sides[0].team[0].moves[0].base_power = 500;
+    let mut state = make_state(&ctx);
+    state.sides[0].pokemon[0].status = StatusId::Par;
+    let [a, b] = [0, 1].map(|side| legal_side_actions(&ctx, &state, side).remove(0));
+    let mut turn = TurnScratch::new();
+    for step in [step_battle, step_battle_dist] {
+        let result = step(&ctx, &state, &a, &b, &mut turn);
+        assert_eq!(result.remaining_mass, p);
+        let retained = result.outcomes.iter().map(|o| o.prob).sum::<f64>();
+        assert!((retained - (1. - p)).abs() <= f64::EPSILON);
+    }
+    let (mut solver, root, _) = prepare(ctx, state, options(100, 1e-6));
+    search(&mut solver, root, |_| {});
+    let result = solver.build_result(0., 0.);
+    let matrix = solver
+        .arena
+        .get(solver.root_id)
+        .matrix
+        .get()
+        .unwrap()
+        .read()
+        .unwrap();
+    let group = matrix.group(matrix.group_id(0, 0).unwrap());
+    assert_eq!(group.remaining_probability, p);
+    assert!(group.lower <= 1. - 2. * p && group.lower > 0.999);
+    assert_eq!(group.upper, 1.);
+    assert!(result.converged && !result.exact);
+}

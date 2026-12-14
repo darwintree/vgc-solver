@@ -12,7 +12,7 @@ use crate::engine::actions::{check_ended, legal_bench_switches};
 use crate::engine::branch::{
     apply_damage_rolls_to_hp, hp_max, hp_min, is_unnerved, merge_active_branches,
     set_normalized_hp_dist, side_has_active_ability_flag, split_branch_by_hp_predicate,
-    split_branch_by_threshold, HpThreshold, WorkingBranch, EPS,
+    split_branch_by_threshold, HpThreshold, WorkingBranch,
 };
 use crate::engine::damage::{
     active_ability_spec_ctx, active_item_spec, active_stats, active_types, get_or_compute_damage_rolls,
@@ -296,8 +296,8 @@ pub fn apply_contact_punish(
             {
                 let p_proc = (proc_ch as f64) / 100.0;
                 let mut proc_b = b.clone();
-                proc_b.prob = b.prob * p_proc;
-                b.prob *= 1.0 - p_proc;
+                proc_b.scale_probability(p_proc);
+                b.scale_probability(1.0 - p_proc);
                 next.push(b);
                 next.extend(inflict_status_ext(
                     ctx, proc_b, atk_side, atk_idx, proc_st, false, Some((target_side, target_idx)), true, false, scratch,
@@ -335,12 +335,12 @@ pub fn apply_contact_punish(
             let p_par = if can_apply_status_ext(ctx, &b.state, atk_side, atk_idx, StatusId::Par, true, false, false, true) { 0.10 } else { 0.0 };
             let p_psn = if can_apply_status_ext(ctx, &b.state, atk_side, atk_idx, StatusId::Psn, true, false, false, true) { 0.09 } else { 0.0 };
             let p_none = (1.0_f64 - p_slp - p_par - p_psn).max(0.0);
-            if p_none > EPS {
-                let mut c = b.clone(); c.prob = b.prob * p_none; out.push(c);
+            if p_none > 0.0 {
+                let mut c = b.clone(); c.scale_probability(p_none); out.push(c);
             }
             for (st, pr) in [(StatusId::Slp, p_slp), (StatusId::Par, p_par), (StatusId::Psn, p_psn)] {
-                if pr > EPS {
-                    let mut c = b.clone(); c.prob = b.prob * pr;
+                if pr > 0.0 {
+                    let mut c = b.clone(); c.scale_probability(pr);
                     out.extend(inflict_status_ext(ctx, c, atk_side, atk_idx, st, false, Some((target_side, target_idx)), true, false, scratch));
                 }
             }
@@ -389,10 +389,10 @@ pub fn apply_secondaries(
             let p_par = if can_apply_status_ext(ctx, &b.state, target_side, target_idx, StatusId::Par, atk_side != target_side, mold_breaker, false, true) { total_p / 3.0 } else { 0.0 };
             let p_frz = if can_apply_status_ext(ctx, &b.state, target_side, target_idx, StatusId::Frz, atk_side != target_side, mold_breaker, false, true) { total_p / 3.0 } else { 0.0 };
             let p_none = (1.0_f64 - p_brn - p_par - p_frz).max(0.0);
-            if p_none > EPS { let mut c = b.clone(); c.prob = b.prob * p_none; next.push(c); }
+            if p_none > 0.0 { let mut c = b.clone(); c.scale_probability(p_none); next.push(c); }
             for (st, pr) in [(StatusId::Brn, p_brn), (StatusId::Par, p_par), (StatusId::Frz, p_frz)] {
-                if pr > EPS {
-                    let mut c = b.clone(); c.prob = b.prob * pr;
+                if pr > 0.0 {
+                    let mut c = b.clone(); c.scale_probability(pr);
                     next.extend(inflict_status_ext(ctx, c, target_side, target_idx, st, mold_breaker, Some((atk_side, atk_idx)), true, false, scratch));
                 }
             }
@@ -474,12 +474,12 @@ pub fn apply_secondaries(
             }
             let raw_ch = if serene { (sec.chance.saturating_mul(2)).min(100) } else { sec.chance };
             let p_proc = if raw_ch >= 100 { 1.0 } else { (raw_ch as f64) / 100.0 };
-            let mut proc_b = if p_proc >= 1.0 - EPS {
+            let mut proc_b = if p_proc >= 1.0 {
                 b
             } else {
                 let mut pb = b.clone();
-                pb.prob = b.prob * p_proc;
-                b.prob *= 1.0 - p_proc;
+                pb.scale_probability(p_proc);
+                b.scale_probability(1.0 - p_proc);
                 next.push(b);
                 pb
             };

@@ -10,9 +10,30 @@ value(lowerMatrix) <= trueValue <= value(upperMatrix)
 
 上述区间单调性、单侧区间证书及多回合剪枝安全边界的完整证明见[博弈论与有界证明引理库](../game-theory-lemmas.md)（`L5`–`L8`）。
 
-实现还用矩阵解返回的策略重新计算最低和最高安全收益，并加入浮点保护余量，然后单调收窄节点区间。返回的 `value` 是中点，`valueErrorBound` 是区间宽度的一半。只有根区间宽度达到 `tolerance` 才返回 `converged: true`；预算耗尽、节点上限、转移不完整、停滞或访问循环都不会自动成为完成证明。`exact` 只有在完整行动矩阵及其后继都通过 exact 证书时才为真。
+实现还用矩阵解返回的策略重新计算最低和最高安全收益，并加入浮点保护余量，然后单调收窄节点区间。返回的 `value` 是浮点中点，`valueErrorBound` 向上包住该中点到两个端点的最大距离。只有根区间宽度达到 `tolerance` 才返回 `converged: true`；预算耗尽、节点上限、转移不完整、停滞或访问循环都不会自动成为完成证明。`exact` 只有在完整行动矩阵及其后继都通过 exact 证书时才为真。
 
 若效用是胜 `+1`、负 `-1`、平 `0`，`(V + 1) / 2` 表示“胜利加半个平局”的分数。它只有在没有平局的额外前提下才等于胜率。
+
+## 根策略与决策分析
+
+```ts
+import {BoundedSolver} from '../../src/bounded-solver';
+import {analyzeBoundedResult} from '../../src/analysis/decision-analysis';
+
+const result = new BoundedSolver({engine: 'native', enablePrior: false}).solve(battle);
+const analysis = analyzeBoundedResult(result, 0.04);
+```
+
+`enablePrior` 默认开启。Rust 求解器只在符合规模和时间条件的根节点尝试 rollout，用于安排展开顺序。统计字段沿用 `gpuPriorCalls` 和 `gpuPriorMs`，记录实际尝试次数和计入 `searchMs` 的耗时，包括耗尽预算的尝试。字段名不代表使用了 GPU。关闭后两项均为零。这两个统计字段使用二进制协议第 2 版。更新后需用 `npm run build:native` 同步构建插件。
+
+Rust 返回 P1 的下界矩阵策略和 P2 的上界矩阵策略。缺少解时对相应矩阵重新求解，求解失败时返回均匀分布。[决策分析](../../src/analysis/decision-analysis.ts)独立检查策略长度、非负性和总质量，在 `1e-11` 以内的总质量偏差按实际总质量归一化。对每个纯回应计算加权收益并向安全方向舍入。`witnesses` 中的 `supportsReportedBound` 表示该策略本身能否证明对应端点。有效策略即使无法证明求解器的整个端点，仍可提供独立的单侧界。报告区间与独立证据冲突时，分析在 `anomalies` 中给出提示并退回矩阵证据。
+
+`utilityInterval` 与 `expectedScoreInterval` 展示根区间及其分数换算。分数下界向下舍入，上界向上舍入，宽度取换算后的端点之差。即使效用已精确，分数也可能落在两个相邻的浮点数之间。决策判断使用结合有效策略证据的 `certifiedLower` 和 `certifiedUpper`。第二个参数是纯行动可接受的最大后悔度，单位为效用，默认零。例中 `0.04` 对应期望分数差 `0.02`。
+
+- `p1Actions[i]` 和 `p2Actions[j]` 按原矩阵索引给出承诺区间、后悔度和反制行动。P2 的 `securityInterval` 使用 P2 效用，`securityIntervalP1` 保留 P1 视角。
+- `pureSuboptimal` 表示只选该行动会损失价值。该行动仍可能是混合均衡的必要组成部分。`excludedFromEquilibrium` 需要逐轮严格区间支配或经验证的零概率上界。
+- 对 P1，设对方策略为 `y`，`q = U y`，`B = max(q)`，下界为 `l`。均衡权重 `w` 满足 `l ≤ w q[i] + (1 − w) B`，因此在 `q[i] < B` 时有 `w ≤ (B − l) / (B − q[i])`。P2 在负转置博弈中使用同一推导。无有效对方策略时，权重上界保留为 1，严格支配单独报告。
+- `p1Actions[i].excludedP2Responses` 只在 P1 选择行 `i` 时排除对应的 P2 回应，列侧对称。`pairIntervals[i][j]` 保留每个行动对的 P1 效用区间。根区间仍为 `[-1, 1]` 时也可读取这两类信息。
 
 ## 一个区间传播例子
 
@@ -43,6 +64,10 @@ cell.upper = Σ completedProbability × child.upper + remainingProbability
 自定义 adapter 可以提供可选 createTurnCursor，未提供时保留完整 enumerateTurn 合同；普通 complete:false 返回仍表示转移不完整、不能被当作 partial 分布。exact 和 worker 路径继续使用完整 enumerateTurn。原生游标不使用 PP 转移模板，完整枚举路径的 PP 缓存不受影响。重复 PP 局面可能退化；大量近等概率叶仍需要大量重放，收益须由独立性能测量确定。
 
 接受渐进转移时，概率验证的总质量包含已完成 outcomes 与 remainingProbability，允许总和误差 τ = 1e-9。未完成批次将已完成的原始概率除以固定分母 1+τ，其余质量保留为未知；上式中的内部 remainingProbability 因此同时包含未探索质量和最终归一化的舍入余量。完整批次才按实际总质量归一化。不能将每个未完成批次独立归一化后求单调交集：后续批次允许不同的总和误差，旧端点可能排除完整价值。
+
+TypeScript 在[证书算术模块](../../src/analysis/certificate-math.ts)中用 `2^-1074` 为单位精确表示输入的二进制浮点数。随机格按原始权重累加，拆分后继时按子权重的比例精确分配父质量，最后一次除法对下界向下、上界向上舍入。同步与异步搜索共用这套回传逻辑。
+
+Rust 保留条件 HP 分布中的正权重，并按浮点位模式比较权重。依赖具体 HP 的招式会先展开相关宝可梦的分布，只依赖阈值的效果可按阈值分支。绝对分支质量被截断或正概率乘积下溢时，未解析质量计入 `remaining_mass`，按未知效用处理。
 
 设已知原始质量为 m、加权下界为 K，未来完整总质量为 T ≤ 1+τ，则最坏下界为 (K+m)/T−1。因为 K+m ≥ 0，取最大分母最保守；上界 1+(K−m)/T 同理。这依赖游标的累计合同：已发布的原始分支概率继续存在，后续批次增加证据。保留的舍入余量不改变完整转移或 exact 合同。
 

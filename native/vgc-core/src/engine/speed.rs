@@ -7,8 +7,8 @@ use crate::context::{
 };
 use crate::engine::branch::{hp_min, WorkingBranch};
 use crate::engine::damage::{
-    active_ability_spec, effective_speed as calc_effective_speed, is_grounded,
-    raw_effective_speed as calc_raw_effective_speed,
+    active_ability_spec, active_ability_spec_ctx, effective_speed as calc_effective_speed,
+    is_grounded, raw_effective_speed as calc_raw_effective_speed,
 };
 use crate::state::{PendingQueuedAction, PersistentState};
 
@@ -88,7 +88,7 @@ pub fn effective_priority(
 ) -> i8 {
     let sp = &ctx.sides[side].team[poke_idx];
     let p = &state.sides[side].pokemon[poke_idx];
-    let ab = active_ability_spec(sp, p);
+    let ab = active_ability_spec_ctx(ctx, sp, p);
     let ab_active = p.ability_active && !p.gastro_acid;
 
     let mut prio = mv.priority;
@@ -231,7 +231,10 @@ pub fn order_actions_with_speed_ties(
         return out;
     }
 
-    let share = branch.prob / (tie_count as f64);
+    let mut share = branch.prob / tie_count as f64;
+    if share == 0.0 && branch.prob > 0.0 {
+        share = f64::from_bits(1);
+    }
     let mut branch_opt = Some(branch);
     for (ti, &pick) in tied_indices.iter().enumerate() {
         let mut child = if ti + 1 == tie_count {

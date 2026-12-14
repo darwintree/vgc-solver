@@ -12,6 +12,7 @@ pub const PAYLOAD_SOLVE_RESULT: u8 = 6;
 
 const OPT_FLAG_WARM_START_ROOT: u8 = 1 << 0;
 const OPT_FLAG_LAZY_CELLS: u8 = 1 << 1;
+const OPT_FLAG_DISABLE_PRIOR: u8 = 1 << 2;
 const RESULT_FLAG_CONVERGED: u8 = 1 << 0;
 const RESULT_FLAG_EXACT: u8 = 1 << 1;
 
@@ -51,6 +52,9 @@ pub fn encode_solve_options(opts: &BoundedSolveOptions) -> Vec<u8> {
     if opts.lazy_cells {
         flags |= OPT_FLAG_LAZY_CELLS;
     }
+    if !opts.enable_prior {
+        flags |= OPT_FLAG_DISABLE_PRIOR;
+    }
     w.write_u8(flags);
     w.write_u8(policy_to_u8(opts.selection_policy));
     w.write_u16(opts.threads.min(u16::MAX as usize) as u16);
@@ -73,6 +77,7 @@ pub fn decode_solve_options(bytes: &[u8]) -> Result<BoundedSolveOptions, AbiErro
         max_nodes,
         warm_start_root: flags & OPT_FLAG_WARM_START_ROOT != 0,
         lazy_cells: flags & OPT_FLAG_LAZY_CELLS != 0,
+        enable_prior: flags & OPT_FLAG_DISABLE_PRIOR == 0,
         selection_policy,
         threads,
     })
@@ -183,6 +188,8 @@ fn write_stats(w: &mut BinaryWriter, s: &SnapshotStats) {
     w.write_u64(s.box_splits);
     w.write_u64(s.equiv_cells_filled);
     w.write_u64(s.protect_contractions);
+    w.write_u64(s.gpu_prior_calls);
+    w.write_f64(s.gpu_prior_ms);
 }
 
 fn read_stats(r: &mut BinaryReader) -> Result<SnapshotStats, AbiError> {
@@ -206,7 +213,8 @@ fn read_stats(r: &mut BinaryReader) -> Result<SnapshotStats, AbiError> {
         box_splits: r.read_u64()?,
         equiv_cells_filled: r.read_u64()?,
         protect_contractions: r.read_u64()?,
-        ..SnapshotStats::default()
+        gpu_prior_calls: r.read_u64()?,
+        gpu_prior_ms: r.read_f64()?,
     })
 }
 
@@ -312,7 +320,8 @@ mod tests {
             box_splits: 27,
             equiv_cells_filled: 28,
             protect_contractions: 29,
-            ..SnapshotStats::default()
+            gpu_prior_calls: 30,
+            gpu_prior_ms: 31.25,
         }
     }
 
@@ -351,6 +360,7 @@ mod tests {
                 max_nodes: 123_456,
                 warm_start_root,
                 lazy_cells,
+                enable_prior: !warm_start_root,
                 selection_policy: policy,
                 threads: 4,
             };

@@ -14,6 +14,7 @@ import {
 } from '../src/engine';
 import {createChampionsModBattle} from '../src/engine/ruleset';
 import {FeatureBit} from '../src/engine/types';
+import {BinWriter, PAYLOAD_PERSISTENT_STATE, PAYLOAD_STATIC_CONTEXT} from '../src/native/codec';
 import {
   ABI_VERSION,
   checkAdmission,
@@ -283,8 +284,13 @@ test('Rust canonicalization ignores unobserved FeatureBit fields and distinguish
 test('Rust N-API functions reject malformed buffers with clean JS errors', {skip: !hasNativeCore}, () => {
   assert.throws(() => checkAdmission(Buffer.from('BAD!')), /Invalid ABI magic/);
   assert.throws(() => checkAdmission(Buffer.alloc(0)), /Unexpected EOF/);
+  const headerOnly = (kind: number) => {
+    const writer = new BinWriter();
+    writer.writeHeader(kind);
+    return writer.finish();
+  };
   assert.throws(
-    () => roundTripContextAndState(Buffer.from('VGCN\x01\x00\x01\x00'), Buffer.from('VGCN\x01\x00\x02\x00')),
+    () => roundTripContextAndState(headerOnly(PAYLOAD_STATIC_CONTEXT), headerOnly(PAYLOAD_PERSISTENT_STATE)),
     /Unexpected EOF/
   );
 });

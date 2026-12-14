@@ -1,3 +1,4 @@
+import {difference, TransitionWeights, verifyWeights} from './analysis/certificate-math';
 import type {Action, MatrixSolution, Snapshot, StateKey, StrategyEntry} from './types';
 import {
   enumerateTurn,
@@ -125,6 +126,7 @@ class BoundedSearch {
       maxSimulatorRunsPerTransition: options.maxSimulatorRunsPerTransition ?? 100000,
       warmStartRoot: options.warmStartRoot ?? true,
       lazyCells: options.lazyCells ?? true,
+      enablePrior: options.enablePrior ?? true,
       selectionPolicy: options.selectionPolicy ?? 'auto',
       engine: options.engine ?? 'auto',
       threads: options.threads ?? 1,
@@ -255,7 +257,7 @@ class BoundedSearch {
     while (true) {
       if (root.dirty !== false) this._backupFrom([root]);
       const width = root.upper - root.lower;
-      if (width <= this.options.tolerance + EPSILON) {
+      if (width <= this.options.tolerance) {
         converged = true;
         break;
       }
@@ -480,6 +482,7 @@ class BoundedSearch {
 
 
   _ensureOrderingPrior(node: SearchNode): NodeOrderingPrior | null {
+    if (!this.options.enablePrior) return null;
     if (node.orderingPrior !== undefined) return node.orderingPrior;
     if (node.orderingPriorChecked) return null;
     const getPrior = this.adapter.getOrderingPrior;
@@ -510,8 +513,8 @@ class BoundedSearch {
     const t0 = performance.now();
     const prior = getPrior(node.snapshot, node.actions1, node.actions2);
     this.stats.gpuPriorMs += performance.now() - t0;
+    this.stats.gpuPriorCalls++;
     if (prior) {
-      this.stats.gpuPriorCalls++;
       node.orderingPrior = prior;
     } else {
       node.orderingPrior = null;
@@ -644,6 +647,9 @@ class BoundedSearch {
     // Complete transitions retain normalization by their actual total.
     const incomplete = progressive && !transition.complete;
     const denominator = incomplete ? 1 + PROBABILITY_SUM_TOLERANCE : total;
+    cell.weights = incomplete || outcomes.length !== 1 || outcomes[0].split
+      ? new TransitionWeights(outcomes, {remaining, incomplete, tolerance: PROBABILITY_SUM_TOLERANCE})
+      : undefined;
     for (const outcome of outcomes) outcome.probability /= denominator;
     if (!cell.outcomes) {
       this.stats.expandedCells++;
@@ -651,7 +657,7 @@ class BoundedSearch {
       node.populatedCellCount = (node.populatedCellCount || 0) + 1;
     }
     cell.outcomes = outcomes;
-    cell.remainingProbability = incomplete ? Math.max(0, 1 - completed / denominator) : remaining / total;
+    cell.remainingProbability = cell.weights?.remaining ?? 0;
     if (transition.complete) cell.cursor = null;
 
     if (!incomplete && (transition.equivalentRows || transition.equivalentCols)) {
@@ -902,6 +908,7 @@ class BoundedSearch {
     if (!(sum > 0) || Math.abs(sum - outcome.probability) > 2 * PROBABILITY_SUM_TOLERANCE) {
       throw new Error(`Split sub-outcome probabilities sum to ${sum}, expected ${outcome.probability}`);
     }
+    cell.weights!.split(outcomeIndex, subs);
     if (sum !== outcome.probability) {
       const scale = outcome.probability / sum;
       for (const s of subs) s.probability *= scale;
@@ -954,8 +961,9 @@ class BoundedSearch {
     if (!cell.outcomes) return 0;
     const oldLower = cell.lower;
     const oldUpper = cell.upper;
-    let lower = -(cell.remainingProbability || 0);
-    let upper = cell.remainingProbability || 0;
+    const weighted = cell.weights?.accumulator();
+    let lower = DEFAULT_LOWER;
+    let upper = DEFAULT_UPPER;
     let cLowerDepth = 0;
     let cUpperDepth = 0;
     let cLowerFaint = 0;
@@ -1070,10 +1078,13 @@ class BoundedSearch {
           cUpperFaint |= oFaint;
         }
       }
-      const p = outcome.probability;
-      lower += p * childLower;
-      upper += p * childUpper;
+      if (weighted) weighted.add(k, childLower, childUpper);
+      else {
+        lower = childLower;
+        upper = childUpper;
+      }
     }
+    if (weighted) [lower, upper] = weighted.bounds();
     const nextLower = lower < DEFAULT_LOWER ? DEFAULT_LOWER : (lower > DEFAULT_UPPER ? DEFAULT_UPPER : lower);
     const nextUpper = upper < DEFAULT_LOWER ? DEFAULT_LOWER : (upper > DEFAULT_UPPER ? DEFAULT_UPPER : upper);
     // Bellman interval updates are monotone. Retaining the previous endpoint
@@ -1335,35 +1346,30 @@ class BoundedSearch {
     const oldLower = node.lower;
     const oldUpper = node.upper;
     this.stats.matrixSolves++;
-    const prior = node.orderingPrior;
     if (needLowerSolve || !node.lowerSolution) {
       const lowerSolution = solveMatrixFast(
         lowerMatrix,
         node.lowerSolution,
         rowFloor,
         colOptCeil,
-        prior?.rowPrior,
-        prior?.colPrior,
       );
       const sup1: number[] = [];
       const sup1W: number[] = [];
       for (let i = 0; i < m; i++) {
         const w = lowerSolution.p1[i];
-        if (w > 1e-15) {
+        if (w > 0) {
           sup1.push(i);
           sup1W.push(w);
         }
       }
-      let lowerSecurity = Infinity;
+      const witness = sup1.length > 1 ? verifyWeights(sup1W, sup1.length) : null;
+      let lowerValue = Infinity;
       for (let j = 0; j < n; j++) {
-        let sum = 0;
-        for (let k = 0; k < sup1.length; k++) {
-          sum += sup1W[k] * lowerMatrix[sup1[k]][j];
-        }
-        if (sum < lowerSecurity) lowerSecurity = sum;
+        const value = (r: number) => lowerMatrix[r][j];
+        const payoff = sup1.length === 1 ? value(sup1[0])
+          : witness?.expectation(sup1.map(value), false) ?? -1;
+        lowerValue = Math.min(lowerValue, payoff);
       }
-      const lowerSlack = sup1.length <= 1 ? 0 : 1e-12;
-      const lowerValue = lowerSecurity - lowerSlack;
       const boundedLower = Math.max(DEFAULT_LOWER, Math.min(DEFAULT_UPPER, lowerValue));
       if (boundedLower > node.lower + EPSILON) {
         let nextLowerDepth = 0;
@@ -1405,29 +1411,24 @@ class BoundedSearch {
         node.upperSolution,
         rowOptFloor,
         colCeil,
-        prior?.rowPrior,
-        prior?.colPrior,
       );
       const sup2: number[] = [];
       const sup2W: number[] = [];
       for (let j = 0; j < n; j++) {
         const w = upperSolution.p2[j];
-        if (w > 1e-15) {
+        if (w > 0) {
           sup2.push(j);
           sup2W.push(w);
         }
       }
-      let upperSecurity = -Infinity;
+      const witness = sup2.length > 1 ? verifyWeights(sup2W, sup2.length) : null;
+      let upperValue = -Infinity;
       for (let i = 0; i < m; i++) {
-        const row = upperMatrix[i];
-        let sum = 0;
-        for (let k = 0; k < sup2.length; k++) {
-          sum += row[sup2[k]] * sup2W[k];
-        }
-        if (sum > upperSecurity) upperSecurity = sum;
+        const value = (r: number) => upperMatrix[i][r];
+        const payoff = sup2.length === 1 ? value(sup2[0])
+          : witness?.expectation(sup2.map(value), true) ?? 1;
+        upperValue = Math.max(upperValue, payoff);
       }
-      const upperSlack = sup2.length <= 1 ? 0 : 1e-12;
-      const upperValue = upperSecurity + upperSlack;
       const boundedUpper = Math.max(DEFAULT_LOWER, Math.min(DEFAULT_UPPER, upperValue));
       if (boundedUpper < node.upper - EPSILON) {
         let nextUpperDepth = 0;
@@ -1566,7 +1567,6 @@ class BoundedSearch {
   _result(root: SearchNode, converged: boolean): BoundedResult {
     const lower = root.lower;
     const upper = root.upper;
-    const width = Math.max(0, upper - lower);
     const midpoint = (lower + upper) / 2;
     const lowerMatrix = root.lowerMatrix || [];
     const upperMatrix = root.upperMatrix || [];
@@ -1580,7 +1580,7 @@ class BoundedSearch {
       value: midpoint,
       lowerBound: lower,
       upperBound: upper,
-      valueErrorBound: width / 2,
+      valueErrorBound: Math.max(difference(midpoint, lower, true), difference(upper, midpoint, true)),
       converged: !!converged,
       approximate: !root.exactCertified,
       isApproximate: !root.exactCertified,

@@ -26,8 +26,6 @@ import {
   type WeightedState,
 } from './types';
 
-const EPS = 1e-15;
-
 export function getItemSpec(ctx: StaticBattleContext, itemId: string): CompiledItemSpec {
   const id = toID(itemId);
   let spec = ctx.itemSpecCache.get(id);
@@ -162,7 +160,7 @@ export function hpDistKey(dist: HpDist): string {
   for (let i = 0; i < dist.length; i++) {
     if (i > 0) s += ',';
     const e = dist[i];
-    s += e.hp + ':' + Math.round(e.prob * 1e9);
+    s += e.hp + ':' + e.prob;
   }
   s += ')';
   hpDistKeyCache.set(dist, s);
@@ -1003,7 +1001,7 @@ export function setNormalizedHpDist(p: PokemonState, entries: HpEntry[]): void {
   }
   if (len === 1) {
     const e0 = entries[0];
-    if (e0.prob <= EPS) {
+    if (e0.prob <= 0) {
       p.hp = 0;
       p.hpDist = null;
       p.fainted = true;
@@ -1022,7 +1020,7 @@ export function setNormalizedHpDist(p: PokemonState, entries: HpEntry[]): void {
   let overflow = false;
   for (let i = 0; i < len; i++) {
     const e = entries[i];
-    if (e.prob <= EPS) continue;
+    if (e.prob <= 0) continue;
     const clamped = e.hp < 0 ? 0 : e.hp;
     if (clamped >= HP_SCRATCH_CAP || (clamped | 0) !== clamped) {
       overflow = true;
@@ -1036,7 +1034,7 @@ export function setNormalizedHpDist(p: PokemonState, entries: HpEntry[]): void {
   }
 
   if (!overflow) {
-    if (count === 0 || total <= EPS) {
+    if (count === 0 || total <= 0) {
       for (let i = 0; i < count; i++) hpScratchProb[hpScratchIdx[i]] = 0;
       p.hp = 0;
       p.hpDist = null;
@@ -1079,12 +1077,12 @@ export function setNormalizedHpDist(p: PokemonState, entries: HpEntry[]): void {
   total = 0;
   for (let i = 0; i < len; i++) {
     const e = entries[i];
-    if (e.prob <= EPS) continue;
+    if (e.prob <= 0) continue;
     const clamped = e.hp < 0 ? 0 : e.hp;
     byHp.set(clamped, (byHp.get(clamped) ?? 0) + e.prob);
     total += e.prob;
   }
-  if (byHp.size === 0 || total <= EPS) {
+  if (byHp.size === 0 || total <= 0) {
     p.hp = 0;
     p.hpDist = null;
     p.fainted = true;
@@ -1097,8 +1095,7 @@ export function setNormalizedHpDist(p: PokemonState, entries: HpEntry[]): void {
     p.fainted = p.hp <= 0;
     return;
   }
-  const invTotal = 1 / total;
-  const dist: HpEntry[] = sorted.map(([hp, prob]) => ({hp, prob: prob * invTotal}));
+  const dist: HpEntry[] = sorted.map(([hp, prob]) => ({hp, prob: prob / total}));
   p.hp = dist[0].hp;
   p.hpDist = dist;
   p.fainted = false;

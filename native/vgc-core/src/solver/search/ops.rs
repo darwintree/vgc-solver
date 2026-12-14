@@ -154,7 +154,7 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let (m, n) = (actions1.len(), actions2.len());
     let mut matrix = NodeMatrix::new(m, n);
     if node_id == solver.root_id {
-        if m * n > 25 {
+        if solver.options.enable_prior && m * n > 25 {
             matrix.prior = crate::solver::prior::build(solver, &node.state, &actions1, &actions2);
         }
         solver
@@ -305,6 +305,9 @@ pub fn expand_cell(
     let mut interned: Vec<BoundedOutcome> = Vec::with_capacity(formatted.len());
     let mut remaining = step.remaining_mass;
     for o in formatted {
+        if o.defer_subnormal(&mut remaining) {
+            continue;
+        }
         let prob = o.prob();
         let local_idx = interned.len();
         if let Some(bo) =
@@ -313,7 +316,7 @@ pub fn expand_cell(
             interned.push(bo);
         } else {
             // Unallocated successors still contribute [-prob, prob] during backup.
-            remaining += prob;
+            crate::engine::branch::add_unknown_mass(&mut remaining, prob);
         }
     }
     let total = remaining + interned.iter().map(|o| o.probability).sum::<f64>();
@@ -467,7 +470,11 @@ pub fn split_outcome(
     let mut watches: Vec<LazyWatch> = Vec::new();
     let mut linked: SmallVec<[NodeId; 8]> = SmallVec::new();
     let mut bounded: Vec<BoundedOutcome> = Vec::with_capacity(replacements.len());
+    let mut deferred = 0.0;
     for r in replacements {
+        if r.defer_subnormal(&mut deferred) {
+            continue;
+        }
         let local_idx = bounded.len();
         let Some(mut bo) =
             intern_outcome(solver, r, use_lazy, local_idx, &mut watches, backup_scratch)
@@ -481,7 +488,7 @@ pub fn split_outcome(
         apply_inherited_bounds(&mut bo, inherit_lo, inherit_hi);
         bounded.push(bo);
     }
-    let mass = bounded.iter().map(|o| o.probability).sum::<f64>();
+    let mass = deferred + bounded.iter().map(|o| o.probability).sum::<f64>();
     if !mass.is_finite() || (mass - data.prob).abs() > PROBABILITY_SUM_TOLERANCE {
         return false;
     }
@@ -512,6 +519,7 @@ pub fn split_outcome(
             // Check the whole group under the publication lock so small errors
             // from successive or concurrent splits cannot accumulate.
             let total = group.remaining_probability
+                + deferred
                 + outcomes[..idx]
                     .iter()
                     .chain(&bounded)
@@ -535,6 +543,7 @@ pub fn split_outcome(
             return false;
         };
         outcomes.splice(splice_idx..=splice_idx, bounded);
+        crate::engine::branch::add_unknown_mass(&mut group.remaining_probability, deferred);
         matrix.mark_group_dirty(group_id);
     }
     for &child in linked.iter() {

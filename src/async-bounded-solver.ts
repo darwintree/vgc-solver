@@ -90,7 +90,7 @@ class AsyncBoundedSolver extends BoundedSearch {
       this._backupFrom([root]);
       while (true) {
         this._backupFrom([root]);
-        if (root.upper - root.lower <= this.options.tolerance + 1e-12 || root.terminal !== null) {
+        if (root.upper - root.lower <= this.options.tolerance || root.terminal !== null) {
           converged = true;
           break;
         }

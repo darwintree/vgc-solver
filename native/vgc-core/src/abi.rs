@@ -1,4 +1,4 @@
-//! Versioned little-endian binary ABI (`ABI_VERSION = 1`, magic `b"VGCN"`).
+//! Versioned little-endian binary ABI (`ABI_VERSION = 2`, magic `b"VGCN"`).
 //! All decoders perform strict bounds and enum validation and never panic on malformed input.
 
 use std::fmt;
@@ -14,7 +14,7 @@ use crate::state::{
 };
 
 pub const ABI_MAGIC: [u8; 4] = *b"VGCN";
-pub const ABI_VERSION: u16 = 1;
+pub const ABI_VERSION: u16 = 2;
 
 pub const PAYLOAD_STATIC_CONTEXT: u8 = 1;
 pub const PAYLOAD_PERSISTENT_STATE: u8 = 2;
