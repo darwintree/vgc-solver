@@ -4,7 +4,7 @@ use crate::solver::frontier::{
     find_any_frontier, select_frontier, FrontierAction, FrontierScratch,
 };
 use crate::state::TurnScratch;
-use std::sync::Mutex;
+use std::sync::{atomic::AtomicU8, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +17,30 @@ pub struct AdvanceOptions {
     pub max_bytes: usize,
     pub focus: FocusTarget,
     pub focus_tolerance: Option<f64>,
+    pub focus_goal: Option<FocusGoal>,
+}
+
+impl AdvanceOptions {
+    pub(crate) fn validate_focus(&self) -> Result<(), &'static str> {
+        if let Some(goal) = self.focus_goal {
+            if !matches!(self.focus, FocusTarget::Pair(..)) {
+                return Err("focus goal requires pair focus");
+            }
+            if self.focus_tolerance.is_some() {
+                return Err("cannot combine focus goal and focus tolerance");
+            }
+            if !(-1.0..=1.0).contains(&goal.target()) {
+                return Err("focus goal target must be finite and in [-1, 1]");
+            }
+        }
+        if self
+            .focus_tolerance
+            .is_some_and(|t| !t.is_finite() || t < 0.)
+        {
+            return Err("focus tolerance must be finite and nonnegative");
+        }
+        Ok(())
+    }
 }
 impl Default for AdvanceOptions {
     fn default() -> Self {
@@ -31,8 +55,16 @@ impl From<BoundedSolveOptions> for AdvanceOptions {
             max_bytes: 0,
             focus: FocusTarget::Root,
             focus_tolerance: None,
+            focus_goal: None,
         }
     }
+}
+
+#[repr(u8)]
+enum FocusStatus {
+    Pending,
+    Satisfied,
+    Refuted,
 }
 
 pub struct Advance<'a> {
@@ -42,7 +74,7 @@ pub struct Advance<'a> {
     pub done: AtomicBool,
     pub node_limit_reached: AtomicBool,
     pub memory_limit_reached: AtomicBool,
-    pub focus_satisfied: AtomicBool,
+    focus_status: AtomicU8,
     pub backup_updates_at_start: u64,
     stop_reason: Mutex<Option<String>>,
 }
@@ -65,7 +97,7 @@ impl<'a> Advance<'a> {
             done: false.into(),
             node_limit_reached: false.into(),
             memory_limit_reached: false.into(),
-            focus_satisfied: false.into(),
+            focus_status: AtomicU8::new(FocusStatus::Pending as u8),
             backup_updates_at_start: shared.stats.backup_updates.load(Ordering::Relaxed),
             stop_reason: Mutex::default(),
         }
@@ -83,6 +115,9 @@ impl<'a> Advance<'a> {
     }
 
     pub(crate) fn stop_reason(&self) -> Option<String> {
+        if self.goal_resolved() {
+            return (!self.focus_satisfied()).then(|| "stalled".into());
+        }
         if self.memory_limit_reached.load(Ordering::Relaxed) {
             return Some("memory_limit".into());
         }
@@ -109,6 +144,10 @@ impl<'a> Advance<'a> {
         !self.memory_limit_reached.load(Ordering::Relaxed)
     }
     pub(crate) fn tolerance(&self) -> f64 {
+        // Even a very narrow interval can straddle a threshold.
+        if self.limits.focus_goal.is_some() {
+            return 0.;
+        }
         self.limits
             .focus_tolerance
             .unwrap_or(self.options.tolerance)
@@ -125,13 +164,35 @@ impl<'a> Advance<'a> {
         {
             return true;
         }
-        self.focus_satisfied.load(Ordering::Acquire)
+        self.focus_resolved()
+    }
+
+    pub(crate) fn focus_resolved(&self) -> bool {
+        self.focus_status.load(Ordering::Acquire) != FocusStatus::Pending as u8
+    }
+
+    pub(crate) fn goal_resolved(&self) -> bool {
+        self.limits.focus_goal.is_some() && self.focus_resolved()
+    }
+
+    pub(super) fn focus_satisfied(&self) -> bool {
+        self.focus_status.load(Ordering::Acquire) == FocusStatus::Satisfied as u8
     }
 
     pub(crate) fn publish_focus(&self, matrix: &crate::solver::arena::NodeMatrix) {
-        let width = self.limits.focus.width(matrix, self.root_bound().width());
-        self.focus_satisfied
-            .store(width <= self.tolerance(), Ordering::Release);
+        self.publish_interval(self.limits.focus.interval(matrix, self.root_bound()));
+    }
+
+    fn publish_interval(&self, [lo, hi]: [f64; 2]) {
+        let status = match self.limits.focus_goal {
+            Some(FocusGoal::UpperAtMost(t)) if hi <= t => FocusStatus::Satisfied,
+            Some(FocusGoal::UpperAtMost(t)) if lo > t => FocusStatus::Refuted,
+            Some(FocusGoal::LowerAtLeast(t)) if lo >= t => FocusStatus::Satisfied,
+            Some(FocusGoal::LowerAtLeast(t)) if hi < t => FocusStatus::Refuted,
+            None if hi - lo <= self.tolerance() => FocusStatus::Satisfied,
+            _ => FocusStatus::Pending,
+        };
+        self.focus_status.store(status as u8, Ordering::Release);
     }
 
     fn attempt_prior(&self) {
@@ -158,10 +219,11 @@ impl<'a> Advance<'a> {
         if let Some(lock) = root.matrix.get() {
             self.publish_focus(&lock.read().unwrap_or_else(|e| e.into_inner()));
         } else {
-            self.focus_satisfied.store(
-                self.root_bound().width() <= self.tolerance(),
-                Ordering::Release,
-            );
+            let bound = self.root_bound();
+            self.publish_interval([bound.lower, bound.upper]);
+        }
+        if self.goal_resolved() {
+            return;
         }
         // Keep pending proofs intact if a lower cap excludes the graph.
         // Equality still permits work that needs no additional storage.

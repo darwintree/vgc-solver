@@ -1,7 +1,7 @@
-//! Explicit focus changes only the first step of a proof path.
+//! Root coordinates and proof direction for focused traversals.
 use super::scan::{adjust_score, tie_break, Scan};
 use super::{Candidate, FrontierConfig, FrontierScratch};
-use crate::solver::arena::{ChunkedArena, NodeMatrix, SearchNode};
+use crate::solver::arena::{BoundSnapshot, ChunkedArena, NodeMatrix, SearchNode};
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
@@ -12,6 +12,20 @@ pub enum FocusTarget {
     Row(u16),
     Col(u16),
     Pair(u16, u16),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FocusGoal {
+    UpperAtMost(f64),
+    LowerAtLeast(f64),
+}
+
+impl FocusGoal {
+    pub(crate) fn target(self) -> f64 {
+        match self {
+            Self::UpperAtMost(t) | Self::LowerAtLeast(t) => t,
+        }
+    }
 }
 
 impl FocusTarget {
@@ -37,9 +51,12 @@ impl FocusTarget {
 
     // Always use the published endpoints seen by snapshot readers. For P2
     // take the minimum on the negative transpose, including both endpoints.
-    pub(crate) fn width(self, matrix: &NodeMatrix, root_width: f64) -> f64 {
+    pub(crate) fn interval(self, matrix: &NodeMatrix, root: BoundSnapshot) -> [f64; 2] {
         if self == Self::Root {
-            return root_width;
+            return [root.lower, root.upper];
+        }
+        if let Self::Pair(i, j) = self {
+            return matrix.cells.bounds(matrix.idx(i as usize, j as usize));
         }
         let (rows, cols) = self.ranges(matrix);
         let (mut lower, mut upper) = (1_f64, 1_f64);
@@ -51,7 +68,7 @@ impl FocusTarget {
                 upper = upper.min(hi);
             }
         }
-        upper - lower
+        [lower, upper]
     }
 
     fn orient(self, lo: f64, hi: f64) -> (f64, f64) {

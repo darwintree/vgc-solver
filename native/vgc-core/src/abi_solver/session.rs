@@ -1,6 +1,8 @@
 //! Session payloads extend ABI v2 without changing the one-shot wire format.
 use super::*;
-use crate::solver::search::{AdvanceOptions, FocusTarget, SessionOptions, SessionSnapshot};
+use crate::solver::search::{
+    AdvanceOptions, FocusGoal, FocusTarget, SessionOptions, SessionSnapshot,
+};
 
 pub const PAYLOAD_SESSION_OPTIONS: u8 = 7;
 pub const PAYLOAD_ADVANCE_OPTIONS: u8 = 8;
@@ -53,6 +55,7 @@ pub fn decode_session_options(bytes: &[u8]) -> Result<SessionOptions, AbiError> 
 }
 
 pub fn encode_advance_options(o: &AdvanceOptions) -> Result<Vec<u8>, AbiError> {
+    o.validate_focus().map_err(AbiError::InvalidValue)?;
     let mut w = BinaryWriter::with_capacity(42);
     w.write_header(PAYLOAD_ADVANCE_OPTIONS);
     w.write_u64(safe_int(o.max_search_ms, "max_search_ms")?);
@@ -66,16 +69,25 @@ pub fn encode_advance_options(o: &AdvanceOptions) -> Result<Vec<u8>, AbiError> {
         FocusTarget::Root => (0, 0, 0),
         FocusTarget::Row(i) => (1, i, 0),
         FocusTarget::Col(j) => (2, 0, j),
-        FocusTarget::Pair(i, j) => (3, i, j),
+        FocusTarget::Pair(i, j) => {
+            let tag = match o.focus_goal {
+                None => 3,
+                Some(FocusGoal::UpperAtMost(_)) => 4,
+                Some(FocusGoal::LowerAtLeast(_)) => 5,
+            };
+            (tag, i, j)
+        }
     };
     w.write_u8(tag);
     w.write_u16(i);
     w.write_u16(j);
     w.write_bool(o.focus_tolerance.is_some());
-    w.write_f64(nonnegative(
-        o.focus_tolerance.unwrap_or_default(),
-        "focus_tolerance",
-    )?);
+    w.write_f64(
+        o.focus_goal
+            .map(FocusGoal::target)
+            .or(o.focus_tolerance)
+            .unwrap_or_default(),
+    );
     Ok(w.into_vec())
 }
 
@@ -87,23 +99,35 @@ pub fn decode_advance_options(bytes: &[u8]) -> Result<AdvanceOptions, AbiError> 
     let max_bytes = safe_int(r.read_u64()?, "max_bytes")?
         .try_into()
         .map_err(|_| AbiError::InvalidValue("max_bytes"))?;
-    let focus = match (r.read_u8()?, r.read_u16()?, r.read_u16()?) {
+    let tag = r.read_u8()?;
+    let focus = match (tag, r.read_u16()?, r.read_u16()?) {
         (0, 0, 0) => FocusTarget::Root,
         (1, i, 0) => FocusTarget::Row(i),
         (2, 0, j) => FocusTarget::Col(j),
-        (3, i, j) => FocusTarget::Pair(i, j),
+        (3..=5, i, j) => FocusTarget::Pair(i, j),
         _ => return Err(AbiError::InvalidValue("focus kind or coordinates")),
     };
     let has_tolerance = r.read_bool()?;
-    let tolerance = nonnegative(r.read_f64()?, "focus_tolerance")?;
+    let value = r.read_f64()?;
     r.ensure_eof()?;
-    Ok(AdvanceOptions {
+    let focus_goal = match tag {
+        4 => Some(FocusGoal::UpperAtMost(value)),
+        5 => Some(FocusGoal::LowerAtLeast(value)),
+        _ => {
+            nonnegative(value, "focus_tolerance")?;
+            None
+        }
+    };
+    let options = AdvanceOptions {
         max_search_ms,
         max_nodes,
         max_bytes,
         focus,
-        focus_tolerance: has_tolerance.then_some(tolerance),
-    })
+        focus_tolerance: has_tolerance.then_some(value),
+        focus_goal,
+    };
+    options.validate_focus().map_err(AbiError::InvalidValue)?;
+    Ok(options)
 }
 
 pub fn encode_session_snapshot(snapshot: &SessionSnapshot) -> Vec<u8> {
@@ -192,6 +216,7 @@ mod tests {
                     max_bytes: 1 << 35,
                     focus,
                     focus_tolerance,
+                    focus_goal: None,
                 };
                 let b = encode_advance_options(&o).unwrap();
                 assert_eq!(b.len(), 42);
@@ -203,7 +228,7 @@ mod tests {
         for (idx, value) in [
             (15, 1),
             (27, 1),
-            (28, 4),
+            (28, 6),
             (29, 1),
             (31, 1),
             (33, 2),
@@ -212,6 +237,41 @@ mod tests {
             let mut bad = b.clone();
             bad[idx] = value;
             assert!(decode_advance_options(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn pair_goal_wire_layout_and_validation() {
+        for (tag, goal) in [
+            (4, FocusGoal::UpperAtMost(-0.25)),
+            (5, FocusGoal::LowerAtLeast(0.75)),
+        ] {
+            let options = AdvanceOptions {
+                focus: FocusTarget::Pair(3, 7),
+                focus_goal: Some(goal),
+                ..Default::default()
+            };
+            let mut bytes = encode_advance_options(&options).unwrap();
+            assert_eq!(bytes.len(), 42);
+            assert_eq!(&bytes[28..34], &[tag, 3, 0, 7, 0, 0]);
+            assert_eq!(&bytes[34..], &goal.target().to_le_bytes());
+            assert_eq!(decode_advance_options(&bytes), Ok(options));
+            check_frame(&bytes, |buf| decode_advance_options(buf).is_err());
+            for focus in [FocusTarget::Root, FocusTarget::Row(3), FocusTarget::Col(7)] {
+                assert!(encode_advance_options(&AdvanceOptions { focus, ..options }).is_err());
+            }
+            assert!(encode_advance_options(&AdvanceOptions {
+                focus_tolerance: Some(0.),
+                ..options
+            })
+            .is_err());
+            bytes[33] = 1;
+            assert!(decode_advance_options(&bytes).is_err());
+            bytes[33] = 0;
+            for target in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.01, 1.01] {
+                bytes[34..].copy_from_slice(&target.to_le_bytes());
+                assert!(decode_advance_options(&bytes).is_err());
+            }
         }
     }
 

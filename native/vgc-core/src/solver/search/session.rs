@@ -77,7 +77,7 @@ pub struct SolverSession {
     prepare_ms: f64,
     search_ms: f64,
     last_stop: Option<String>,
-    last_focus: (FocusTarget, f64),
+    last_focus_satisfied: bool,
 }
 
 impl SolverSession {
@@ -95,12 +95,12 @@ impl SolverSession {
             vec![root]
         };
         Self {
+            last_focus_satisfied: shared.is_converged(),
             shared: Some(shared),
             pending,
             prepare_ms: start.elapsed().as_secs_f64() * 1000.,
             search_ms: 0.,
             last_stop: None,
-            last_focus: (FocusTarget::Root, options.tolerance),
         }
     }
 
@@ -112,19 +112,9 @@ impl SolverSession {
     pub fn snapshot(&self) -> SessionSnapshot {
         let shared = self.shared();
         let result = shared.build_result(self.prepare_ms, self.search_ms, self.last_stop.clone());
-        let (focus, tolerance) = self.last_focus;
-        let width = result.upper_bound - result.lower_bound;
-        let focus_width = match focus {
-            FocusTarget::Root => width,
-            _ => {
-                let root = shared.arena.get(shared.root_id);
-                let matrix = root.matrix.get().expect("validated focus").read().unwrap();
-                focus.width(&matrix, width)
-            }
-        };
         SessionSnapshot {
             root_converged: result.converged,
-            focus_satisfied: focus_width <= tolerance,
+            focus_satisfied: self.last_focus_satisfied,
             retained_bytes: result.stats.retained_bytes,
             advance_search_ms: 0.,
             result,
@@ -133,12 +123,7 @@ impl SolverSession {
 
     /// Reject invalid requests before changing the last published advance.
     pub fn advance(&mut self, limits: AdvanceOptions) -> Result<SessionSnapshot, &'static str> {
-        if limits
-            .focus_tolerance
-            .is_some_and(|t| !t.is_finite() || t < 0.)
-        {
-            return Err("focus tolerance must be finite and nonnegative");
-        }
+        limits.validate_focus()?;
         let shared = self.shared.as_ref().ok_or("session closed")?;
         let root = shared.arena.get(shared.root_id);
         limits.focus.validate(
@@ -149,7 +134,7 @@ impl SolverSession {
         let run = Advance::new(shared, limits);
         run.run(&mut self.pending, |_| {});
         self.last_stop = run.stop_reason();
-        self.last_focus = (limits.focus, run.tolerance());
+        self.last_focus_satisfied = run.focus_satisfied();
         let advance_search_ms = start.elapsed().as_secs_f64() * 1000.;
         self.search_ms += advance_search_ms;
         Ok(SessionSnapshot {

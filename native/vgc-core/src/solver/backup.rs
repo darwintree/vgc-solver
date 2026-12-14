@@ -306,6 +306,10 @@ pub fn backup_from(
 
     let max_updates = (solver.limits.max_nodes.max(1) as u64).saturating_mul(1000);
     while !scratch.queue.is_empty() {
+        // Leave remaining publications queued for a later advance.
+        if solver.goal_resolved() {
+            break;
+        }
         if solver.timed_out() {
             solver.set_stop_reason("time");
             break;

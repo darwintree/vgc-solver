@@ -407,7 +407,7 @@ impl PersistentState {
         } = self.phase
         {
             for a in remaining_actions.iter_mut() {
-                a.sub_order = 0;
+                // Resuming a queued move compares its saved sub_order before speed.
                 if ctx.active_count <= 1 {
                     a.target_side = None;
                     a.target_slot = None;

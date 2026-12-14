@@ -57,7 +57,40 @@ try {
 
 `focus` 默认为 `{kind: 'root'}`。也可用 `{kind: 'row', row: i}` 收窄 P1 纯行安全区间、`{kind: 'col', col: j}` 收窄 P2 纯列安全区间，或用 `pair` 收窄单格。根收敛后仍可继续聚焦。每次调用的 `focusTolerance` 默认取会话容差，可单独调小。`rootConverged` 与 `converged` 表示根达到会话容差，`focusSatisfied` 表示本次目标达标，`exact` 仍要求完整证书。根收敛时仍可能因时间或内存限制停止。
 
-`maxSearchMs` 限制本次搜索时间，`maxNodes` 和 `maxBytes` 分别限制累计节点数和保留存储的分配。时间和字节上限设为零时不限。`stats.retainedBytes` 是搜索图等保留分配的记账值，不等于进程 RSS。遇到 `memory_limit` 可提高预算续跑。`snapshot()` 与 `analyze()` 不推进搜索，保留最近的聚焦状态与停止原因。快照的 `stats.advanceSearchMs` 为零，`stats.searchMs` 为累计值。
+仅对 `pair`，可用 `focusGoal: {kind: 'upperAtMost', target: 0.2}` 或 `{kind: 'lowerAtLeast', target: 0.2}` 指定单侧目标。`target` 必须是 `[-1, 1]` 内的有限数，不能同时传 `focusTolerance`。设该格已发布的 P1 效用区间为 `[l, u]`，阈值为 `t`。
+
+| 目标 | 达标即停，`focusSatisfied: true` | 反证即停，`focusSatisfied: false` 且 `stopReason: 'stalled'` |
+| --- | --- | --- |
+| `upperAtMost` | `u <= t` | `l > t` |
+| `lowerAtLeast` | `l >= t` | `u < t` |
+
+每次 `advance()` 开始时和根矩阵发布新区间时都立即检查目标。达标时 `stopReason: null`。比较直接使用已发布的浮点端点，不加容差。若 `l < u`，则 `upperAtMost(l)` 和 `lowerAtLeast(u)` 仍未决。即使根已收敛或该格宽度小于会话容差，也要等到有单侧证书或搜索停止。
+
+调用者先读 `focusSatisfied`。若为假，按表中严格不等式检查 `payoffMatrixIntervals[i][j]`。只有满足反证条件才能判定目标不成立。ABI v2 沿用 `stalled`，搜索本身停滞也会返回这个原因。没有反证时仍属未决，保留 `time`、`max_nodes`、`memory_limit` 等实际停止原因，之后可增加预算续跑。
+
+同一会话可以依次切换阈值、方向或行动格。每次请求独立指定目标，省略 `focusGoal` 时按宽度判断。`snapshot()` 保留最近一次有效 `advance()` 的达标状态和停止原因，参数校验失败不覆盖它们。单侧目标不改变根容差或 `exact` 的判定。
+
+每个工作线程对指定行动格交替选择下界和上界，起始方向按线程编号错开。大矩阵后继的 `security` 策略根据局部区间和访问次数选择方向，`joint` 根据局部区间轮换 HP 角点。指定 `focusGoal` 时仍按上述方式交替调度，同时内部调度容差设为 0，影响前沿候选和惰性初始化的准入条件。
+
+`maxSearchMs` 限制本次搜索时间，`maxNodes` 和 `maxBytes` 分别限制累计节点数和保留存储的分配。时间和字节上限设为零时不限。`stats.retainedBytes` 是搜索图等保留分配的记账值，不等于进程 RSS。遇到 `memory_limit` 可提高预算续跑。`snapshot()` 与 `analyze()` 不推进搜索。快照的 `stats.advanceSearchMs` 为零，`stats.searchMs` 为累计值。
+
+### 只读检查 HP 盒与规范状态
+
+从仓库根目录构建并运行 [inspect_partition](../../native/vgc-core/examples/inspect_partition.rs)。输入使用原生 ABI 的 `encodeStaticContext` 和 `encodePersistentState` 生成的二进制文件。每个行动对或状态按参数顺序输出一行 JSON。
+
+```sh
+cargo build --offline --release --example inspect_partition --manifest-path native/vgc-core/Cargo.toml
+native/vgc-core/target/release/examples/inspect_partition inspect ctx.bin state.bin 0,0 1,0
+native/vgc-core/target/release/examples/inspect_partition canonicalize ctx.bin state.bin other.bin
+```
+
+`inspect` 接受一个或多个从零开始的 `行,列`，对应会话的 `rootActions1`、`rootActions2`。它直接计算该格的分布，合并强制 1×1 换人，再按原生搜索规则格式化。前两项计数是原始结果数和换人处理后的结果数。`formattedBeforeTail` 和 `formattedAfterTail` 分别为尾部归桶前后的项数。
+
+归桶后各类的 `count` 和 `mass` 互斥。终局和具体状态单列。有上角点的盒按是否需要不倒下或无吸血条件分组；缺少上角点时，含可变 opaque 轴的盒归入 `noUpperOpaque`，其余归入 `noUpperOther`。`distinctUpperStates` 统计两类可用上角点按完整规范状态去重后的数量，条件角点仍需验证条件。`deferredTail` 只计桶及其质量，`deferredItems` 为桶内项数。未解析的 `remainingMass` 单列。诊断不推进搜索，也不把尾部质量当作已知收益。
+
+`canonicalize` 接受同一上下文的一个或多个状态文件。`index` 从零开始，`canonicalHex` 是规范化后用原生编码器写出的完整字节，`canonicalHash` 是 16 位十六进制哈希。判断身份时比较同一上下文下的完整字节，哈希仅用于索引。
+
+终局只按胜负方或平局区分。规范化会清空双方队伍和出战槽位，当前 ABI 解码器要求每方有一个或两个出战槽位。因此终局的 `canonicalHex` 仅用作身份键，需要重新解码时请保留原始输入。
 
 ## 一个区间传播例子
 

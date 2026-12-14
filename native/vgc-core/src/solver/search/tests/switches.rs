@@ -105,3 +105,112 @@ fn replacement_requires_one_legal_action_on_each_side() {
         assert_eq!(step.remaining_mass, 0.2);
     }
 }
+
+#[test]
+fn diagnostics_require_pending_switches_and_unique_queued_actors() {
+    use crate::abi::encode_persistent_state;
+    use crate::solver::search::diagnostics::{canonicalize, validate_structure};
+
+    let (ctx, step) = replacement(1);
+    let valid = &step.outcomes[0].state;
+    assert!(validate_structure(&ctx, valid).is_ok());
+    for empty in [true, false] {
+        let mut state = valid.clone();
+        let BattlePhase::Switch {
+            pending_slots,
+            remaining_actions,
+            ..
+        } = &mut state.phase
+        else {
+            unreachable!()
+        };
+        if empty {
+            pending_slots.clear();
+        } else {
+            remaining_actions.push(remaining_actions[0]);
+        }
+        assert!(validate_structure(&ctx, &state).is_err());
+        assert!(canonicalize(&ctx, &encode_persistent_state(&state)).is_err());
+    }
+}
+
+#[test]
+fn queued_quick_draw_keeps_a_distinct_distribution_key_session_node_and_winner() {
+    use crate::abi::encode_persistent_state;
+    use crate::engine::branch::{finalize_outcomes_dist, WorkingBranch};
+    use crate::solver::backup::BackupScratch;
+    use crate::solver::search::{diagnostics::canonicalize, ops::intern_state};
+
+    // After the forced replacement, either spread move KOs all opponents.
+    let (mut ctx, _) = deterministic_ko();
+    ctx.game_type = GameType::Doubles;
+    ctx.active_count = 2;
+    for (s, side) in ctx.sides.iter_mut().enumerate() {
+        side.team[0].max_hp = 1;
+        side.team[0].moves[0].target = MoveTargetType::AllAdjacentFoes;
+        side.team.resize(3 - s, side.team[0].clone());
+    }
+    let mut normal = make_state(&ctx);
+    for side in &mut normal.sides {
+        side.pokemon[1].hp = 0;
+        side.pokemon[1].fainted = true;
+    }
+    let queued = |side, speed| PendingQueuedAction {
+        side,
+        slot: 0,
+        move_index: 0,
+        mega: false,
+        target_side: None,
+        target_slot: None,
+        priority: 0,
+        speed,
+        sub_order: 1,
+    };
+    normal.phase = BattlePhase::Switch {
+        pending_slots: vec![PendingSwitchSlot {
+            side: 0,
+            slot: 1,
+            revive: false,
+            baton_pass: false,
+            shed_tail_hp: 0,
+        }],
+        remaining_actions: vec![queued(0, 200), queued(1, 10)],
+        needs_end_of_turn: true,
+    };
+    let mut quick = normal.clone();
+    if let BattlePhase::Switch {
+        remaining_actions, ..
+    } = &mut quick.phase
+    {
+        remaining_actions[1].sub_order = 2;
+    }
+    let key = |state| canonicalize(&ctx, &encode_persistent_state(state)).unwrap();
+    assert_ne!(key(&normal).bytes, key(&quick).bytes);
+    let branches = vec![
+        WorkingBranch::from_root(normal.clone(), 0.25),
+        WorkingBranch::from_root(quick.clone(), 0.5),
+        WorkingBranch::from_root(normal.clone(), 0.25),
+    ];
+    let step = finalize_outcomes_dist(&ctx, branches, 0., 3);
+    assert_eq!(step.outcomes.len(), 2);
+    assert!(step.outcomes.iter().all(|o| o.prob == 0.5));
+    let session = SolverSession::new(ctx.clone(), normal.clone(), Default::default());
+    let solver = Advance::new(session.shared(), Default::default());
+    let mut scratch = BackupScratch::new();
+    let ids: Vec<_> = step
+        .outcomes
+        .into_iter()
+        .map(|o| intern_state(&solver, o.state, &mut scratch).unwrap())
+        .collect();
+    assert_eq!(ids[0], solver.root_id);
+    assert_ne!(ids[0], ids[1]);
+    assert_ne!(
+        solver.arena.get(ids[0]).state,
+        solver.arena.get(ids[1]).state
+    );
+    for (state, winner) in [(normal, 1.), (quick, -1.)] {
+        let result = solve_bounded(ctx.clone(), state, options(100, 1e-6));
+        assert!(result.exact);
+        assert_eq!((result.lower_bound, result.upper_bound), (winner, winner));
+    }
+}

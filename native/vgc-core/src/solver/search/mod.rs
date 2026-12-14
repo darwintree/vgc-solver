@@ -1,5 +1,6 @@
 //! Persistent bounded search and its one-shot compatibility entry point.
 mod advance;
+pub mod diagnostics;
 mod forced_switch;
 pub mod ops;
 mod result;
@@ -12,7 +13,7 @@ use crate::context::StaticContext;
 use crate::solver::arena::{BoundSnapshot, ChunkedArena, NodeId, PpTemplateCache, ShardedTT};
 use crate::solver::backup::BackupScratch;
 use crate::solver::dominance::{apply_exact_wakes, DominanceIndex, ExactWakeEvent};
-pub use crate::solver::frontier::FocusTarget;
+pub use crate::solver::frontier::{FocusGoal, FocusTarget};
 use crate::solver::frontier::{FrontierConfig, SelectionPolicy};
 use crate::solver::memory_budget::MemoryBudget;
 use crate::solver::signatures::MonotoneAnalyzer;

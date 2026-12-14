@@ -26,7 +26,7 @@ pub fn run_parallel_search(solver: &Advance, root_id: NodeId, pending: &mut Back
     let workers = solver.options.threads.clamp(1, 64);
 
     if workers <= 1
-        || solver.focus_satisfied.load(Ordering::Acquire)
+        || solver.focus_resolved()
         || solver.timed_out()
         || (solver.limits.focus == crate::solver::frontier::FocusTarget::Root
             && root_cell_count(solver, root_id) <= 1)
@@ -102,6 +102,9 @@ fn worker_loop(
         iterations += 1;
         if worker_id == 0 && iterations.is_multiple_of(4) && solver.arena.get(root_id).is_dirty() {
             backup_from(solver, &[root_id], backup, false);
+            if solver.goal_resolved() {
+                return;
+            }
         }
 
         let selected =
@@ -164,6 +167,9 @@ fn worker_loop(
             repeats = 0;
         }
 
+        if solver.goal_resolved() {
+            return;
+        }
         let (node_id, did_work) = execute_action(solver, action, &path, &mut turn, backup);
         if did_work {
             // RefreshOnly / RefreshCell already observed dirty groups. Wait for
@@ -320,7 +326,7 @@ fn wait_for_work(
         active_workers.fetch_add(1, Ordering::AcqRel);
         return true;
     }
-    if solver.focus_satisfied.load(Ordering::Acquire) {
+    if solver.focus_resolved() {
         solver.done.store(true, Ordering::Release);
         return false;
     }

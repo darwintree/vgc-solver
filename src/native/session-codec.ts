@@ -16,6 +16,10 @@ export type FocusTarget =
   | {kind: 'col'; col: number}
   | {kind: 'pair'; row: number; col: number};
 
+export type FocusGoal =
+  | {kind: 'upperAtMost'; target: number}
+  | {kind: 'lowerAtLeast'; target: number};
+
 export interface AdvanceOptions {
   /** Per-call wall time. Zero disables the deadline. */
   maxSearchMs?: number;
@@ -25,6 +29,8 @@ export interface AdvanceOptions {
   maxBytes?: number;
   focus?: FocusTarget;
   focusTolerance?: number;
+  /** Pair-only threshold in P1 utility units. Mutually exclusive with focusTolerance. */
+  focusGoal?: FocusGoal;
 }
 
 export interface NativeSessionSnapshot {
@@ -65,25 +71,44 @@ export function encodeSessionOptions({
 }
 
 export function encodeAdvanceOptions({
-  maxSearchMs = 0, maxNodes = 100000, maxBytes = 0, focus = {kind: 'root'}, focusTolerance,
+  maxSearchMs = 0, maxNodes = 100000, maxBytes = 0, focus = {kind: 'root'}, focusTolerance, focusGoal,
 }: AdvanceOptions = {}): Buffer {
   const w = new BinWriter(42);
   w.writeHeader(PAYLOAD_ADVANCE_OPTIONS);
   w.writeU64(BigInt(integer(maxSearchMs, 'maxSearchMs')));
   w.writeU32(integer(maxNodes, 'maxNodes', 0xffffffff));
   w.writeU64(BigInt(integer(maxBytes, 'maxBytes')));
-  const tag = ['root', 'row', 'col', 'pair'].indexOf(focus?.kind);
+  const kind = focus?.kind;
+  const hasRow = focus != null && 'row' in focus;
+  const hasCol = focus != null && 'col' in focus;
+  const row = hasRow ? focus.row : undefined;
+  const col = hasCol ? focus.col : undefined;
+  const goalKind = focusGoal?.kind;
+  const target = focusGoal?.target;
+  let tag = ['root', 'row', 'col', 'pair'].indexOf(kind);
   if (tag < 0) throw new RangeError('Invalid focus kind');
-  const hasRow = focus.kind === 'row' || focus.kind === 'pair';
-  const hasCol = focus.kind === 'col' || focus.kind === 'pair';
-  if ((!hasRow && 'row' in focus) || (!hasCol && 'col' in focus)) {
+  if (hasRow !== (kind === 'row' || kind === 'pair') || hasCol !== (kind === 'col' || kind === 'pair')) {
     throw new RangeError('Unexpected focus coordinates');
   }
+  let value = 0;
+  if (focusGoal !== undefined) {
+    if (kind !== 'pair') throw new RangeError('focusGoal requires pair focus');
+    if (focusTolerance !== undefined) throw new RangeError('Cannot combine focusGoal and focusTolerance');
+    if (goalKind === 'upperAtMost') tag = 4;
+    else if (goalKind === 'lowerAtLeast') tag = 5;
+    else throw new RangeError('Invalid focusGoal kind');
+    value = target!;
+    if (!Number.isFinite(value) || value < -1 || value > 1) {
+      throw new RangeError('focusGoal target must be finite and in [-1, 1]');
+    }
+  } else if (focusTolerance !== undefined) {
+    value = nonnegative(focusTolerance, 'focusTolerance');
+  }
   w.writeU8(tag);
-  w.writeU16(hasRow ? integer(focus.row, 'focus row', 0xffff) : 0);
-  w.writeU16(hasCol ? integer(focus.col, 'focus column', 0xffff) : 0);
+  w.writeU16(hasRow ? integer(row!, 'focus row', 0xffff) : 0);
+  w.writeU16(hasCol ? integer(col!, 'focus column', 0xffff) : 0);
   w.writeBool(focusTolerance !== undefined);
-  w.writeF64(focusTolerance === undefined ? 0 : nonnegative(focusTolerance, 'focusTolerance'));
+  w.writeF64(value);
   return w.finish();
 }
 

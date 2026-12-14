@@ -2,7 +2,7 @@ use super::certificates::{damage_position, large_position};
 use super::*;
 use crate::solver::arena::{BoundedOutcome, CellEquivClass, NodeId};
 use crate::solver::backup::{backup_from, BackupScratch};
-use crate::solver::search::{ops, BoundedSolveResult};
+use crate::solver::search::{ops, BoundedSolveResult, FocusGoal, FocusTarget};
 use std::sync::atomic::Ordering;
 
 fn nested(old: &BoundedSolveResult, new: &BoundedSolveResult) {
@@ -23,6 +23,168 @@ fn nested(old: &BoundedSolveResult, new: &BoundedSolveResult) {
     assert!(b.nodes >= a.nodes && b.search_ms >= a.search_ms);
     assert!(b.backup_updates >= a.backup_updates && b.expanded_cells >= a.expanded_cells);
     assert!(b.transition_calls >= a.transition_calls && b.simulator_runs >= a.simulator_runs);
+}
+
+#[test]
+fn pair_thresholds_stop_on_partial_publications_and_preserve_pending_work() {
+    use FocusGoal::{LowerAtLeast, UpperAtMost};
+    for (utility, goal, satisfied) in [
+        (-1., UpperAtMost(-0.4), true),
+        (-1., LowerAtLeast(0.), false),
+        (1., LowerAtLeast(0.4), true),
+        (1., UpperAtMost(0.), false),
+    ] {
+        let (ctx, state) = deterministic_ko();
+        let mut session = SolverSession::new(ctx, state.clone(), Default::default());
+        let solver = session.shared();
+        let child = solver.arena.alloc(state, None).unwrap();
+        let root = solver.arena.get(solver.root_id);
+        {
+            let mut matrix = root.matrix.get().unwrap().write().unwrap();
+            let gid = matrix.get_or_create_group(0, 0).0;
+            matrix.group_mut(gid).outcomes = Some(vec![
+                BoundedOutcome::terminal(0.75, utility, 0),
+                BoundedOutcome::concrete_interned(0.25, child, 0),
+            ]);
+            matrix.mark_group_dirty(gid);
+        }
+        session.pending.push(child);
+        let limits = AdvanceOptions {
+            focus: FocusTarget::Pair(0, 0),
+            focus_goal: Some(goal),
+            ..Default::default()
+        };
+        let first = session.advance(limits).unwrap();
+        assert_eq!(first.focus_satisfied, satisfied);
+        assert_eq!(
+            first.result.stop_reason.as_deref(),
+            (!satisfied).then_some("stalled")
+        );
+        assert!(!first.root_converged && !first.result.exact);
+        let lo = first.result.payoff_matrix_lower[0];
+        let hi = first.result.payoff_matrix_upper[0];
+        assert!((hi - lo - 0.5).abs() < 1e-12);
+        assert_eq!(first.result.stats.transition_calls, 0);
+        assert_eq!(session.pending, [child]);
+        assert_eq!(session.snapshot().result, first.result);
+        assert_eq!(session.snapshot().focus_satisfied, satisfied);
+        // Equality on the requested side succeeds. Equality on the other
+        // side leaves the outcome open, so the budget is consulted.
+        let refuted = if utility > 0. {
+            UpperAtMost(lo.next_down())
+        } else {
+            LowerAtLeast(hi.next_up())
+        };
+        for (goal, stop) in [
+            (UpperAtMost(hi), None),
+            (LowerAtLeast(lo), None),
+            (UpperAtMost(lo), Some("memory_limit")),
+            (LowerAtLeast(hi), Some("memory_limit")),
+            (UpperAtMost(hi.next_down()), Some("memory_limit")),
+            (LowerAtLeast(lo.next_up()), Some("memory_limit")),
+            // Refutation needs only one representable step past the endpoint.
+            (refuted, Some("stalled")),
+        ] {
+            let next = session
+                .advance(AdvanceOptions {
+                    focus_goal: Some(goal),
+                    max_bytes: 1,
+                    ..limits
+                })
+                .unwrap();
+            assert_eq!(next.focus_satisfied, stop.is_none());
+            assert_eq!(next.result.stop_reason.as_deref(), stop);
+            assert_eq!(
+                next.result.stats.backup_updates,
+                first.result.stats.backup_updates
+            );
+            let read = session.snapshot();
+            assert_eq!(read.focus_satisfied, next.focus_satisfied);
+            assert_eq!(read.result, next.result);
+            assert_eq!(session.pending, [child]);
+        }
+    }
+}
+
+#[test]
+fn pending_pair_resumes_with_the_current_request() {
+    use FocusGoal::{LowerAtLeast, UpperAtMost};
+    let (ctx, state) = deterministic_ko();
+    let mut session = SolverSession::new(ctx, state, Default::default());
+    let limits = AdvanceOptions {
+        focus: FocusTarget::Pair(0, 0),
+        focus_goal: Some(UpperAtMost(-1.)),
+        ..Default::default()
+    };
+    let mut expired = Advance::new(session.shared(), limits);
+    expired.deadline = Some(std::time::Instant::now());
+    expired.run(&mut Vec::new(), |_| panic!("expired advance selected work"));
+    assert!(!expired.focus_resolved());
+    assert_eq!(expired.stop_reason().as_deref(), Some("time"));
+
+    for (goal, cap, stop) in [
+        (UpperAtMost(-1.), 1, Some("max_nodes")),
+        (LowerAtLeast(1.), 100, None),
+        (UpperAtMost(1.0_f64.next_down()), 1, Some("stalled")),
+        (UpperAtMost(1.), 1, None),
+    ] {
+        let next = session
+            .advance(AdvanceOptions {
+                focus_goal: Some(goal),
+                max_nodes: cap,
+                ..limits
+            })
+            .unwrap();
+        assert_eq!(next.focus_satisfied, stop.is_none());
+        assert_eq!(next.result.stop_reason.as_deref(), stop);
+        assert_eq!(
+            next.result.stats.transition_calls,
+            u64::from(stop != Some("max_nodes"))
+        );
+        let read = session.snapshot();
+        assert_eq!(read.focus_satisfied, next.focus_satisfied);
+        assert_eq!(read.result, next.result);
+    }
+}
+
+#[test]
+fn invalid_pair_goals_leave_the_last_advance_intact() {
+    let (ctx, state) = deterministic_ko();
+    let mut session = SolverSession::new(ctx, state, Default::default());
+    let valid = AdvanceOptions {
+        focus: FocusTarget::Pair(0, 0),
+        focus_goal: Some(FocusGoal::UpperAtMost(0.)),
+        ..Default::default()
+    };
+    let done = session.advance(valid).unwrap();
+    assert!(done.root_converged && done.result.exact && !done.focus_satisfied);
+    assert_eq!(done.result.stop_reason.as_deref(), Some("stalled"));
+    let before = session.snapshot();
+    for invalid in [
+        AdvanceOptions {
+            focus: FocusTarget::Row(0),
+            ..valid
+        },
+        AdvanceOptions {
+            focus: FocusTarget::Pair(0, 1),
+            ..valid
+        },
+        AdvanceOptions {
+            focus_tolerance: Some(0.),
+            ..valid
+        },
+        AdvanceOptions {
+            focus_goal: Some(FocusGoal::LowerAtLeast(f64::NAN)),
+            ..valid
+        },
+        AdvanceOptions {
+            focus_goal: Some(FocusGoal::UpperAtMost(-1.1)),
+            ..valid
+        },
+    ] {
+        assert!(session.advance(invalid).is_err());
+        assert_eq!(session.snapshot(), before);
+    }
 }
 
 #[test]

@@ -8,8 +8,11 @@ import {
 } from './session-codec';
 import {formatNativeResult, prepareNativeBattle} from './solve-battle';
 
+export type {AdvanceOptions, FocusGoal, FocusTarget, SessionOptions} from './session-codec';
+
 export interface SnapshotResult extends BoundedResult {
   rootConverged: boolean;
+  /** Whether the most recent advance met its goal, independently of root convergence. */
   focusSatisfied: boolean;
   stats: BoundedResult['stats'] & {retainedBytes: number; advanceSearchMs: number};
 }

@@ -9,7 +9,7 @@
 mod descend;
 mod fallback;
 mod focus;
-pub use focus::FocusTarget;
+pub use focus::{FocusGoal, FocusTarget};
 pub mod joint;
 mod policy;
 mod scan;

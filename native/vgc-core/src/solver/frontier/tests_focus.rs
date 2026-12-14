@@ -155,6 +155,117 @@ fn rotating_priorities_are_negative_transposes() {
 }
 
 #[test]
+fn pair_proof_alternates_from_each_workers_starting_direction() {
+    let arena = ChunkedArena::new();
+    let id = node_with_matrix(&arena, 2, 2, 100);
+    let root = arena.get(id);
+    let matrix = root.matrix.get().unwrap().read().unwrap();
+    for worker_id in 0..2 {
+        let config = FrontierConfig {
+            focus: FocusTarget::Pair(1, 0),
+            worker_id,
+            ..Default::default()
+        };
+        let mut scratch = FrontierScratch::new();
+        for turn in 0..4 {
+            let (c, lower) = focus::choose(&arena, root, &matrix, &config, &mut scratch).unwrap();
+            assert_eq!((c.i, c.j), (1, 0));
+            assert_eq!(lower, (turn + worker_id).is_multiple_of(2));
+        }
+    }
+}
+
+#[test]
+fn large_security_descendant_selects_its_local_direction() {
+    let arena = ChunkedArena::new();
+    let root = node_with_matrix(&arena, 1, 1, 100);
+    let child = node_with_matrix(&arena, 6, 6, 90);
+    {
+        let mut m = arena.get(root).matrix.get().unwrap().write().unwrap();
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_interned(1., child, 0)]);
+    }
+    {
+        let mut m = arena.get(child).matrix.get().unwrap().write().unwrap();
+        // The weakest reply in the best row is (0,1). The strongest
+        // response to the best column is (1,0).
+        m.set_test_bounds(0, [-0.1, 0.1]);
+        for k in 1..6 {
+            let endpoint = if k == 1 { 0.4 } else { 0.2 };
+            m.set_test_bounds(k, [-endpoint, 0.9]);
+            m.set_test_bounds(k * 6, [-0.9, endpoint]);
+        }
+        refresh_axis_stats(&mut m);
+    }
+    let config = FrontierConfig {
+        focus: FocusTarget::Pair(0, 0),
+        selection_policy: SelectionPolicy::Security,
+        ..Default::default()
+    };
+    // At a square, fully open descendant, odd visits flip the inherited
+    // direction. Both visits therefore target the best column.
+    let mut scratch = FrontierScratch::new();
+    for _ in 0..2 {
+        assert!(matches!(
+            select_frontier(&arena, root, &config, &mut scratch),
+            Some(FrontierAction::ExpandCell { node, i: 1, j: 0, .. }) if node == child
+        ));
+    }
+}
+
+#[test]
+fn joint_descendant_rotates_hp_corners_and_skips_closed_ones() {
+    use crate::solver::signatures::MonotoneBoxData;
+    let arena = ChunkedArena::new();
+    let root = node_with_matrix(&arena, 1, 1, 100);
+    let child = node_with_matrix(&arena, 1, 1, 90);
+    let lo = node_with_matrix(&arena, 1, 1, 70);
+    let hi = node_with_matrix(&arena, 1, 1, 80);
+    let mut outcome = BoundedOutcome::monotone_box(
+        MonotoneBoxData {
+            prob: 1.,
+            faint_mask: 0,
+            lower_req_no_faint_mask: 0,
+            lower_req_no_drain: false,
+            upper_req_no_faint_mask: 0,
+            upper_req_no_drain: false,
+            base_state: arena.get(child).state.clone().into(),
+            parent_fainted_mask: 0,
+            axes: vec![],
+            can_lower: true,
+            can_upper: true,
+            tail: None,
+        }
+        .into(),
+    );
+    outcome.child = Some(lo);
+    outcome.upper_child = Some(hi);
+    for (id, edge) in [
+        (root, BoundedOutcome::concrete_interned(1., child, 0)),
+        (child, outcome),
+    ] {
+        let mut m = arena.get(id).matrix.get().unwrap().write().unwrap();
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![edge]);
+    }
+    let config = FrontierConfig {
+        focus: FocusTarget::Pair(0, 0),
+        worker_id: 1,
+        selection_policy: SelectionPolicy::Joint,
+        ..Default::default()
+    };
+    let mut scratch = FrontierScratch::new();
+    let mut select = || match select_frontier(&arena, root, &config, &mut scratch) {
+        Some(FrontierAction::ExpandCell { node, .. }) => node,
+        other => panic!("unexpected box action {other:?}"),
+    };
+    assert_eq!(select(), lo);
+    assert_eq!(select(), hi);
+    arena.get(lo).bound.update_upper(-1., 1, 0, false);
+    assert_eq!(select(), hi);
+}
+
+#[test]
 fn unknown_pair_descends_and_fallback_stays_in_its_subtree() {
     let arena = ChunkedArena::new();
     let root = node_with_matrix(&arena, 2, 2, 100);
