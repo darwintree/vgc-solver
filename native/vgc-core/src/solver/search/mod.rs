@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use crate::context::StaticContext;
 use crate::solver::arena::BoundSnapshot;
-use crate::solver::arena::{ChunkedArena, NodeId, PpTemplateCache, ShardedTT, EPSILON};
+use crate::solver::arena::{ChunkedArena, NodeId, PpTemplateCache, ShardedTT};
 use crate::solver::backup::{backup_from, BackupScratch};
 use crate::solver::dominance::DominanceIndex;
 use crate::solver::frontier::{
@@ -225,7 +225,7 @@ impl SharedSolver {
 
     pub fn is_converged(&self) -> bool {
         let bound = self.root_bound();
-        bound.upper - bound.lower <= self.options.tolerance + EPSILON
+        bound.upper - bound.lower <= self.options.tolerance
     }
 
     /// Consume all registration or propagation output before reusing scratch.
@@ -258,16 +258,20 @@ impl SharedSolver {
         scratch.parent_links.clear();
         scratch.parent_links.extend(child.snapshot_parents());
         let links = std::mem::take(&mut scratch.parent_links);
-        for link in links.iter() {
-            let Some(parent) = self.arena.try_get(link.parent) else {
+        // Consecutive edges into the same matrix need just one write lock.
+        for batch in links.chunk_by(|a, b| a.parent == b.parent) {
+            let id = batch[0].parent;
+            let Some(parent) = self.arena.try_get(id) else {
                 continue;
             };
             if let Some(lock) = parent.matrix.get() {
                 let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
-                matrix.mark_group_dirty(link.group_id);
+                for link in batch {
+                    matrix.mark_group_dirty(link.group_id);
+                }
             }
             parent.mark_dirty();
-            scratch.dirty_parents.push(link.parent);
+            scratch.dirty_parents.push(id);
         }
         scratch.parent_links = links;
     }
@@ -362,7 +366,7 @@ impl SharedSolver {
 
         let width = (bound.upper - bound.lower).max(0.0);
         let stop_reason = self.stop_reason();
-        let converged = width <= self.options.tolerance + EPSILON;
+        let converged = width <= self.options.tolerance;
         BoundedSolveResult {
             value: (bound.lower + bound.upper) / 2.0,
             lower_bound: bound.lower,
@@ -453,10 +457,12 @@ fn prepare(
     } else {
         Some(search_start + std::time::Duration::from_millis(options.max_search_ms))
     };
+    let mut arena = ChunkedArena::new();
+    arena.linear_pp = analyzer.pp_linear_safe;
     let solver = SharedSolver {
         ctx,
         analyzer,
-        arena: ChunkedArena::new(),
+        arena,
         tt: ShardedTT::new(),
         dominance: DominanceIndex::with_tolerance(options.tolerance),
         pp_cache: PpTemplateCache::new(),

@@ -4,11 +4,14 @@
 //! routines in src/bounded-solver.ts. A node matrix lock is taken for one node
 //! at a time and dropped before dominance, transposition-table or parents locks.
 
+mod axes;
+use crate::solver::pp_domain::Requirements;
+use axes::{recompute_dirty_axes, record_changed, CellChange};
 mod cell;
 mod certificate;
 
 pub(crate) use cell::box_side;
-pub use cell::compute_cell_bounds;
+use cell::compute_cell_bounds;
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
@@ -23,7 +26,7 @@ use crate::solver::arena::{
 };
 use crate::solver::dominance::PropagationOutput;
 use crate::solver::matrix::{solve_matrix_fast, FastSolveHints, MatrixScratch, MatrixSolution};
-use crate::solver::protect::try_protect_contraction;
+use crate::solver::protect::contract_snapshot;
 use crate::solver::search::SharedSolver;
 
 /// Matrix side index: 0 = lower / P1 rows, 1 = upper / P2 columns.
@@ -40,9 +43,7 @@ pub enum RefreshStatus {
 
 impl RefreshStatus {
     fn from_bounds(before: BoundSnapshot, after: BoundSnapshot) -> Self {
-        let changed = (after.lower - before.lower).abs() > EPSILON
-            || (after.upper - before.upper).abs() > EPSILON
-            || after.exact_certified != before.exact_certified;
+        let changed = after != before;
         if changed {
             Self::Changed
         } else {
@@ -56,6 +57,8 @@ impl RefreshStatus {
 pub struct BackupScratch {
     pub matrix_scratch: MatrixScratch,
     pub prop_out: PropagationOutput,
+    // One publication per matrix side and at most one Protect contraction.
+    publications: SmallVec<[BoundSnapshot; 3]>,
     pub dirty_parents: Vec<NodeId>,
     pub queue: VecDeque<NodeId>,
     pub queued: FxHashSet<NodeId>,
@@ -125,179 +128,6 @@ fn certify_if_exact(solver: &SharedSolver, node: &SearchNode, matrix: &NodeMatri
 }
 
 /// One flat cell endpoint change.
-struct CellChange {
-    i: usize,
-    j: usize,
-    old_lo: f64,
-    old_hi: f64,
-    new_lo: f64,
-    new_hi: f64,
-    probes: u32,
-}
-
-/// Records one flat matrix cell change and updates axis accumulators.
-fn record_changed(
-    matrix: &mut NodeMatrix,
-    change: CellChange,
-    mask: &mut u8,
-    changed_lower: &mut Vec<(u16, u16)>,
-    changed_upper: &mut Vec<(u16, u16)>,
-    non_monotone: &mut [bool; 2],
-) {
-    let CellChange {
-        i,
-        j,
-        old_lo,
-        old_hi,
-        new_lo,
-        new_hi,
-        probes,
-    } = change;
-    let idx = matrix.idx(i, j);
-    if new_lo != old_lo {
-        *mask |= 1;
-        matrix.lower_matrix[idx] = new_lo;
-        changed_lower.push((i as u16, j as u16));
-        if old_lo <= DEFAULT_LOWER + FRONTIER_TIE_EPSILON
-            && new_lo > DEFAULT_LOWER + FRONTIER_TIE_EPSILON
-        {
-            matrix.row_blockers[i] -= 1;
-        }
-        let delta = new_lo - old_lo;
-        matrix.row_lower_sum[i] += delta;
-        if delta > 1e-4 {
-            matrix.row_stall_probes[i].store(0, Ordering::Relaxed);
-        }
-        if new_lo > old_lo {
-            if new_lo > matrix.col_opt_ceil[j] {
-                matrix.col_opt_ceil[j] = new_lo;
-            }
-            if old_lo <= matrix.row_floor[i] {
-                matrix.mark_row_dirty(i);
-            }
-        } else {
-            non_monotone[LOWER] = true;
-            matrix.mark_row_dirty(i);
-            matrix.mark_col_dirty(j);
-        }
-    }
-    if new_hi != old_hi {
-        *mask |= 2;
-        matrix.upper_matrix[idx] = new_hi;
-        changed_upper.push((i as u16, j as u16));
-        if old_hi >= DEFAULT_UPPER - FRONTIER_TIE_EPSILON
-            && new_hi < DEFAULT_UPPER - FRONTIER_TIE_EPSILON
-        {
-            matrix.col_blockers[j] -= 1;
-        }
-        let delta = new_hi - old_hi;
-        matrix.col_upper_sum[j] += delta;
-        if delta < -1e-4 {
-            matrix.col_stall_probes[j].store(0, Ordering::Relaxed);
-        }
-        if new_hi < old_hi {
-            if new_hi < matrix.row_opt_floor[i] {
-                matrix.row_opt_floor[i] = new_hi;
-            }
-            if old_hi >= matrix.col_ceil[j] {
-                matrix.mark_col_dirty(j);
-            }
-        } else {
-            non_monotone[UPPER] = true;
-            matrix.mark_row_dirty(i);
-            matrix.mark_col_dirty(j);
-        }
-    }
-    if probes > 0
-        && old_lo <= DEFAULT_LOWER + EPSILON
-        && old_hi >= DEFAULT_UPPER - EPSILON
-        && (new_lo > DEFAULT_LOWER + EPSILON || new_hi < DEFAULT_UPPER - EPSILON)
-    {
-        matrix.row_opaque_probes[i].fetch_sub(probes as i32, Ordering::Relaxed);
-        matrix.col_opaque_probes[j].fetch_sub(probes as i32, Ordering::Relaxed);
-    }
-}
-
-/// Rebuilds row floors and column ceils touched since the last refresh.
-fn recompute_dirty_axes(matrix: &mut NodeMatrix, non_monotone: [bool; 2]) {
-    let (m, n) = (matrix.m, matrix.n);
-    for r_idx in 0..matrix.dirty_row_list.len() {
-        let i = matrix.dirty_row_list[r_idx] as usize;
-        matrix.dirty_row_flags[i] = 0;
-        let row = &matrix.lower_matrix[i * n..(i + 1) * n];
-        let mut rf = row[0];
-        if rf > DEFAULT_LOWER {
-            for &v in &row[1..] {
-                rf = rf.min(v);
-                if rf <= DEFAULT_LOWER {
-                    break;
-                }
-            }
-        }
-        if rf > matrix.row_floor[i] + EPSILON {
-            matrix.row_stall_probes[i].store(0, Ordering::Relaxed);
-        }
-        matrix.row_floor[i] = rf;
-        if !non_monotone[LOWER] && rf > matrix.best_pure_row_floor {
-            matrix.best_pure_row_floor = rf;
-        }
-        if non_monotone[UPPER] {
-            let urow = &matrix.upper_matrix[i * n..(i + 1) * n];
-            let mut rof = urow[0];
-            for &v in &urow[1..] {
-                rof = rof.min(v);
-            }
-            matrix.row_opt_floor[i] = rof;
-        }
-    }
-    matrix.dirty_row_list.clear();
-
-    for c_idx in 0..matrix.dirty_col_list.len() {
-        let j = matrix.dirty_col_list[c_idx] as usize;
-        matrix.dirty_col_flags[j] = 0;
-        let mut cc = matrix.upper_matrix[j];
-        if cc < DEFAULT_UPPER {
-            for i in 1..m {
-                cc = cc.max(matrix.upper_matrix[i * n + j]);
-                if cc >= DEFAULT_UPPER {
-                    break;
-                }
-            }
-        }
-        if cc < matrix.col_ceil[j] - EPSILON {
-            matrix.col_stall_probes[j].store(0, Ordering::Relaxed);
-        }
-        matrix.col_ceil[j] = cc;
-        if !non_monotone[UPPER] && cc < matrix.best_pure_col_ceil {
-            matrix.best_pure_col_ceil = cc;
-        }
-        if non_monotone[LOWER] {
-            let mut coc = matrix.lower_matrix[j];
-            for i in 1..m {
-                coc = coc.max(matrix.lower_matrix[i * n + j]);
-            }
-            matrix.col_opt_ceil[j] = coc;
-        }
-    }
-    matrix.dirty_col_list.clear();
-
-    if non_monotone[LOWER] && m > 0 {
-        matrix.best_pure_row_floor = matrix
-            .row_floor
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max);
-    }
-    if non_monotone[UPPER] && n > 0 {
-        matrix.best_pure_col_ceil = matrix
-            .col_ceil
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-    }
-}
-
-/// Solves one side of the node matrix and applies the security interval.
 fn solve_side(
     solver: &SharedSolver,
     node: &SearchNode,
@@ -379,62 +209,87 @@ fn solve_side(
         }
     }
 
-    // Security value and provenance over the opponent support, one pass.
-    let flags = [node.action_flags1.get(), node.action_flags2.get()][k];
-    let (mut depth, mut faint, mut drain) = (0u16, 0u16, false);
-    for &support in &scratch.sup_idx {
-        if let Some(&(has_drain, action_bits)) = flags.and_then(|f| f.get(support)) {
-            drain |= has_drain;
-            faint |= action_bits;
-        }
-    }
-    let mut security = [f64::INFINITY, f64::NEG_INFINITY][k];
-    for other in 0..[n, m][k] {
-        let mut sum = 0.0;
-        for (q, &support) in scratch.sup_idx.iter().enumerate() {
-            let (i, j) = if k == LOWER {
-                (support, other)
-            } else {
-                (other, support)
-            };
-            let idx = matrix.idx(i, j);
-            let value = [&matrix.lower_matrix, &matrix.upper_matrix][k][idx];
-            sum += scratch.sup_w[q] * value;
-            if !tightened(k, value) {
-                continue;
-            }
-            match matrix.group_id(i, j).map(|gid| matrix.group(gid)) {
-                Some(group) if k == LOWER => {
-                    depth = depth.max(group.lower_depth.max(1));
-                    faint |= group.lower_faint_mask;
-                    drain |= group.lower_used_drain;
-                }
-                Some(group) => {
-                    depth = depth.max(group.upper_depth.max(1));
-                    faint |= group.upper_faint_mask;
-                    drain |= group.upper_used_drain;
-                }
-                None => depth = depth.max(1),
-            }
-        }
-        security = if k == LOWER {
-            security.min(sum)
+    let replies = [n, m][k];
+    let index = |support, other| {
+        if k == LOWER {
+            matrix.idx(support, other)
         } else {
-            security.max(sum)
-        };
-    }
-
-    let slack = if scratch.sup_idx.len() <= 1 {
-        0.0
-    } else {
-        1e-12
+            matrix.idx(other, support)
+        }
     };
-    let bounded = clamp_bound(security + if k == LOWER { -slack } else { slack });
-    let candidate = Some((bounded, depth, faint, drain));
-    if k == LOWER {
-        node.bound.write_monotone(candidate, None, false);
+    // A unit pure strategy's security is already maintained by the dirty axes.
+    let bounded = if scratch.sup_w.as_slice() == [1.0] {
+        let a = scratch.sup_idx[0];
+        if k == LOWER {
+            row_mins[a]
+        } else {
+            col_maxs[a]
+        }
     } else {
-        node.bound.write_monotone(None, candidate, false);
+        let mut security = [f64::INFINITY, f64::NEG_INFINITY][k];
+        for other in 0..replies {
+            let mut sum = 0.0;
+            for (q, &support) in scratch.sup_idx.iter().enumerate() {
+                sum += scratch.sup_w[q] * data[index(support, other)];
+            }
+            security = if k == LOWER {
+                security.min(sum)
+            } else {
+                security.max(sum)
+            };
+        }
+
+        let slack = if scratch.sup_idx.len() <= 1 {
+            0.0
+        } else {
+            1e-12
+        };
+        clamp_bound(security + if k == LOWER { -slack } else { slack })
+    };
+    // A tie can still replace the entire proof with a broader domain or
+    // a shorter proof. Only strictly worse candidates are redundant.
+    let can_publish = if k == LOWER {
+        bounded > DEFAULT_LOWER && bounded >= node.bound.read().lower
+    } else {
+        bounded < DEFAULT_UPPER && bounded <= node.bound.read().upper
+    };
+    if can_publish {
+        // Proving support against every legal response, including off-equilibrium cells.
+        let flags = [node.action_flags1.get(), node.action_flags2.get()][k];
+        let (mut depth, mut faint, mut drain) = (0u16, 0u16, false);
+        let mut proof = Requirements::default();
+        for &support in &scratch.sup_idx {
+            if let Some(&(has_drain, action_bits)) = flags.and_then(|f| f.get(support)) {
+                drain |= has_drain;
+                faint |= action_bits;
+            }
+            for other in 0..replies {
+                let idx = index(support, other);
+                let value = data[idx];
+                if value == [DEFAULT_LOWER, DEFAULT_UPPER][k] {
+                    continue;
+                }
+                let Some(gid) = matrix.group_id_at(idx) else {
+                    proof.block();
+                    depth = depth.max(1);
+                    continue;
+                };
+                let group = matrix.group(gid);
+                proof.join(&group.pp_proofs[k]);
+                depth = depth.max([group.lower_depth, group.upper_depth][k].max(1));
+                faint |= [group.lower_faint_mask, group.upper_faint_mask][k];
+                drain |= [group.lower_used_drain, group.upper_used_drain][k];
+            }
+        }
+        let domain = proof.publish(&solver.arena.domains, node.roster.as_ref());
+        let result = node.bound.publish(
+            &solver.arena.domains,
+            k == LOWER,
+            (bounded, depth, faint, drain, domain),
+        );
+        if result.changed {
+            scratch.publications.push(result.snapshot);
+        }
     }
     *solution_slot(matrix, k) = Some(solution);
     *support_slot(matrix, k) = built_sup;
@@ -447,6 +302,7 @@ pub fn refresh_node(
     scratch: &mut BackupScratch,
     try_lock: bool,
 ) -> RefreshStatus {
+    scratch.publications.clear();
     let node = solver.arena.get(node_id);
     if node.terminal.is_some() {
         node.take_dirty();
@@ -500,7 +356,7 @@ pub fn refresh_node(
     std::mem::swap(&mut matrix.dirty_groups, &mut scratch.dirty_groups);
     for g_idx in 0..scratch.dirty_groups.len() {
         let gid = scratch.dirty_groups[g_idx];
-        let (new_lo, new_hi) = compute_cell_bounds(&solver.arena, matrix.group_mut(gid));
+        let (new_lo, new_hi) = compute_cell_bounds(solver, node, matrix.group_mut(gid));
         for ci in 0..matrix.group(gid).coords.len() {
             let (i, j, probes) = {
                 let coord = &matrix.group(gid).coords[ci];
@@ -559,13 +415,14 @@ pub fn refresh_node(
             }
         }
     }
-    if node_id != solver.root_id
-        && try_protect_contraction(&solver.ctx, &solver.arena, node, matrix)
-    {
-        solver
-            .stats
-            .protect_contractions
-            .fetch_add(1, Ordering::Relaxed);
+    if node_id != solver.root_id {
+        if let Some(snapshot) = contract_snapshot(&solver.ctx, &solver.arena, node, matrix) {
+            scratch.publications.push(snapshot);
+            solver
+                .stats
+                .protect_contractions
+                .fetch_add(1, Ordering::Relaxed);
+        }
     }
     certify_if_exact(solver, node, matrix);
     RefreshStatus::from_bounds(before, node.bound.read())
@@ -621,10 +478,11 @@ pub fn backup_from(
         updates += 1;
 
         // Dominance locks are only taken after the node matrix lock is dropped.
-        solver.dominance.propagate(
+        solver.dominance.propagate_snapshots(
             &solver.arena,
             node_id,
             Some(solver.root_id),
+            &scratch.publications,
             &mut scratch.prop_out,
         );
         solver.drain_propagation(scratch);

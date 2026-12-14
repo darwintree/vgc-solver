@@ -3,6 +3,8 @@
 //! Mirrors `canonicalStateKey` masking in `src/engine/state.ts` and the
 //! monotone / PP / joint signatures in `src/engine/adapter.ts`.
 
+use super::pp::pp_nonzero_key;
+use crate::solver::pp_domain::PpVector;
 use smallvec::SmallVec;
 
 use crate::context::StaticContext;
@@ -29,10 +31,10 @@ pub struct MonotoneSignature {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PpSignature {
+    pub(crate) template_compatible: bool,
     pub group_key: PersistentState,
     pub group_hash: u64,
-    pub pp: SmallVec<[u8; 24]>,
-    pub max_pp_loss_per_turn: u8,
+    pub pp: PpVector,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -51,8 +53,7 @@ pub struct JointMonoPpSignature {
     pub sides: SmallVec<[u8; 12]>,
     pub bits: SmallVec<[u16; 12]>,
     pub modes: SmallVec<[u8; 12]>,
-    pub pp: SmallVec<[u8; 24]>,
-    pub max_pp_loss_per_turn: u8,
+    pub pp: PpVector,
 }
 
 /// Copies `state` into `dst` (reusing `Vec<PokemonState>` buffers), canonicalizes,
@@ -235,28 +236,14 @@ impl MonotoneAnalyzer {
         if !self.pp_linear_safe || !matches!(state.phase, crate::state::BattlePhase::Turn) {
             return None;
         }
-        let mut pp: SmallVec<[u8; 24]> = SmallVec::new();
-        for s in 0..2 {
-            for p in &state.sides[s].pokemon {
-                if p.fainted {
-                    continue;
-                }
-                if p.hp_dist.is_some() {
-                    return None;
-                }
-                let len = (p.pp_len as usize).min(4);
-                for &v in &p.pp[..len] {
-                    pp.push(v);
-                }
-            }
-        }
-        let group_key = canonical_masked_state(ctx, state, true, 0, 0, false, false);
+        let mut group_key = PersistentState::default();
+        let pp = pp_nonzero_key(ctx, state, &mut group_key, 0)?;
         let group_hash = fx_hash(&group_key);
         Some(PpSignature {
+            template_compatible: !pp.iter().any(|v| matches!(v, 1 | 2)),
             group_key,
             group_hash,
             pp,
-            max_pp_loss_per_turn: self.max_pp_loss_per_turn,
         })
     }
 
@@ -269,7 +256,7 @@ impl MonotoneAnalyzer {
         if !self.pp_linear_safe || !matches!(state.phase, crate::state::BattlePhase::Turn) {
             return None;
         }
-        let mut pp: SmallVec<[u8; 24]> = SmallVec::new();
+
         let mut vec: SmallVec<[i16; 12]> = SmallVec::new();
         let mut sides: SmallVec<[u8; 12]> = SmallVec::new();
         let mut bits: SmallVec<[u16; 12]> = SmallVec::new();
@@ -307,10 +294,6 @@ impl MonotoneAnalyzer {
                 if p.hp_dist.is_some() {
                     return None;
                 }
-                let len = (p.pp_len as usize).min(4);
-                for &v in &p.pp[..len] {
-                    pp.push(v);
-                }
                 let mode = self.classify_poke_hp(ctx, state, s, i, p.hp);
                 if mode == AxisMonoMode::Opaque {
                     continue;
@@ -340,10 +323,11 @@ impl MonotoneAnalyzer {
                 modes.push(mode_num);
             }
         }
-        if vec.is_empty() || pp.is_empty() {
+        if vec.is_empty() {
             return None;
         }
-        let state_key = canonical_masked_state(ctx, state, true, mask_hp_bits, 0, false, false);
+        let mut state_key = PersistentState::default();
+        let pp = pp_nonzero_key(ctx, state, &mut state_key, mask_hp_bits)?;
         let group_key = JointGroupKey {
             state: state_key,
             mask_hp_bits,
@@ -359,7 +343,6 @@ impl MonotoneAnalyzer {
             bits,
             modes,
             pp,
-            max_pp_loss_per_turn: self.max_pp_loss_per_turn,
         })
     }
 }

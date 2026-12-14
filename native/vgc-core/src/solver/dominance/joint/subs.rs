@@ -4,27 +4,19 @@
 //! corner watchers into independent mutex-protected lists with atomic
 //! lock-free pre-checks (`len`, `min_lower`/`max_upper`) and O(1) swap-remove.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use super::filters::{CornerAtomics, SubAtomics};
+use crate::solver::pp_domain::PpVector;
 
 use smallvec::SmallVec;
 
 use crate::solver::arena::{
-    ChunkedArena, NodeId, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, MAX_JOINT_ACTIVE_NODES,
+    BoundSnapshot, ChunkedArena, NodeId, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
+    MAX_JOINT_ACTIVE_NODES,
 };
 use crate::solver::dominance::{LazyWakeEvent, PropagationOutput};
 
 use super::prop::{clean_req, emit_wake, Side};
 use super::{extend_max, extend_min, JointGroupView, JointLazyWatcher, JointWitness};
-
-#[inline]
-fn f64_to_bits(v: f64) -> u64 {
-    v.to_bits()
-}
-
-#[inline]
-fn bits_to_f64(b: u64) -> f64 {
-    f64::from_bits(b)
-}
 
 #[inline]
 fn first_two(vec: &[i16]) -> (i16, i16) {
@@ -38,7 +30,7 @@ fn first_two(vec: &[i16]) -> (i16, i16) {
 pub(crate) struct ActiveNodeCold {
     pub id: NodeId,
     pub vec: SmallVec<[i16; 12]>,
-    pub pp: SmallVec<[u8; 24]>,
+    pub pp: PpVector,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -76,7 +68,7 @@ impl ActiveSubList {
         arena: &ChunkedArena,
         node_id: NodeId,
         vec: &[i16],
-        pp: &[u8],
+        pp: &PpVector,
         bounds: (f64, f64),
         meta: &SubAtomics,
     ) -> bool {
@@ -101,7 +93,7 @@ impl ActiveSubList {
                 self.cold.push(ActiveNodeCold {
                     id: node_id,
                     vec: SmallVec::from_slice(vec),
-                    pp: SmallVec::from_slice(pp),
+                    pp: *pp,
                 });
                 meta.store(self.cold.len(), self.min_lower, self.max_upper);
             }
@@ -153,7 +145,7 @@ impl ActiveSubList {
         view: &JointGroupView,
         meta: &SubAtomics,
         out: &mut PropagationOutput,
-        touched: &mut Vec<NodeId>,
+        touched: &mut Vec<(NodeId, BoundSnapshot)>,
     ) {
         let (ext, env) = if side == Side::Lower {
             (self.min_lower, self.max_vec.as_slice())
@@ -173,10 +165,24 @@ impl ActiveSubList {
         let mut i = 0;
         while i < self.hot.len() {
             let h = &mut self.hot[i];
-            let cached = if side == Side::Lower { h.lower } else { h.upper };
+            let cached = if side == Side::Lower {
+                h.lower
+            } else {
+                h.upper
+            };
             if !side.improves(cand.val, cached, EPSILON)
-                || (dims >= 1 && if side == Side::Lower { h.v0 < cv0 } else { h.v0 > cv0 })
-                || (dims >= 2 && if side == Side::Lower { h.v1 < cv1 } else { h.v1 > cv1 })
+                || (dims >= 1
+                    && if side == Side::Lower {
+                        h.v0 < cv0
+                    } else {
+                        h.v0 > cv0
+                    })
+                || (dims >= 2
+                    && if side == Side::Lower {
+                        h.v1 < cv1
+                    } else {
+                        h.v1 > cv1
+                    })
             {
                 i += 1;
                 continue;
@@ -201,28 +207,26 @@ impl ActiveSubList {
                 removed = true;
                 continue;
             }
-            let live = if side == Side::Lower { peer.lower } else { peer.upper };
+            let live = if side == Side::Lower {
+                peer.lower
+            } else {
+                peer.upper
+            };
             if !side.improves(cand.val, live, EPSILON) {
                 changed = true;
                 i += 1;
                 continue;
             }
-            let improved = if side == Side::Lower {
-                peer_node
-                    .bound
-                    .update_lower(cand.val, cand.depth, mask, cand.used_drain)
-                    .lower_improved
-            } else {
-                peer_node
-                    .bound
-                    .update_upper(cand.val, cand.depth, mask, cand.used_drain)
-                    .upper_improved
-            };
-            if improved {
+            let result = peer_node.bound.publish(
+                &arena.domains,
+                side == Side::Lower,
+                (cand.val, cand.depth, mask, cand.used_drain, cand.domain),
+            );
+            if result.changed {
                 out.pp_updates += 1;
                 out.updated_nodes.push(peer_id);
-                touched.push(peer_id);
-                let after = peer_node.bound.read();
+                let after = result.snapshot;
+                touched.push((peer_id, after));
                 h.lower = after.lower;
                 h.upper = after.upper;
                 changed = true;
@@ -327,10 +331,24 @@ impl ConcreteWatchList {
                 removed += 1;
                 continue;
             }
-            let cur = if side == Side::Lower { h.lower } else { h.upper };
+            let cur = if side == Side::Lower {
+                h.lower
+            } else {
+                h.upper
+            };
             if !side.improves(cand.val, cur, EPSILON)
-                || (dims >= 1 && if side == Side::Lower { h.v0 < cv0 } else { h.v0 > cv0 })
-                || (dims >= 2 && if side == Side::Lower { h.v1 < cv1 } else { h.v1 > cv1 })
+                || (dims >= 1
+                    && if side == Side::Lower {
+                        h.v0 < cv0
+                    } else {
+                        h.v0 > cv0
+                    })
+                || (dims >= 2
+                    && if side == Side::Lower {
+                        h.v1 < cv1
+                    } else {
+                        h.v1 > cv1
+                    })
             {
                 i += 1;
                 continue;
@@ -348,7 +366,7 @@ impl ConcreteWatchList {
                 } else {
                     (cand.val, cand.depth)
                 };
-                emit_wake(side, wakes, w, val, depth, mask, cand.used_drain);
+                emit_wake(side, wakes, w, val, depth, mask, cand);
                 if side == Side::Lower {
                     w.cached_lower = val;
                     w.cached_lower_depth = depth;
@@ -426,7 +444,14 @@ impl CornerWatchList {
             } else {
                 DEFAULT_LOWER
             },
-            env: SmallVec::from_elem(if side == Side::Lower { i16::MIN } else { i16::MAX }, dims),
+            env: SmallVec::from_elem(
+                if side == Side::Lower {
+                    i16::MIN
+                } else {
+                    i16::MAX
+                },
+                dims,
+            ),
         }
     }
 
@@ -497,8 +522,18 @@ impl CornerWatchList {
                     cand.faint_mask,
                     h.req_faint,
                 )
-                || (dims >= 1 && if side == Side::Lower { h.v0 < cv0 } else { h.v0 > cv0 })
-                || (dims >= 2 && if side == Side::Lower { h.v1 < cv1 } else { h.v1 > cv1 })
+                || (dims >= 1
+                    && if side == Side::Lower {
+                        h.v0 < cv0
+                    } else {
+                        h.v0 > cv0
+                    })
+                || (dims >= 2
+                    && if side == Side::Lower {
+                        h.v1 < cv1
+                    } else {
+                        h.v1 > cv1
+                    })
             {
                 next_ext = if side == Side::Lower {
                     next_ext.min(h.eff)
@@ -511,7 +546,7 @@ impl CornerWatchList {
             let w = &mut self.cold[i];
             if let Some(mask) = side.transfer_mask(cand, &w.vec, &w.pp, view) {
                 if clean_req(w, mask, cand.used_drain) {
-                    emit_wake(side, wakes, w, cand.val, cand.depth, mask, cand.used_drain);
+                    emit_wake(side, wakes, w, cand.val, cand.depth, mask, cand);
                     if side == Side::Lower {
                         w.cached_lower = cand.val;
                         w.cached_lower_depth = cand.depth;
@@ -560,77 +595,5 @@ impl CornerWatchList {
         }
         meta.store(self.cold.len(), self.ext);
         removed
-    }
-}
-
-/// Atomic lock-free pre-filter for two-sided subscriber lists.
-#[derive(Debug)]
-pub(crate) struct SubAtomics {
-    len: AtomicUsize,
-    min_lower: AtomicU64,
-    max_upper: AtomicU64,
-}
-
-impl SubAtomics {
-    pub(crate) fn new() -> Self {
-        Self {
-            len: AtomicUsize::new(0),
-            min_lower: AtomicU64::new(f64_to_bits(DEFAULT_UPPER)),
-            max_upper: AtomicU64::new(f64_to_bits(DEFAULT_LOWER)),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn store(&self, len: usize, min_lower: f64, max_upper: f64) {
-        self.min_lower.store(f64_to_bits(min_lower), Ordering::Relaxed);
-        self.max_upper.store(f64_to_bits(max_upper), Ordering::Relaxed);
-        self.len.store(len, Ordering::Release);
-    }
-
-    #[inline]
-    pub(crate) fn may_match(&self, side: Side, val: f64) -> bool {
-        if self.len.load(Ordering::Acquire) == 0 {
-            return false;
-        }
-        let ext = bits_to_f64(if side == Side::Lower {
-            self.min_lower.load(Ordering::Relaxed)
-        } else {
-            self.max_upper.load(Ordering::Relaxed)
-        });
-        side.improves(val, ext, EPSILON)
-    }
-}
-
-/// Atomic lock-free pre-filter for one-sided corner watcher lists.
-#[derive(Debug)]
-pub(crate) struct CornerAtomics {
-    len: AtomicUsize,
-    ext: AtomicU64,
-}
-
-impl CornerAtomics {
-    pub(crate) fn new(side: Side) -> Self {
-        Self {
-            len: AtomicUsize::new(0),
-            ext: AtomicU64::new(f64_to_bits(if side == Side::Lower {
-                DEFAULT_UPPER
-            } else {
-                DEFAULT_LOWER
-            })),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn store(&self, len: usize, ext: f64) {
-        self.ext.store(f64_to_bits(ext), Ordering::Relaxed);
-        self.len.store(len, Ordering::Release);
-    }
-
-    #[inline]
-    pub(crate) fn may_match(&self, side: Side, val: f64) -> bool {
-        if self.len.load(Ordering::Acquire) == 0 {
-            return false;
-        }
-        side.improves(val, bits_to_f64(self.ext.load(Ordering::Relaxed)), EPSILON)
     }
 }

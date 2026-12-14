@@ -13,6 +13,7 @@ pub(super) fn apply_lower(peer: &crate::solver::arena::BoundSnapshot, bounds: &m
     bounds.lower_depth = peer.lower_depth;
     bounds.lower_faint_mask = peer.lower_faint_mask;
     bounds.lower_used_drain = peer.lower_used_drain;
+    bounds.lower_pp_domain = peer.lower_pp_domain;
 }
 
 pub(super) fn apply_upper(peer: &crate::solver::arena::BoundSnapshot, bounds: &mut Bounds) {
@@ -20,6 +21,7 @@ pub(super) fn apply_upper(peer: &crate::solver::arena::BoundSnapshot, bounds: &m
     bounds.upper_depth = peer.upper_depth;
     bounds.upper_faint_mask = peer.upper_faint_mask;
     bounds.upper_used_drain = peer.upper_used_drain;
+    bounds.upper_pp_domain = peer.upper_pp_domain;
 }
 
 pub(super) fn query_1d(
@@ -85,6 +87,7 @@ pub(super) fn query_2d(group: &MonotoneGroup, h1: i16, h2: i16, bounds: &mut Bou
             bounds.lower_depth = f.depth;
             bounds.lower_faint_mask = f.faint_mask;
             bounds.lower_used_drain = f.used_drain;
+            bounds.lower_pp_domain = f.domain;
         }
     }
     for f in &group.upper_frontier {
@@ -97,6 +100,7 @@ pub(super) fn query_2d(group: &MonotoneGroup, h1: i16, h2: i16, bounds: &mut Bou
             bounds.upper_depth = f.depth;
             bounds.upper_faint_mask = f.faint_mask;
             bounds.upper_used_drain = f.used_drain;
+            bounds.upper_pp_domain = f.domain;
         }
     }
 }
@@ -112,6 +116,7 @@ pub(super) fn query_nd(group: &MonotoneGroup, vec: &[i16], bounds: &mut Bounds, 
             bounds.lower_depth = f.depth;
             bounds.lower_faint_mask = f.faint_mask;
             bounds.lower_used_drain = f.used_drain;
+            bounds.lower_pp_domain = f.domain;
         }
     }
     for f in &group.upper_frontier_nd {
@@ -123,6 +128,7 @@ pub(super) fn query_nd(group: &MonotoneGroup, vec: &[i16], bounds: &mut Bounds, 
             bounds.upper_depth = f.depth;
             bounds.upper_faint_mask = f.faint_mask;
             bounds.upper_used_drain = f.used_drain;
+            bounds.upper_pp_domain = f.domain;
         }
     }
 }

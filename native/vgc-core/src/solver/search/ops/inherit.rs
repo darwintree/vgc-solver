@@ -8,8 +8,10 @@
 use crate::solver::arena::{
     faint_req_violated, BoundedOutcome, ChunkedArena, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
 };
+#[cfg(test)]
+use crate::solver::pp_domain::PpDomainId;
 
-pub(super) type ValidBound = (f64, u16, u16, bool);
+pub(super) type ValidBound = crate::solver::arena::seqlock::Endpoint;
 
 /// Returns a validated `(value, depth, faint_mask, used_drain)` bound on one
 /// side of a monotone HP box that holds for every concrete state in the box.
@@ -28,6 +30,7 @@ pub(super) fn validated_box_bound(
                     outcome.valid_box_lower_depth,
                     outcome.valid_box_lower_faint_mask,
                     outcome.valid_box_lower_used_drain,
+                    outcome.valid_box_lower_pp_domain,
                 )
             })
     } else {
@@ -40,11 +43,12 @@ pub(super) fn validated_box_bound(
                     outcome.valid_box_upper_depth,
                     outcome.valid_box_upper_faint_mask,
                     outcome.valid_box_upper_used_drain,
+                    outcome.valid_box_upper_pp_domain,
                 )
             })
     };
 
-    if let Some((val, depth, faint, drain)) = corner_state_full(arena, outcome, lower) {
+    if let Some((val, depth, faint, drain, domain)) = corner_state_full(arena, outcome, lower) {
         let (req_faint, req_drain, tightened) = if lower {
             (
                 outcome.lower_req_no_faint_mask,
@@ -62,7 +66,7 @@ pub(super) fn validated_box_bound(
         if valid && tightened {
             let better = match best {
                 None => true,
-                Some((prev, _, _, _)) => {
+                Some((prev, _, _, _, _)) => {
                     if lower {
                         val > prev + EPSILON
                     } else {
@@ -71,7 +75,7 @@ pub(super) fn validated_box_bound(
                 }
             };
             if better {
-                best = Some((val, depth, faint, drain));
+                best = Some((val, depth, faint, drain, domain));
             }
         }
     }
@@ -91,9 +95,21 @@ pub(super) fn corner_state_full(
     if let Some(id) = child {
         let s = arena.get(id).bound.read();
         return Some(if lower {
-            (s.lower, s.lower_depth, s.lower_faint_mask, s.lower_used_drain)
+            (
+                s.lower,
+                s.lower_depth,
+                s.lower_faint_mask,
+                s.lower_used_drain,
+                s.lower_pp_domain,
+            )
         } else {
-            (s.upper, s.upper_depth, s.upper_faint_mask, s.upper_used_drain)
+            (
+                s.upper,
+                s.upper_depth,
+                s.upper_faint_mask,
+                s.upper_used_drain,
+                s.upper_pp_domain,
+            )
         });
     }
     let lazy_present = if lower {
@@ -108,6 +124,7 @@ pub(super) fn corner_state_full(
                 outcome.lazy_lower_depth,
                 outcome.lazy_lower_faint_mask,
                 outcome.lazy_lower_used_drain,
+                outcome.lazy_lower_pp_domain,
             )
         } else {
             (
@@ -115,6 +132,7 @@ pub(super) fn corner_state_full(
                 outcome.lazy_upper_depth,
                 outcome.lazy_upper_faint_mask,
                 outcome.lazy_upper_used_drain,
+                outcome.lazy_upper_pp_domain,
             )
         }
     })
@@ -126,37 +144,41 @@ pub(super) fn apply_inherited_bounds(
     hi: Option<ValidBound>,
 ) {
     if bo.box_data.is_some() {
-        if let Some((v, d, f, dr)) = lo {
+        if let Some((v, d, f, dr, domain)) = lo {
             if v > bo.valid_box_lower.unwrap_or(DEFAULT_LOWER) + EPSILON {
                 bo.valid_box_lower = Some(v);
                 bo.valid_box_lower_depth = d;
                 bo.valid_box_lower_faint_mask = f;
                 bo.valid_box_lower_used_drain = dr;
+                bo.valid_box_lower_pp_domain = domain;
             }
         }
-        if let Some((v, d, f, dr)) = hi {
+        if let Some((v, d, f, dr, domain)) = hi {
             if v < bo.valid_box_upper.unwrap_or(DEFAULT_UPPER) - EPSILON {
                 bo.valid_box_upper = Some(v);
                 bo.valid_box_upper_depth = d;
                 bo.valid_box_upper_faint_mask = f;
                 bo.valid_box_upper_used_drain = dr;
+                bo.valid_box_upper_pp_domain = domain;
             }
         }
     } else if bo.child.is_none() && bo.lazy_snapshot.is_some() {
-        if let Some((v, d, f, dr)) = lo {
+        if let Some((v, d, f, dr, domain)) = lo {
             if v > bo.lazy_lower.unwrap_or(DEFAULT_LOWER) + EPSILON {
                 bo.lazy_lower = Some(v);
                 bo.lazy_lower_depth = d;
                 bo.lazy_lower_faint_mask = f;
                 bo.lazy_lower_used_drain = dr;
+                bo.lazy_lower_pp_domain = domain;
             }
         }
-        if let Some((v, d, f, dr)) = hi {
+        if let Some((v, d, f, dr, domain)) = hi {
             if v < bo.lazy_upper.unwrap_or(DEFAULT_UPPER) - EPSILON {
                 bo.lazy_upper = Some(v);
                 bo.lazy_upper_depth = d;
                 bo.lazy_upper_faint_mask = f;
                 bo.lazy_upper_used_drain = dr;
+                bo.lazy_upper_pp_domain = domain;
             }
         }
     }
@@ -227,19 +249,20 @@ mod tests {
         assert!(validated_box_bound(&arena, &parent, true).is_none());
 
         parent.valid_box_lower = Some(0.4);
+        parent.valid_box_lower_pp_domain = PpDomainId::UNIVERSAL;
         parent.valid_box_lower_depth = 2;
         parent.valid_box_lower_faint_mask = 0;
         parent.valid_box_lower_used_drain = false;
         assert_eq!(
             validated_box_bound(&arena, &parent, true),
-            Some((0.4, 2, 0, false))
+            Some((0.4, 2, 0, false, PpDomainId::UNIVERSAL))
         );
 
         let mut child_box = dummy_box(base.clone());
         apply_inherited_bounds(
             &mut child_box,
-            Some((0.4, 2, 0, false)),
-            Some((0.7, 4, 0, true)),
+            Some((0.4, 2, 0, false, PpDomainId::UNIVERSAL)),
+            Some((0.7, 4, 0, true, PpDomainId::UNIVERSAL)),
         );
         assert_eq!(child_box.valid_box_lower, Some(0.4));
         assert_eq!(child_box.valid_box_lower_depth, 2);
@@ -250,11 +273,13 @@ mod tests {
         let mut lazy_leaf = BoundedOutcome::concrete_lazy(0.5, base, 0);
         apply_inherited_bounds(
             &mut lazy_leaf,
-            Some((0.4, 2, 0, false)),
-            Some((0.7, 4, 0, true)),
+            Some((0.4, 2, 0, false, PpDomainId::UNIVERSAL)),
+            Some((0.7, 4, 0, true, PpDomainId::UNIVERSAL)),
         );
         assert_eq!(lazy_leaf.lazy_lower, Some(0.4));
         assert_eq!(lazy_leaf.lazy_upper, Some(0.7));
         assert!(lazy_leaf.lazy_upper_used_drain);
+        assert_eq!(lazy_leaf.lazy_upper_pp_domain, PpDomainId::UNIVERSAL);
+        assert_eq!(child_box.valid_box_lower_pp_domain, PpDomainId::UNIVERSAL);
     }
 }

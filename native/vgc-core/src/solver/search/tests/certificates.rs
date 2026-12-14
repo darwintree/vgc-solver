@@ -4,7 +4,7 @@ use crate::solver::backup::BackupScratch;
 use crate::solver::search::{ops, prepare, search};
 use crate::solver::signatures::{box_format::lazy_tail_bucket, SolverTransitionOutcome};
 
-fn damage_position() -> StaticContext {
+pub(super) fn damage_position() -> StaticContext {
     let mut hit = make_move(
         b"hit",
         TypeId::Normal,
@@ -123,7 +123,7 @@ fn partially_allocated_split_preserves_the_whole_box() {
     );
 }
 
-fn large_position() -> StaticContext {
+pub(super) fn large_position() -> StaticContext {
     let moves = [20, 25, 30, 35].map(|bp| {
         make_move(
             &[bp],
@@ -205,134 +205,6 @@ fn single_threaded_search_prefix_is_independent_of_tolerance() {
         (states, actions)
     };
     assert_eq!(run(0.04), run(0.50));
-}
-
-#[test]
-fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
-    let ctx = damage_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
-    let mut scratch = BackupScratch::new();
-    let parent = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
-    ops::initialize_node(&solver, parent);
-    let snapshot = |pp| {
-        let mut s = root.clone();
-        s.sides[0].pokemon[0].pp[0] = pp;
-        s.canonicalize_in_place(&solver.ctx);
-        s
-    };
-    let witness = ops::intern_state(&solver, snapshot(12), &mut scratch).unwrap();
-    solver
-        .arena
-        .get(witness)
-        .bound
-        .update_lower(0.25, 2, 0, false);
-    solver
-        .arena
-        .get(witness)
-        .bound
-        .update_upper(0.75, 2, 0, false);
-    let lock = solver.arena.get(parent).matrix.get().unwrap();
-    let gid = {
-        let mut m = lock.write().unwrap();
-        let gid = m.get_or_create_group(0, 0).0;
-        let mut corners = BoundedOutcome::concrete_lazy(0.5, snapshot(14), 0);
-        corners.lazy_lower_snapshot = corners.lazy_snapshot.take();
-        corners.lazy_upper_snapshot = Some(snapshot(15).into());
-        m.group_mut(gid).outcomes = Some(vec![
-            BoundedOutcome::concrete_lazy(0.25, snapshot(13), 0),
-            corners,
-            BoundedOutcome::concrete_lazy(0.25, snapshot(12), 0),
-        ]);
-        gid
-    };
-    assert!(ops::materialize_lazy(
-        &solver,
-        parent,
-        gid,
-        0,
-        0,
-        &mut scratch
-    ));
-    assert_eq!(solver.arena.len(), 2);
-    {
-        let m = lock.read().unwrap();
-        let o = m.outcome(gid, 0).unwrap();
-        assert_eq!((o.lazy_lower, o.lazy_upper), (Some(0.25), Some(0.75)));
-        let corners = m.outcome(gid, 1).unwrap();
-        assert_eq!(
-            (corners.lazy_lower, corners.lazy_upper),
-            (Some(0.25), Some(0.75))
-        );
-        assert_eq!(m.outcome(gid, 2).unwrap().child, Some(witness));
-        assert!(m.group(gid).dirty);
-    }
-    assert!(ops::materialize_lazy(
-        &solver,
-        parent,
-        gid,
-        0,
-        0,
-        &mut scratch
-    ));
-    let child = lock.read().unwrap().outcome(gid, 0).unwrap().child.unwrap();
-    assert!(solver.arena.get(child).is_initialized());
-    assert_eq!(solver.arena.len(), 3);
-}
-
-#[test]
-fn registration_backs_up_both_lazy_wakes_and_improved_peers() {
-    let ctx = large_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
-    let mut scratch = BackupScratch::new();
-    let parent = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
-    ops::initialize_node(&solver, parent);
-    let snapshot = |hp, pp| {
-        let mut s = root.clone();
-        s.sides[0].pokemon[0].hp = hp;
-        s.sides[0].pokemon[0].pp[0] = pp;
-        s.canonicalize_in_place(&solver.ctx);
-        s
-    };
-    let witness = ops::intern_state(&solver, snapshot(90, 12), &mut scratch).unwrap();
-    let peer = ops::intern_state(&solver, snapshot(95, 14), &mut scratch).unwrap();
-    let lazy = snapshot(96, 15);
-    let sig = solver
-        .analyzer
-        .joint_mono_pp_signature(&solver.ctx, &lazy)
-        .unwrap();
-    let lock = solver.arena.get(parent).matrix.get().unwrap();
-    let (direct, watched) = {
-        let mut m = lock.write().unwrap();
-        let direct = m.get_or_create_group(0, 0).0;
-        let watched = m.get_or_create_group(0, 1).0;
-        m.group_mut(direct).outcomes = Some(vec![BoundedOutcome::concrete_interned(1.0, peer, 0)]);
-        m.group_mut(watched).outcomes =
-            Some(vec![BoundedOutcome::concrete_lazy(1.0, lazy.clone(), 0)]);
-        (direct, watched)
-    };
-    solver.link_child(parent, direct, peer);
-    solver.dominance.register_lazy_watchers(
-        lazy,
-        Some(&sig),
-        parent,
-        watched,
-        0,
-        0,
-        0,
-        false,
-        -1.0,
-        1.0,
-    );
-    solver
-        .arena
-        .get(witness)
-        .bound
-        .update_lower(0.25, 2, 0, false);
-    // Registration pulls the PP-compatible bound and publishes it at higher HP.
-    ops::intern_state(&solver, snapshot(90, 14), &mut scratch).unwrap();
-    let m = lock.read().unwrap();
-    assert_eq!(m.group(direct).lower, 0.25);
-    assert_eq!(m.group(watched).lower, 0.25);
 }
 
 #[test]
@@ -553,7 +425,7 @@ fn adversarial_prior_preserves_the_forced_win_at_every_node_cap() {
         );
         let matrix = solver.arena.get(id).matrix.get().unwrap().read().unwrap();
         for idx in 0..m * n {
-            if matrix.cell_group[idx].is_none() {
+            if matrix.group_id_at(idx).is_none() {
                 assert_eq!(
                     (
                         result.payoff_matrix_lower[idx],

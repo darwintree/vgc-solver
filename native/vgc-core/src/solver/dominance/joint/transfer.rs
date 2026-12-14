@@ -5,14 +5,26 @@
 use crate::solver::arena::{ALL_ADJ_P1_BIT, ALL_ADJ_P2_BIT, EPSILON};
 
 use super::{JointGroupView, JointWitness};
-use crate::solver::dominance::pp::pp_vectors_compatible;
+use crate::solver::pp_domain::PpVector;
+
+// HP classification reads PP only for zero/nonzero availability. The key
+// fixes that mask, so each HP premise is valid throughout the donor domain.
+impl JointWitness {
+    fn covers_pp(&self, other: &Self) -> bool {
+        match (&self.coverage, &other.coverage) {
+            (None, _) => true,
+            (Some(a), Some(b)) => a.subsumes(b),
+            _ => false,
+        }
+    }
+}
 
 /// Conservative faint mask after certifying `target.lower >= w.val`, or None.
 #[inline]
 pub fn joint_transfer_lower_mask(
     w: &JointWitness,
     t_vec: &[i16],
-    t_pp: &[u8],
+    t_pp: &PpVector,
     group: &JointGroupView,
 ) -> Option<u16> {
     let mut out_faint = w.faint_mask;
@@ -26,8 +38,7 @@ pub fn joint_transfer_lower_mask(
                 // P1 HP increased: conditional modes need a never-fainted P1 mon
                 // (or no AllAdjacent move used for NoAllAdjSelf mode == 3).
                 if mode == 3 {
-                    if (w.faint_mask & group.bits[c]) != 0 && (w.faint_mask & ALL_ADJ_P1_BIT) != 0
-                    {
+                    if (w.faint_mask & group.bits[c]) != 0 && (w.faint_mask & ALL_ADJ_P1_BIT) != 0 {
                         return None;
                     }
                 } else if mode != 0 && (w.faint_mask & group.bits[c]) != 0 {
@@ -46,8 +57,7 @@ pub fn joint_transfer_lower_mask(
             }
         }
     }
-    let thr = group.max_pp_loss_per_turn as u16 * w.depth;
-    if !pp_vectors_compatible(t_pp, &w.pp, thr) {
+    if w.coverage.is_some_and(|d| !d.matches(t_pp)) {
         return None;
     }
     Some(out_faint)
@@ -58,7 +68,7 @@ pub fn joint_transfer_lower_mask(
 pub fn joint_transfer_upper_mask(
     w: &JointWitness,
     t_vec: &[i16],
-    t_pp: &[u8],
+    t_pp: &PpVector,
     group: &JointGroupView,
 ) -> Option<u16> {
     let mut out_faint = w.faint_mask;
@@ -72,8 +82,7 @@ pub fn joint_transfer_upper_mask(
                 // P2 HP increased: conditional modes need a never-fainted P2 mon
                 // (or no AllAdjacent move used for NoAllAdjSelf mode == 3).
                 if mode == 3 {
-                    if (w.faint_mask & group.bits[c]) != 0 && (w.faint_mask & ALL_ADJ_P2_BIT) != 0
-                    {
+                    if (w.faint_mask & group.bits[c]) != 0 && (w.faint_mask & ALL_ADJ_P2_BIT) != 0 {
                         return None;
                     }
                 } else if mode != 0 && (w.faint_mask & group.bits[c]) != 0 {
@@ -92,8 +101,7 @@ pub fn joint_transfer_upper_mask(
             }
         }
     }
-    let thr = group.max_pp_loss_per_turn as u16 * w.depth;
-    if !pp_vectors_compatible(t_pp, &w.pp, thr) {
+    if w.coverage.is_some_and(|d| !d.matches(t_pp)) {
         return None;
     }
     Some(out_faint)
@@ -123,8 +131,7 @@ pub(crate) fn joint_lower_witness_dominates_eps(
             let mode = group.modes[k];
             if group.sides[k] == 0 {
                 if mode == 3 {
-                    if (e.faint_mask & group.bits[k]) != 0 && (e.faint_mask & ALL_ADJ_P1_BIT) != 0
-                    {
+                    if (e.faint_mask & group.bits[k]) != 0 && (e.faint_mask & ALL_ADJ_P1_BIT) != 0 {
                         return false;
                     }
                 } else if mode != 0 && (e.faint_mask & group.bits[k]) != 0 {
@@ -140,8 +147,7 @@ pub(crate) fn joint_lower_witness_dominates_eps(
             }
         }
     }
-    let margin = (group.max_pp_loss_per_turn as u16 * e.depth + 1).max(3);
-    pp_vectors_compatible(&e.pp, &c.pp, margin - 1)
+    e.covers_pp(c)
 }
 
 /// True when lower witness e covers every target c covers, no stronger.
@@ -177,8 +183,7 @@ pub(crate) fn joint_upper_witness_dominates_eps(
             let mode = group.modes[k];
             if group.sides[k] == 1 {
                 if mode == 3 {
-                    if (e.faint_mask & group.bits[k]) != 0 && (e.faint_mask & ALL_ADJ_P2_BIT) != 0
-                    {
+                    if (e.faint_mask & group.bits[k]) != 0 && (e.faint_mask & ALL_ADJ_P2_BIT) != 0 {
                         return false;
                     }
                 } else if mode != 0 && (e.faint_mask & group.bits[k]) != 0 {
@@ -194,8 +199,7 @@ pub(crate) fn joint_upper_witness_dominates_eps(
             }
         }
     }
-    let margin = (group.max_pp_loss_per_turn as u16 * e.depth + 1).max(3);
-    pp_vectors_compatible(&e.pp, &c.pp, margin - 1)
+    e.covers_pp(c)
 }
 
 /// True when upper witness e covers every target c covers, no weaker.

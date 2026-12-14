@@ -3,7 +3,11 @@ import * as assert from 'node:assert/strict';
 import * as cases from '../src/cases';
 import {championsCases, createChampionsBattle} from '../src/champions-cases';
 import {BoundedSolver, type BoundedResult} from '../src/bounded-solver';
-import {nativeEngineInfo} from '../src/native';
+import {compileContextFromBattle, stateFromBattle} from '../src/engine';
+import {
+  decodePersistentState, encodePersistentState, encodeSideAction, encodeStaticContext,
+  legalActionsNative, nativeEngineInfo, solveBoundedNative, stepBattleNative,
+} from '../src/native';
 import {createChampionsModBattle} from '../src/engine/ruleset';
 
 const hasNativeCore = nativeEngineInfo() !== null;
@@ -253,4 +257,104 @@ test('native engine: engine auto routes admitted battles to native and falls bac
   const fallback = new BoundedSolver({tolerance: 0.05, maxSearchMs: 1000}).solve(trace);
   assert.ok(fallback.engine === 'compact' || fallback.engine === 'showdown');
   assert.ok(fallback.lowerBound <= fallback.upperBound + 1e-9);
+});
+
+function gardevoir(move: string) {
+  return mon({species: 'Gardevoir', ability: 'Synchronize', moves: [move]});
+}
+
+function gallade(...moves: string[]) {
+  return mon({species: 'Gallade', ability: 'Steadfast', moves});
+}
+
+function endgame(p1: ReturnType<typeof mon>[], p2: ReturnType<typeof mon>[], shortSide: 0 | 1) {
+  const battle = createChampionsModBattle(p1, p2, {doubles: true});
+  const ctx = compileContextFromBattle(battle);
+  const state = stateFromBattle(ctx, battle);
+  const side = state.sides[shortSide];
+  Object.assign(side.pokemon[1], {hp: 0, fainted: true});
+  side.active[1] = -1;
+  return {ctx, state};
+}
+
+function allySwitchPosition() {
+  const {ctx, state} = endgame(
+    [gardevoir('Calm Mind'), gardevoir('Calm Mind')],
+    [gardevoir('Ally Switch'), gallade('Ally Switch')], 0
+  );
+  Object.assign(state.sides[0].pokemon[0], {hp: 1, pp: [20]});
+  for (const [i, pp] of [8, 6].entries()) {
+    assert.equal(ctx.sides[1].team[i].maxhp, 143);
+    assert.equal(ctx.sides[1].team[i].stats.spe, 100);
+    Object.assign(state.sides[1].pokemon[i], {hp: 68, pp: [pp], status: 'psn'});
+  }
+  return {ctx, state};
+}
+
+function encorePosition(hp = 130) {
+  const {ctx, state} = endgame(
+    [gallade('Close Combat', 'Drain Punch'), gardevoir('Dazzling Gleam')],
+    [mon({species: 'Cinccino', ability: 'Skill Link', item: 'Rocky Helmet', moves: ['Encore']}), gardevoir('Calm Mind')],
+    1
+  );
+  assert.equal(ctx.sides[0].team[0].maxhp, 143);
+  Object.assign(state.sides[0].pokemon[0], {
+    hp: 1, pp: [8, 11], status: 'slp', statusTurns: 2, lastMoveIdx: 1, lastMoveId: 'drainpunch',
+  });
+  Object.assign(state.sides[0].pokemon[1], {hp: 1, pp: [12], status: 'psn'});
+  Object.assign(state.sides[1].pokemon[0], {hp, pp: [8], status: 'slp', statusTurns: 2});
+  return {ctx, state};
+}
+
+function solveEndgame({ctx, state}: ReturnType<typeof endgame>, threads: number, tolerance = 1e-9) {
+  return solveBoundedNative(encodeStaticContext(ctx), encodePersistentState(ctx, state), {
+    threads, tolerance, maxSearchMs: 10000, maxNodes: 10000, warmStartRoot: true, lazyCells: true, selectionPolicy: 'auto',
+  });
+}
+
+for (const threads of [1, 8]) {
+  for (const [name, position, value] of [
+    // Gallade exhausts its PP after winning the first three ties (1/8).
+    ['Ally Switch repeated PP debit', allySwitchPosition, 0.75],
+    // Encore forces Drain Punch. Recovery must offset Rocky Helmet to survive.
+    ['Encore into Drain Punch against Rocky Helmet', encorePosition, -0.34375],
+  ] as const) {
+    test(`native engine: ${name} (threads=${threads})`, {skip: !hasNativeCore}, () => {
+      const {lowerBound, upperBound, converged} = solveEndgame(position(), threads);
+      assert.ok(lowerBound < value && value < upperBound, `[${lowerBound}, ${upperBound}] vs ${value}`);
+      assert.ok(converged && upperBound - lowerBound <= 1e-9);
+    });
+  }
+}
+
+test('native engine: zero tolerance requires zero width even with exact successors', {skip: !hasNativeCore}, () => {
+  const result = solveEndgame(encorePosition(125), 1, 0);
+  const width = result.upperBound - result.lowerBound;
+  assert.ok(width > 0 && width < 1e-12);
+  assert.equal(result.converged, false);
+});
+
+test('native engine: double Endure against Head Smash produces 324 double successes', {skip: !hasNativeCore}, () => {
+  const snorlax = () => mon({species: 'Snorlax', ability: 'Immunity', moves: ['Endure']});
+  const hariyama = () => mon({species: 'Hariyama', ability: 'Guts', moves: ['Head Smash']});
+  const battle = createChampionsModBattle([snorlax(), snorlax()], [hariyama(), hariyama()], {doubles: true});
+  const ctx = compileContextFromBattle(battle);
+  const state = stateFromBattle(ctx, battle);
+  for (const p of state.sides[0].pokemon) Object.assign(p, {hp: 230, pp: [4], protectStreak: 1});
+  for (const p of state.sides[1].pokemon) {
+    Object.assign(p, {hp: 200, pp: [4]});
+    p.boosts[0] = 2;
+  }
+  const c = encodeStaticContext(ctx);
+  const s = encodePersistentState(ctx, state);
+  const [endure] = legalActionsNative(c, s, 0);
+  const attacks = legalActionsNative(c, s, 1).find(actions =>
+    actions.every(a => a.kind === 'move' && a.targetSide === 0 && a.targetSlot === a.slot));
+  assert.ok(attacks);
+  const step = stepBattleNative(c, s, encodeSideAction(endure), encodeSideAction(attacks));
+  assert.equal(step.remainingMass, 0);
+  assert.equal(step.outcomes.length, 1296);
+  const successes = step.outcomes.filter(o => o.terminal === null &&
+    decodePersistentState(ctx, o.stateBuf).sides[0].pokemon.every(p => p.protectStreak === 2));
+  assert.equal(successes.length, 324);
 });

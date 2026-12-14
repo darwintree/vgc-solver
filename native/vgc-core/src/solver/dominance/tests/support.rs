@@ -68,13 +68,13 @@ pub(crate) fn mono_sig(
     }
 }
 
-pub(crate) fn pp_sig(state_key: PersistentState, pp: [u8; 4], loss: u8) -> PpSignature {
+pub(crate) fn pp_sig(state_key: PersistentState, pp: [u8; 4]) -> PpSignature {
     let group_hash = crate::state::fx_hash(&state_key);
     PpSignature {
+        template_compatible: false,
         group_key: state_key,
         group_hash,
-        pp: SmallVec::from_slice(&pp),
-        max_pp_loss_per_turn: loss,
+        pp: test_pp(pp),
     }
 }
 
@@ -98,8 +98,7 @@ pub(crate) fn joint_sig(
         sides: SmallVec::from_slice(&[0u8, 1u8]),
         bits: SmallVec::from_slice(&[1u16, 2u16]),
         modes: SmallVec::from_slice(&modes),
-        pp: SmallVec::from_slice(&pp),
-        max_pp_loss_per_turn: 2,
+        pp: test_pp(pp),
     }
 }
 
@@ -248,4 +247,10 @@ pub(crate) fn test_ctx() -> StaticContext {
         ],
         struggle_move: tackle(),
     }
+}
+
+pub(crate) fn test_pp(pp: [u8; 4]) -> [u8; 24] {
+    let mut v = [0; 24];
+    v[..4].copy_from_slice(&pp);
+    v
 }

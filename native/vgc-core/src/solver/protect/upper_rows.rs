@@ -1,7 +1,8 @@
 //! Upper-bound stall-row inspection for one P1 stall row (single / double slot).
 
 use crate::context::StaticContext;
-use crate::solver::arena::{BoundedOutcome, ChunkedArena, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON};
+use crate::solver::arena::{BoundedOutcome, ChunkedArena, DEFAULT_LOWER, DEFAULT_UPPER};
+use crate::solver::pp_domain::Requirements;
 use crate::solver::signatures::ProtectContractionInfo;
 
 use super::markov::streak_success_prob;
@@ -13,10 +14,10 @@ pub(crate) enum RowScan {
 }
 
 impl RowScan {
-    pub(crate) fn parts(&self) -> (bool, u16, u16, bool) {
+    pub(crate) fn parts(&self) -> (bool, u16, u16, bool, Requirements) {
         match self {
-            RowScan::Single(r) => (r.feasible, r.depth, r.faint, r.drain),
-            RowScan::Double(r) => (r.feasible, r.depth, r.faint, r.drain),
+            RowScan::Single(r) => (r.feasible, r.depth, r.faint, r.drain, r.proof),
+            RowScan::Double(r) => (r.feasible, r.depth, r.faint, r.drain, r.proof),
         }
     }
 }
@@ -30,6 +31,7 @@ pub(crate) struct SingleRow {
     pub(crate) depth: u16,
     pub(crate) faint: u16,
     pub(crate) drain: bool,
+    pub(crate) proof: Requirements,
 }
 
 pub(crate) fn fold_cell_upper(
@@ -38,7 +40,7 @@ pub(crate) fn fold_cell_upper(
     faint: &mut u16,
     drain: &mut bool,
 ) {
-    if cell.upper < DEFAULT_UPPER - EPSILON {
+    if cell.upper < DEFAULT_UPPER {
         *max_depth = (*max_depth).max(cell.upper_depth.max(1));
         *faint |= cell.upper_faint_mask;
         *drain |= cell.upper_used_drain;
@@ -68,11 +70,12 @@ pub(crate) fn single_row(
     let mut depth: u16 = 1;
     let mut faint = 0u16;
     let mut drain = false;
+    let mut proof = Requirements::default();
     for outcome in outcomes {
         if let Some(utility) = outcome.utility {
             fail_prob += outcome.probability;
             fail_upper_sum += outcome.probability * utility;
-            if utility < DEFAULT_UPPER - EPSILON {
+            if utility < DEFAULT_UPPER {
                 faint |= outcome.faint_mask;
             }
             continue;
@@ -92,7 +95,7 @@ pub(crate) fn single_row(
         }
         if insp.succ_count == 1 && (insp.succ_mask == 0 || insp.succ_mask == sm) {
             succ_prob += outcome.probability;
-            succ_count += 1;
+            succ_count = succ_count.saturating_add(1);
             succ_is_exact_self = outcome.box_data.is_none()
                 && succ_count == 1
                 && insp.base_key.as_ref() == Some(&info.base_key);
@@ -100,10 +103,11 @@ pub(crate) fn single_row(
             fail_prob += outcome.probability;
             let st = upper_stats(arena, outcome);
             fail_upper_sum += outcome.probability * st.value;
-            if st.value < DEFAULT_UPPER - EPSILON {
+            if st.value < DEFAULT_UPPER {
                 depth = depth.max(st.depth.saturating_add(1));
                 faint |= outcome.faint_mask | st.faint_mask;
                 drain |= st.used_drain;
+                proof.child(&arena.domains, st.domain, Some(snap));
             }
         } else {
             return infeasible_single();
@@ -128,6 +132,7 @@ pub(crate) fn single_row(
         depth,
         faint,
         drain,
+        proof,
     }
 }
 
@@ -141,6 +146,7 @@ fn infeasible_single() -> SingleRow {
         depth: 1,
         faint: 0,
         drain: false,
+        proof: Requirements::default(),
     }
 }
 
@@ -154,6 +160,7 @@ pub(crate) struct DoubleRow {
     pub(crate) depth: u16,
     pub(crate) faint: u16,
     pub(crate) drain: bool,
+    pub(crate) proof: Requirements,
 }
 
 pub(crate) fn double_row(
@@ -176,11 +183,12 @@ pub(crate) fn double_row(
     let mut depth: u16 = 1;
     let mut faint = 0u16;
     let mut drain = false;
+    let mut proof = Requirements::default();
     for outcome in outcomes {
         if let Some(utility) = outcome.utility {
             both_fail_prob += outcome.probability;
             both_fail_upper_sum += outcome.probability * utility;
-            if utility < DEFAULT_UPPER - EPSILON {
+            if utility < DEFAULT_UPPER {
                 faint |= outcome.faint_mask;
             }
             continue;
@@ -200,7 +208,7 @@ pub(crate) fn double_row(
         }
         if insp.succ_count == 2 {
             both_succ_prob += outcome.probability;
-            both_succ_count += 1;
+            both_succ_count = both_succ_count.saturating_add(1);
             both_succ_exact_self = outcome.box_data.is_none()
                 && both_succ_count == 1
                 && insp.base_key.as_ref() == Some(&info.base_key);
@@ -214,10 +222,11 @@ pub(crate) fn double_row(
             both_fail_prob += outcome.probability;
             both_fail_upper_sum += outcome.probability * st.value;
         }
-        if st.value < DEFAULT_UPPER - EPSILON {
+        if st.value < DEFAULT_UPPER {
             depth = depth.max(st.depth.saturating_add(1));
             faint |= outcome.faint_mask | st.faint_mask;
             drain |= st.used_drain;
+            proof.child(&arena.domains, st.domain, Some(snap));
         }
     }
     if both_succ_prob > p_both0 + 1e-7
@@ -242,6 +251,7 @@ pub(crate) fn double_row(
         depth,
         faint,
         drain,
+        proof,
     }
 }
 
@@ -256,5 +266,6 @@ fn infeasible_double() -> DoubleRow {
         depth: 1,
         faint: 0,
         drain: false,
+        proof: Requirements::default(),
     }
 }

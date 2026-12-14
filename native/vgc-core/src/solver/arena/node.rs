@@ -1,5 +1,6 @@
 //! Search nodes, chunked node arena and the sharded transposition table.
 
+use crate::solver::pp_domain::{PpDomainId, PpDomainInterner, Roster};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -65,6 +66,7 @@ impl ParentLinks {
 pub struct SearchNode {
     pub id: NodeId,
     pub state: PersistentState,
+    pub(crate) roster: Option<Roster>,
     pub terminal: Option<f64>,
     initialized: AtomicBool,
     init_lock: Mutex<()>,
@@ -90,12 +92,26 @@ pub struct SearchNode {
 
 impl SearchNode {
     pub fn new(id: NodeId, state: PersistentState, terminal: Option<f64>) -> Self {
+        Self::with_linear_pp(id, state, terminal, true)
+    }
+    fn with_linear_pp(
+        id: NodeId,
+        state: PersistentState,
+        terminal: Option<f64>,
+        linear: bool,
+    ) -> Self {
         let bound = match terminal {
+            Some(v) if !linear => SeqlockBound::from_snapshot(BoundSnapshot {
+                lower_pp_domain: PpDomainId::SOURCE_ONLY,
+                upper_pp_domain: PpDomainId::SOURCE_ONLY,
+                ..BoundSnapshot::terminal(v)
+            }),
             Some(v) => SeqlockBound::new_terminal(v),
             None => SeqlockBound::new_unbounded(),
         };
         Self {
             id,
+            roster: if linear { Roster::read(&state) } else { None },
             state,
             terminal,
             initialized: AtomicBool::new(false),
@@ -181,6 +197,8 @@ pub(crate) type ArenaChunk = Box<[OnceLock<SearchNode>]>;
 
 #[derive(Debug)]
 pub struct ChunkedArena {
+    pub domains: PpDomainInterner,
+    pub(crate) linear_pp: bool,
     chunks: Box<[OnceLock<ArenaChunk>]>,
     len: AtomicU32,
     alloc_lock: Mutex<()>,
@@ -195,6 +213,8 @@ impl ChunkedArena {
     pub fn new() -> Self {
         let chunks = (0..Self::MAX_CHUNKS).map(|_| OnceLock::new()).collect();
         Self {
+            domains: Default::default(),
+            linear_pp: true,
             chunks,
             len: AtomicU32::new(0),
             alloc_lock: Mutex::new(()),
@@ -222,7 +242,12 @@ impl ChunkedArena {
         let chunk = self.chunks[chunk_idx]
             .get_or_init(|| (0..Self::CHUNK_SIZE).map(|_| OnceLock::new()).collect());
         chunk[offset]
-            .set(SearchNode::new(NodeId(slot as u32), state, terminal))
+            .set(SearchNode::with_linear_pp(
+                NodeId(slot as u32),
+                state,
+                terminal,
+                self.linear_pp,
+            ))
             .ok()?;
         self.len.store(slot as u32 + 1, Ordering::Release);
         Some(NodeId(slot as u32))

@@ -8,19 +8,21 @@
 //!   witnesses, while `propagate` writes witnesses before checking atomic envelopes
 //!   and notifying subscribers, guaranteeing zero missed wakeups.
 
+use crate::solver::pp_domain::{CanonicalPpDomain, PpDomainId, PpVector};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use smallvec::SmallVec;
 
 use crate::solver::arena::{
-    CellGroupId, ChunkedArena, NodeId, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
-    MAX_JOINT_LAZY_WATCHERS, MAX_PP_PROP_DEPTH,
+    BoundSnapshot, CellGroupId, ChunkedArena, NodeId, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER,
+    EPSILON, MAX_JOINT_LAZY_WATCHERS,
 };
 use crate::solver::signatures::{JointGroupKey, JointMonoPpSignature};
 
 use super::{Bounds, PropagationOutput, ShardedMap};
 
+mod filters;
 mod prop;
 mod subs;
 mod transfer;
@@ -31,8 +33,9 @@ pub use transfer::{
 };
 pub(crate) use transfer::{joint_lower_witness_dominates_eps, joint_upper_witness_dominates_eps};
 
+use filters::{CornerAtomics, SubAtomics};
 use prop::Side;
-use subs::{ActiveSubList, ConcreteWatchList, CornerAtomics, CornerWatchList, SubAtomics};
+use subs::{ActiveSubList, ConcreteWatchList, CornerWatchList};
 
 /// Immutable group-level part of a joint signature.
 #[derive(Debug, Clone)]
@@ -40,14 +43,15 @@ pub struct JointGroupView {
     pub sides: SmallVec<[u8; 12]>,
     pub bits: SmallVec<[u16; 12]>,
     pub modes: SmallVec<[u8; 12]>,
-    pub max_pp_loss_per_turn: u8,
 }
 
 /// One lower or upper witness for a joint group.
 #[derive(Debug, Clone)]
 pub struct JointWitness {
     pub vec: SmallVec<[i16; 12]>,
-    pub pp: SmallVec<[u8; 24]>,
+    pub domain: PpDomainId,
+    // Decoded once when published. None means bucket-universal.
+    pub coverage: Option<CanonicalPpDomain>,
     pub val: f64,
     pub depth: u16,
     pub faint_mask: u16,
@@ -71,7 +75,7 @@ pub(crate) struct JointLazyWatcher {
     pub cached_upper_faint: u16,
     pub cached_upper_drain: bool,
     pub vec: SmallVec<[i16; 12]>,
-    pub pp: SmallVec<[u8; 24]>,
+    pub pp: PpVector,
 }
 
 #[derive(Debug, Default)]
@@ -103,7 +107,6 @@ impl JointGroup {
                 sides: sig.sides.clone(),
                 bits: sig.bits.clone(),
                 modes: sig.modes.clone(),
-                max_pp_loss_per_turn: sig.max_pp_loss_per_turn,
             },
             witnesses: RwLock::new(JointWitnesses::default()),
             active: Mutex::new(ActiveSubList::new(dims)),
@@ -188,17 +191,15 @@ impl JointShardStore {
         arena: &ChunkedArena,
         root_id: Option<NodeId>,
         node_id: NodeId,
-    ) -> bool {
+    ) -> Option<BoundSnapshot> {
         let node = arena.get(node_id);
-        let Some(sig) = signature(node) else {
-            return false;
-        };
-        if sig.vec.is_empty() || sig.pp.is_empty() {
-            return false;
+        let sig = signature(node)?;
+        if sig.vec.is_empty() {
+            return None;
         }
         let group = self.get_or_create_group(sig);
         if group.view.sides.len() != sig.vec.len() {
-            return false;
+            return None;
         }
         let _ = node.joint_group.set(Arc::clone(&group));
         let is_root = Some(node_id) == root_id;
@@ -213,11 +214,11 @@ impl JointShardStore {
                 (init_snap.lower, init_snap.upper),
                 &group.active_meta,
             ) {
-                return false;
+                return None;
             }
         }
         if is_root {
-            return true;
+            return Some(node.bound.read());
         }
         let snap = node.bound.read();
         let mut next = snap;
@@ -237,6 +238,7 @@ impl JointShardStore {
                     }
                     next.lower_faint_mask = mask;
                     next.lower_used_drain = w.used_drain;
+                    next.lower_pp_domain = w.domain;
                 }
             }
             for w in &witnesses.upper {
@@ -253,27 +255,23 @@ impl JointShardStore {
                     }
                     next.upper_faint_mask = mask;
                     next.upper_used_drain = w.used_drain;
+                    next.upper_pp_domain = w.domain;
                 }
             }
         }
         if next.lower > snap.lower + EPSILON || next.upper < snap.upper - EPSILON {
-            node.bound.write_monotone(
-                Some((
-                    next.lower,
-                    next.lower_depth,
-                    next.lower_faint_mask,
-                    next.lower_used_drain,
-                )),
-                Some((
-                    next.upper,
-                    next.upper_depth,
-                    next.upper_faint_mask,
-                    next.upper_used_drain,
-                )),
-                false,
+            return Some(
+                node.bound
+                    .write_proofs(
+                        Some(&arena.domains),
+                        Some(next.endpoint(true)),
+                        Some(next.endpoint(false)),
+                        false,
+                    )
+                    .snapshot,
             );
         }
-        true
+        Some(snap)
     }
 
     /// Subscribes one lazy outcome to joint witness improvements.
@@ -334,7 +332,7 @@ impl JointShardStore {
             cached_upper_faint: 0,
             cached_upper_drain: false,
             vec: sig.vec.clone(),
-            pp: sig.pp.clone(),
+            pp: sig.pp,
         };
         match kind {
             0 => {
@@ -342,11 +340,17 @@ impl JointShardStore {
                 concrete.push(watcher, &group.concrete_meta);
             }
             1 => {
-                let mut corners = group.lower_corners.lock().unwrap_or_else(|e| e.into_inner());
+                let mut corners = group
+                    .lower_corners
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 corners.push(watcher, &group.lower_corners_meta);
             }
             _ => {
-                let mut corners = group.upper_corners.lock().unwrap_or_else(|e| e.into_inner());
+                let mut corners = group
+                    .upper_corners
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 corners.push(watcher, &group.upper_corners_meta);
             }
         }
@@ -354,24 +358,39 @@ impl JointShardStore {
     }
 
     /// Pushes a source node's bounds into witnesses, active peers and watchers.
+    #[cfg(test)]
     pub(crate) fn propagate(
         &self,
         arena: &ChunkedArena,
         source_id: NodeId,
         root_id: Option<NodeId>,
         out: &mut PropagationOutput,
-    ) -> Vec<NodeId> {
+    ) -> Vec<(NodeId, BoundSnapshot)> {
+        self.propagate_snapshot(
+            arena,
+            source_id,
+            root_id,
+            arena.get(source_id).bound.read(),
+            out,
+        )
+    }
+
+    pub(crate) fn propagate_snapshot(
+        &self,
+        arena: &ChunkedArena,
+        source_id: NodeId,
+        root_id: Option<NodeId>,
+        snap: BoundSnapshot,
+        out: &mut PropagationOutput,
+    ) -> Vec<(NodeId, BoundSnapshot)> {
         let source = arena.get(source_id);
         let Some(sig) = signature(source) else {
             return Vec::new();
         };
-        let snap = source.bound.read();
-        let can_lower = snap.lower > DEFAULT_LOWER + EPSILON
-            && snap.lower_depth > 0
-            && snap.lower_depth <= MAX_PP_PROP_DEPTH;
-        let can_upper = snap.upper < DEFAULT_UPPER - EPSILON
-            && snap.upper_depth > 0
-            && snap.upper_depth <= MAX_PP_PROP_DEPTH;
+        let can_lower =
+            snap.lower > DEFAULT_LOWER + EPSILON && snap.lower_pp_domain != PpDomainId::SOURCE_ONLY;
+        let can_upper =
+            snap.upper < DEFAULT_UPPER - EPSILON && snap.upper_pp_domain != PpDomainId::SOURCE_ONLY;
         if !can_lower && !can_upper {
             return Vec::new();
         }
@@ -388,7 +407,9 @@ impl JointShardStore {
         };
         let lower_cand = can_lower.then(|| JointWitness {
             vec: sig.vec.clone(),
-            pp: sig.pp.clone(),
+            domain: snap.lower_pp_domain,
+            coverage: (snap.lower_pp_domain != PpDomainId::UNIVERSAL)
+                .then(|| arena.domains.get(snap.lower_pp_domain)),
             val: snap.lower,
             depth: snap.lower_depth,
             faint_mask: snap.lower_faint_mask,
@@ -396,7 +417,9 @@ impl JointShardStore {
         });
         let upper_cand = can_upper.then(|| JointWitness {
             vec: sig.vec.clone(),
-            pp: sig.pp.clone(),
+            domain: snap.upper_pp_domain,
+            coverage: (snap.upper_pp_domain != PpDomainId::UNIVERSAL)
+                .then(|| arena.domains.get(snap.upper_pp_domain)),
             val: snap.upper,
             depth: snap.upper_depth,
             faint_mask: snap.upper_faint_mask,
@@ -498,6 +521,7 @@ impl JointShardStore {
                 bounds.lower_depth = w.depth;
                 bounds.lower_faint_mask = mask;
                 bounds.lower_used_drain = w.used_drain;
+                bounds.lower_pp_domain = w.domain;
             }
         }
         for w in &witnesses.upper {
@@ -512,6 +536,7 @@ impl JointShardStore {
                 bounds.upper_depth = w.depth;
                 bounds.upper_faint_mask = mask;
                 bounds.upper_used_drain = w.used_drain;
+                bounds.upper_pp_domain = w.domain;
             }
         }
         bounds.clamp();

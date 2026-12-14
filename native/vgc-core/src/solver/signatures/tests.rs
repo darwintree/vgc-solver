@@ -150,7 +150,7 @@ fn signatures_mask_hp_and_high_pp() {
     assert_eq!(a.pp_signature(&ctx, &s3).unwrap().group_key, p1.group_key);
     let mut s4 = s1.clone();
     s4.sides[0].pokemon[0].pp[0] = 2;
-    assert_ne!(a.pp_signature(&ctx, &s4).unwrap().group_key, p1.group_key);
+    assert_eq!(a.pp_signature(&ctx, &s4).unwrap().group_key, p1.group_key);
     let mut s5 = s1.clone();
     s5.sides[0].pokemon[0].status = StatusId::Brn;
     assert_ne!(a.pp_signature(&ctx, &s5).unwrap().group_key, p1.group_key);
@@ -168,6 +168,12 @@ fn signatures_mask_hp_and_high_pp() {
         a.joint_mono_pp_signature(&ctx, &s3).unwrap().group_key,
         j2.group_key
     );
+    assert_eq!(
+        a.joint_mono_pp_signature(&ctx, &s4).unwrap().group_key,
+        j2.group_key
+    );
+    s4.sides[0].pokemon[0].pp[0] = 0;
+    assert_ne!(a.pp_signature(&ctx, &s4).unwrap().group_key, p1.group_key);
     assert_ne!(
         a.joint_mono_pp_signature(&ctx, &s4).unwrap().group_key,
         j2.group_key
@@ -434,13 +440,9 @@ fn directional_split_peels_only_requested_survive_self_axis() {
             no_upper_cond: false,
         },
     ];
-    let SolverTransitionOutcome::MonotoneBox(opaque) = make_box_or_singleton(
-        &ctx,
-        0,
-        &std::sync::Arc::new(parent),
-        1.0,
-        axes,
-    ) else {
+    let SolverTransitionOutcome::MonotoneBox(opaque) =
+        make_box_or_singleton(&ctx, 0, &std::sync::Arc::new(parent), 1.0, axes)
+    else {
         panic!("opaque box expected");
     };
     assert!(!opaque.can_lower && !opaque.can_upper);
@@ -480,4 +482,82 @@ fn directional_split_peels_only_requested_survive_self_axis() {
     let mut sum_lo = 0.0;
     collect(&ctx, lo_parts, &mut sum_lo);
     assert!((sum_lo - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn move_provenance_includes_selected_queued_and_redirected_actions() {
+    use crate::context::MoveTargetType;
+    use crate::solver::arena::{ALL_ADJ_P1_BIT, TW_P2_BIT};
+    use crate::solver::protect::tests_support::{
+        action, both, make_ctx, make_state, mv, poke, tackle,
+    };
+    use crate::state::{BattlePhase, PendingQueuedAction};
+    let mut drain = tackle();
+    drain.opt_flags |= 1;
+    let mut spread = tackle();
+    spread.target = MoveTargetType::AllAdjacent;
+    let wind = mv(b"tailwind", MoveCategory::Status, MoveSpecialKind::Tailwind);
+    let encore = mv(b"encore", MoveCategory::Status, MoveSpecialKind::Encore);
+    let swap = mv(
+        b"allyswitch",
+        MoveCategory::Status,
+        MoveSpecialKind::AllySwitch,
+    );
+    let ctx = make_ctx(
+        GameType::Doubles,
+        vec![
+            poke(vec![tackle(), drain, swap]),
+            poke(vec![tackle(), spread]),
+        ],
+        vec![poke(vec![tackle(), wind]), poke(vec![tackle(), encore])],
+    );
+    let mut st = make_state(&ctx);
+    let a = [both(action(0, 0), action(1, 0))];
+    let b = [both(action(0, 0), action(1, 1))];
+    let selected = [both(action(0, 1), action(1, 1))];
+    let tailwind = [both(action(0, 1), action(1, 0))];
+    let expected = (true, ALL_ADJ_P1_BIT | TW_P2_BIT);
+    let check = |st: &_, actions| {
+        for side in MonotoneAnalyzer::action_flags(&ctx, st, actions) {
+            assert_eq!(side, [expected]);
+        }
+    };
+    check(&st, [&selected, &tailwind]);
+    for side in &mut st.sides {
+        side.pokemon[0].last_move_idx = 1;
+    }
+    st.sides[0].pokemon[1].last_move_idx = 1;
+    check(&st, [&a, &b]);
+    let switched = [both(action(0, 2), action(1, 1))];
+    let [rows, _] = MonotoneAnalyzer::action_flags(&ctx, &st, [&switched, &a]);
+    assert!(rows[0].0 && rows[0].1 & ALL_ADJ_P1_BIT != 0);
+
+    let queued = |side, slot| PendingQueuedAction {
+        side,
+        slot,
+        move_index: 1,
+        mega: false,
+        target_side: None,
+        target_slot: None,
+        priority: 0,
+        speed: 0,
+        sub_order: 0,
+    };
+    let empty = [SideAction::new()];
+    for remaining_actions in [
+        vec![queued(1, 1)],
+        vec![queued(0, 0), queued(0, 1), queued(1, 0)],
+    ] {
+        st.phase = BattlePhase::Switch {
+            pending_slots: vec![],
+            remaining_actions,
+            needs_end_of_turn: true,
+        };
+        check(&st, [&empty, &empty]);
+    }
+    st.phase = BattlePhase::Turn;
+    st.sides[0].pokemon[0].encore_move_idx = 1;
+    st.sides[0].pokemon[1].locked_move_idx = 1;
+    st.sides[1].pokemon[0].charging_move_idx = 1;
+    check(&st, [&a, &a]);
 }

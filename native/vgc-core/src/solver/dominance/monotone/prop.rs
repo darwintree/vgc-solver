@@ -9,34 +9,23 @@ use crate::solver::signatures::{MonotoneKind, MonotoneSignature};
 use super::{lower_pos, vec_dominates, Frontier2D, FrontierNd, MonotoneGroup};
 use crate::solver::dominance::PropagationOutput;
 
-fn push_lower(
+fn push(
     arena: &ChunkedArena,
     id: NodeId,
-    val: f64,
-    depth: u16,
-    mask: u16,
-    drain: bool,
-) -> bool {
-    arena
+    lower: bool,
+    source: BoundSnapshot,
+    out: &mut PropagationOutput,
+    touched: &mut Vec<(NodeId, BoundSnapshot)>,
+) {
+    let result = arena
         .get(id)
         .bound
-        .update_lower(val, depth, mask, drain)
-        .lower_improved
-}
-
-fn push_upper(
-    arena: &ChunkedArena,
-    id: NodeId,
-    val: f64,
-    depth: u16,
-    mask: u16,
-    drain: bool,
-) -> bool {
-    arena
-        .get(id)
-        .bound
-        .update_upper(val, depth, mask, drain)
-        .upper_improved
+        .publish(&arena.domains, lower, source.endpoint(lower));
+    if result.changed {
+        out.monotone_updates += u64::from(result.lower_improved || result.upper_improved);
+        out.updated_nodes.push(id);
+        touched.push((id, result.snapshot));
+    }
 }
 
 fn peer_sig(arena: &ChunkedArena, id: NodeId) -> Option<&MonotoneSignature> {
@@ -52,7 +41,7 @@ pub(super) fn propagate_1d(
     group: &MonotoneGroup,
     root_id: Option<NodeId>,
     out: &mut PropagationOutput,
-    touched: &mut Vec<NodeId>,
+    touched: &mut Vec<(NodeId, BoundSnapshot)>,
 ) {
     let (can_lower, can_upper) = flags;
     let source = arena.get(source_id).bound.read();
@@ -66,18 +55,7 @@ pub(super) fn propagate_1d(
             if Some(entry.id) == root_id {
                 continue;
             }
-            if push_lower(
-                arena,
-                entry.id,
-                source.lower,
-                source.lower_depth,
-                source.lower_faint_mask,
-                source.lower_used_drain,
-            ) {
-                out.monotone_updates += 1;
-                out.updated_nodes.push(entry.id);
-                touched.push(entry.id);
-            }
+            push(arena, entry.id, true, source, out, touched);
         }
     }
     if can_upper {
@@ -89,18 +67,7 @@ pub(super) fn propagate_1d(
             if Some(entry.id) == root_id {
                 continue;
             }
-            if push_upper(
-                arena,
-                entry.id,
-                source.upper,
-                source.upper_depth,
-                source.upper_faint_mask,
-                source.upper_used_drain,
-            ) {
-                out.monotone_updates += 1;
-                out.updated_nodes.push(entry.id);
-                touched.push(entry.id);
-            }
+            push(arena, entry.id, false, source, out, touched);
         }
     }
 }
@@ -143,7 +110,7 @@ pub(super) fn propagate_2d(
     group: &mut MonotoneGroup,
     root_id: Option<NodeId>,
     out: &mut PropagationOutput,
-    touched: &mut Vec<NodeId>,
+    touched: &mut Vec<(NodeId, BoundSnapshot)>,
 ) {
     let (h1, h2) = hp;
     let (can_lower, can_upper) = flags;
@@ -173,6 +140,7 @@ pub(super) fn propagate_2d(
                 depth: source.lower_depth,
                 faint_mask: source.lower_faint_mask,
                 used_drain: source.lower_used_drain,
+                domain: source.lower_pp_domain,
             });
             for entry in &group.nodes {
                 if entry.id == source_id || Some(entry.id) == root_id {
@@ -186,21 +154,8 @@ pub(super) fn propagate_2d(
                 }
                 let (ph1, ph2) = (sig.h1.unwrap_or(0), sig.h2.unwrap_or(0));
                 let peer = arena.get(entry.id).bound.read();
-                if ph1 >= h1
-                    && ph2 <= h2
-                    && peer.lower < source.lower - EPSILON
-                    && push_lower(
-                        arena,
-                        entry.id,
-                        source.lower,
-                        source.lower_depth,
-                        source.lower_faint_mask,
-                        source.lower_used_drain,
-                    )
-                {
-                    out.monotone_updates += 1;
-                    out.updated_nodes.push(entry.id);
-                    touched.push(entry.id);
+                if ph1 >= h1 && ph2 <= h2 && peer.lower < source.lower - EPSILON {
+                    push(arena, entry.id, true, source, out, touched);
                 }
             }
         }
@@ -230,6 +185,7 @@ pub(super) fn propagate_2d(
                 depth: source.upper_depth,
                 faint_mask: source.upper_faint_mask,
                 used_drain: source.upper_used_drain,
+                domain: source.upper_pp_domain,
             });
             for entry in &group.nodes {
                 if entry.id == source_id || Some(entry.id) == root_id {
@@ -243,21 +199,8 @@ pub(super) fn propagate_2d(
                 }
                 let (ph1, ph2) = (sig.h1.unwrap_or(0), sig.h2.unwrap_or(0));
                 let peer = arena.get(entry.id).bound.read();
-                if ph1 <= h1
-                    && ph2 >= h2
-                    && peer.upper > source.upper + EPSILON
-                    && push_upper(
-                        arena,
-                        entry.id,
-                        source.upper,
-                        source.upper_depth,
-                        source.upper_faint_mask,
-                        source.upper_used_drain,
-                    )
-                {
-                    out.monotone_updates += 1;
-                    out.updated_nodes.push(entry.id);
-                    touched.push(entry.id);
+                if ph1 <= h1 && ph2 >= h2 && peer.upper > source.upper + EPSILON {
+                    push(arena, entry.id, false, source, out, touched);
                 }
             }
         }
@@ -299,7 +242,7 @@ pub(super) fn propagate_nd(
     group: &mut MonotoneGroup,
     root_id: Option<NodeId>,
     out: &mut PropagationOutput,
-    touched: &mut Vec<NodeId>,
+    touched: &mut Vec<(NodeId, BoundSnapshot)>,
 ) {
     let (can_lower, can_upper) = flags;
     let source = arena.get(source_id).bound.read();
@@ -326,6 +269,7 @@ pub(super) fn propagate_nd(
                     depth: source.lower_depth,
                     faint_mask: source.lower_faint_mask,
                     used_drain: source.lower_used_drain,
+                    domain: source.lower_pp_domain,
                 });
             }
             for entry in &group.nodes {
@@ -339,20 +283,8 @@ pub(super) fn propagate_nd(
                     continue;
                 }
                 let peer = arena.get(entry.id).bound.read();
-                if peer.lower < source.lower - EPSILON
-                    && vec_dominates(&sig.vec, vec)
-                    && push_lower(
-                        arena,
-                        entry.id,
-                        source.lower,
-                        source.lower_depth,
-                        source.lower_faint_mask,
-                        source.lower_used_drain,
-                    )
-                {
-                    out.monotone_updates += 1;
-                    out.updated_nodes.push(entry.id);
-                    touched.push(entry.id);
+                if peer.lower < source.lower - EPSILON && vec_dominates(&sig.vec, vec) {
+                    push(arena, entry.id, true, source, out, touched);
                 }
             }
         }
@@ -380,6 +312,7 @@ pub(super) fn propagate_nd(
                     depth: source.upper_depth,
                     faint_mask: source.upper_faint_mask,
                     used_drain: source.upper_used_drain,
+                    domain: source.upper_pp_domain,
                 });
             }
             for entry in &group.nodes {
@@ -393,20 +326,8 @@ pub(super) fn propagate_nd(
                     continue;
                 }
                 let peer = arena.get(entry.id).bound.read();
-                if peer.upper > source.upper + EPSILON
-                    && vec_dominates(vec, &sig.vec)
-                    && push_upper(
-                        arena,
-                        entry.id,
-                        source.upper,
-                        source.upper_depth,
-                        source.upper_faint_mask,
-                        source.upper_used_drain,
-                    )
-                {
-                    out.monotone_updates += 1;
-                    out.updated_nodes.push(entry.id);
-                    touched.push(entry.id);
+                if peer.upper > source.upper + EPSILON && vec_dominates(vec, &sig.vec) {
+                    push(arena, entry.id, false, source, out, touched);
                 }
             }
         }

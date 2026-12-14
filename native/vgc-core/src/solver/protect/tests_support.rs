@@ -1,5 +1,6 @@
 //! Shared Protect-streak contraction fixtures.
 
+use crate::solver::pp_domain::PpDomainId;
 use smallvec::SmallVec;
 
 use crate::context::{
@@ -233,6 +234,7 @@ pub(crate) fn group(
 ) -> CellGroupId {
     let (gid, _) = matrix.get_or_create_group(i, j);
     let g = matrix.group_mut(gid);
+    g.pp_proofs = Default::default();
     g.lower = lower;
     g.upper = upper;
     g.lower_depth = depth;
@@ -253,13 +255,21 @@ pub(crate) fn child_with_upper(
     faint: u16,
 ) -> NodeId {
     let id = arena.alloc(state, None).expect("arena capacity");
-    arena.get(id).bound.update_upper(upper, 1, faint, false);
+    arena.get(id).bound.publish(
+        &arena.domains,
+        false,
+        (upper, 1, faint, false, PpDomainId::UNIVERSAL),
+    );
     id
 }
 
 pub(crate) fn child_with_lower(arena: &ChunkedArena, state: PersistentState, lower: f64) -> NodeId {
     let id = arena.alloc(state, None).expect("arena capacity");
-    arena.get(id).bound.update_lower(lower, 1, 0, false);
+    arena.get(id).bound.publish(
+        &arena.domains,
+        true,
+        (lower, 1, 0, false, PpDomainId::UNIVERSAL),
+    );
     id
 }
 

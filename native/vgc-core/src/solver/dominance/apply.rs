@@ -15,7 +15,7 @@ use super::{ExactWakeEvent, LazyWakeEvent};
 
 fn apply_lower(
     outcome: &mut BoundedOutcome,
-    (val, depth, mask, drain): (f64, u16, u16, bool),
+    (val, depth, mask, drain, domain): crate::solver::arena::seqlock::Endpoint,
     clamp_to_upper: bool,
 ) -> bool {
     let cur_lower = outcome.lazy_lower.unwrap_or(DEFAULT_LOWER);
@@ -37,12 +37,13 @@ fn apply_lower(
     }
     outcome.lazy_lower_faint_mask = mask;
     outcome.lazy_lower_used_drain = drain;
+    outcome.lazy_lower_pp_domain = domain;
     true
 }
 
 fn apply_upper(
     outcome: &mut BoundedOutcome,
-    (val, depth, mask, drain): (f64, u16, u16, bool),
+    (val, depth, mask, drain, domain): crate::solver::arena::seqlock::Endpoint,
     clamp_to_lower: bool,
 ) -> bool {
     let cur_upper = outcome.lazy_upper.unwrap_or(DEFAULT_UPPER);
@@ -64,6 +65,7 @@ fn apply_upper(
     }
     outcome.lazy_upper_faint_mask = mask;
     outcome.lazy_upper_used_drain = drain;
+    outcome.lazy_upper_pp_domain = domain;
     true
 }
 
@@ -133,6 +135,7 @@ fn apply_one_lazy_locked(matrix: &mut NodeMatrix, wake: &LazyWakeEvent) -> bool 
                         outcome.lazy_lower_depth = lower.1;
                         outcome.lazy_lower_faint_mask = lower.2;
                         outcome.lazy_lower_used_drain = lower.3;
+                        outcome.lazy_lower_pp_domain = lower.4;
                         true
                     } else {
                         false
@@ -162,6 +165,7 @@ fn apply_one_lazy_locked(matrix: &mut NodeMatrix, wake: &LazyWakeEvent) -> bool 
                         outcome.lazy_upper_depth = upper.1;
                         outcome.lazy_upper_faint_mask = upper.2;
                         outcome.lazy_upper_used_drain = upper.3;
+                        outcome.lazy_upper_pp_domain = upper.4;
                         true
                     } else {
                         false

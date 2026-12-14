@@ -98,6 +98,7 @@ pub struct MonotoneAnalyzer {
     pub(crate) battle_has_pp_restorer: bool,
     pub(crate) pp_linear_safe: bool,
     pub(crate) max_pp_loss_per_turn: u8,
+    pub(crate) move_loss: [u8; 2],
     pub(crate) can_use_pp_template_cache: bool,
     pub(crate) battle_has_mid_turn_switch: bool,
     pub(crate) mon_has_endure: [SmallVec<[bool; 6]>; 2],
@@ -127,9 +128,7 @@ impl MonotoneAnalyzer {
                 if mon.item_spec.opt_flags & 1 != 0 {
                     battle_has_hp_berry = true;
                 }
-                let mon_has_pixilate = abilities(mon)
-                    .iter()
-                    .any(|ab| ab.ate_type == TypeId::Fairy);
+                let mon_has_pixilate = abilities(mon).iter().any(|ab| ab.ate_type == TypeId::Fairy);
                 let mut mon_endure = false;
                 let mut mon_fake_out = false;
                 for m in &mon.moves {
@@ -346,7 +345,8 @@ impl MonotoneAnalyzer {
         }
 
         let mut pp_linear_safe = true;
-        let mut max_pressure_per_side = 0u8;
+        let mut move_loss = [1; 2];
+        let mut trace = false;
         for s in 0..2 {
             if !pp_linear_safe {
                 break;
@@ -359,7 +359,11 @@ impl MonotoneAnalyzer {
                 }
                 let mut has_pressure = false;
                 let mut bad_ability = false;
-                for ab in abilities(mon) {
+                for ab in abilities(mon)
+                    .into_iter()
+                    .chain(mon.alt_formes.iter().map(|f| &f.ability_spec))
+                {
+                    trace |= ability_flag_set(ab, ability_flag::TRACE);
                     if ability_flag_set(ab, ability_flag::IMPOSTER) {
                         bad_ability = true;
                         break;
@@ -379,12 +383,16 @@ impl MonotoneAnalyzer {
                 for m in &mon.moves {
                     if matches!(
                         m.special_kind,
+                        // Ally Switch can make one actor spend PP for both queued slots.
                         MoveSpecialKind::Spite
+                            | MoveSpecialKind::AllySwitch
+                            | MoveSpecialKind::RevivalBlessing
                             | MoveSpecialKind::Transform
                             | MoveSpecialKind::Instruct
                             | MoveSpecialKind::Copycat
                             | MoveSpecialKind::SleepTalk
-                    ) || m.id_hash == fnv1a_id(b"eeriespell")
+                    ) || m.id_hash == fnv1a_id(b"mimic")
+                        || m.id_hash == fnv1a_id(b"eeriespell")
                         || m.id_hash == fnv1a_id(b"grudge")
                         || m.id_hash == fnv1a_id(b"trumpcard")
                         || m.id_hash == fnv1a_id(b"lunardance")
@@ -398,11 +406,13 @@ impl MonotoneAnalyzer {
                     break;
                 }
             }
-            if side_pressure > max_pressure_per_side {
-                max_pressure_per_side = side_pressure;
-            }
+            move_loss[1 - s] = 1 + ctx.active_count.min(side_pressure);
         }
-        let max_pp_loss_per_turn = 1 + ctx.active_count.min(max_pressure_per_side);
+        // Trace can copy Pressure beside a native holder.
+        if trace && move_loss != [1, 1] {
+            move_loss = [1 + ctx.active_count; 2];
+        }
+        let max_pp_loss_per_turn = move_loss[0].max(move_loss[1]);
         let can_use_pp_template_cache = pp_linear_safe && max_pp_loss_per_turn <= 2;
 
         let mut battle_has_mid_turn_switch = false;
@@ -439,6 +449,7 @@ impl MonotoneAnalyzer {
             battle_has_pp_restorer,
             pp_linear_safe,
             max_pp_loss_per_turn,
+            move_loss,
             can_use_pp_template_cache,
             battle_has_mid_turn_switch,
             mon_has_endure,
@@ -483,59 +494,123 @@ impl MonotoneAnalyzer {
         self.classify_poke_hp(ctx, state, side_idx, poke_idx, hp) == AxisMonoMode::Unconditional
     }
 
-    /// Mirrors `formatSideAction` drain/tailwind detection plus `AllAdjacent` provenance.
+    /// Each proving action faces every opposing response. Precompute their
+    /// union once so backup and Protect see the same evidence in O(m + n).
     pub fn action_flags(
         ctx: &StaticContext,
         state: &PersistentState,
-        side_idx: usize,
-        action: &SideAction,
-    ) -> (bool, u16) {
-        let mut has_drain = false;
-        let mut bits = 0u16;
-        let tw_bit = if side_idx == 0 { TW_P1_BIT } else { TW_P2_BIT };
-        let all_adj_bit = if side_idx == 0 {
-            ALL_ADJ_P1_BIT
-        } else {
-            ALL_ADJ_P2_BIT
-        };
-        for act in action {
-            if let SlotAction::Move {
-                slot, move_index, ..
-            } = act
-            {
-                if *move_index < 0 {
+        actions: [&[SideAction]; 2],
+    ) -> [Vec<(bool, u16)>; 2] {
+        let mut common = ActionFlags::default();
+        let mut last = ActionFlags::default();
+        for (side, team) in state.sides.iter().enumerate() {
+            for &idx in team.active.iter().take(team.active_len as usize) {
+                if idx < 0 {
                     continue;
                 }
-                let poke_idx = state.sides[side_idx]
-                    .active
-                    .get(*slot as usize)
-                    .copied()
-                    .unwrap_or(-1);
-                if poke_idx < 0 {
-                    continue;
+                let p = &team.pokemon[idx as usize];
+                for mi in [p.charging_move_idx, p.locked_move_idx, p.encore_move_idx] {
+                    common.include(ctx, side, idx, mi);
                 }
-                let mv = get_move_for_action(ctx, side_idx, poke_idx as usize, *move_index);
-                let sk = mv.special_kind;
-                let dynamic = matches!(
-                    sk,
-                    MoveSpecialKind::SleepTalk
-                        | MoveSpecialKind::Copycat
-                        | MoveSpecialKind::Instruct
-                        | MoveSpecialKind::Transform
-                );
-                if mv.opt_flags & (1 << 0) != 0 || dynamic {
-                    has_drain = true;
-                }
-                if sk == MoveSpecialKind::Tailwind || dynamic {
-                    bits |= tw_bit;
-                }
-                if (mv.target == MoveTargetType::AllAdjacent && mv.category != MoveCategory::Status)
-                    || dynamic
-                {
-                    bits |= all_adj_bit;
-                }
+                last.include(ctx, side, idx, p.last_move_idx);
             }
         }
-        (has_drain, bits)
+        if let BattlePhase::Switch {
+            remaining_actions, ..
+        } = &state.phase
+        {
+            for a in remaining_actions {
+                let side = a.side as usize;
+                common.include(
+                    ctx,
+                    side,
+                    state.sides[side].active[a.slot as usize],
+                    a.move_index,
+                );
+            }
+        }
+        if common.encore {
+            common.merge(last);
+        }
+        let mut responses = [common; 2];
+        let mut result = std::array::from_fn(|side| {
+            actions[side]
+                .iter()
+                .map(|action| {
+                    let mut flags = ActionFlags::default();
+                    for act in action {
+                        if let SlotAction::Move {
+                            slot, move_index, ..
+                        } = *act
+                        {
+                            flags.include(
+                                ctx,
+                                side,
+                                state.sides[side].active[slot as usize],
+                                move_index,
+                            );
+                        }
+                    }
+                    if flags.encore {
+                        flags.merge(last);
+                    }
+                    responses[side].merge(flags);
+                    (flags.drain, flags.bits)
+                })
+                .collect::<Vec<_>>()
+        });
+        for (side, entries) in result.iter_mut().enumerate() {
+            let other = responses[1 - side];
+            for (drain, bits) in entries {
+                *drain |= other.drain;
+                *bits |= other.bits;
+            }
+        }
+        result
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ActionFlags {
+    drain: bool,
+    bits: u16,
+    encore: bool,
+}
+
+impl ActionFlags {
+    fn merge(&mut self, other: Self) {
+        self.drain |= other.drain;
+        self.bits |= other.bits;
+        self.encore |= other.encore;
+    }
+
+    fn include(&mut self, ctx: &StaticContext, side: usize, idx: i8, mi: i8) {
+        if idx < 0 || mi < 0 {
+            return;
+        }
+        let mv = get_move_for_action(ctx, side, idx as usize, mi);
+        // After Ally Switch the engine resolves a queued index on the new
+        // occupant. As with move callers, conservatively cover any effect,
+        // including a redirected Encore on the other side.
+        if matches!(
+            mv.special_kind,
+            MoveSpecialKind::AllySwitch
+                | MoveSpecialKind::SleepTalk
+                | MoveSpecialKind::Copycat
+                | MoveSpecialKind::Instruct
+                | MoveSpecialKind::Transform
+        ) {
+            self.drain = true;
+            self.bits |= TW_P1_BIT | TW_P2_BIT | ALL_ADJ_P1_BIT | ALL_ADJ_P2_BIT;
+            return;
+        }
+        self.encore |= mv.special_kind == MoveSpecialKind::Encore;
+        self.drain |= mv.opt_flags & 1 != 0;
+        if mv.special_kind == MoveSpecialKind::Tailwind {
+            self.bits |= [TW_P1_BIT, TW_P2_BIT][side];
+        }
+        if mv.target == MoveTargetType::AllAdjacent && mv.category != MoveCategory::Status {
+            self.bits |= [ALL_ADJ_P1_BIT, ALL_ADJ_P2_BIT][side];
+        }
     }
 }

@@ -286,8 +286,7 @@ fn two_slot_symmetric_side1_contracts_lower_bound() {
     one_state.sides[1].pokemon[0].protect_streak = 2;
     one_state.sides[1].pokemon[1].protect_streak = 0;
     // One-success corner with a clean interned lower witness.
-    let one = arena.alloc(one_state.clone(), None).expect("one");
-    arena.get(one).bound.update_lower(0.2, 1, 0, false);
+    let one = child_with_lower(&arena, one_state.clone(), 0.2);
 
     let p = 1.0 / 3.0;
     let p_both = p * p;
@@ -375,4 +374,79 @@ fn two_slot_symmetric_side1_contracts_lower_bound() {
     );
     assert!(snap.lower > DEFAULT_LOWER + EPSILON);
     assert_eq!(snap.upper, DEFAULT_UPPER);
+}
+
+#[test]
+fn many_successes_are_never_a_unique_self_loop() {
+    use super::super::{
+        lower_cols::{double_col, single_col},
+        upper_rows::{double_row, single_row},
+    };
+    let ctx = make_ctx(
+        GameType::Doubles,
+        vec![poke(vec![protect()]), poke(vec![protect()])],
+        vec![poke(vec![tackle()]), poke(vec![tackle()])],
+    );
+    let arena = ChunkedArena::new();
+    for slots in [1, 2] {
+        let mut state = make_state(&ctx);
+        for p in &mut state.sides[0].pokemon[..slots] {
+            p.protect_streak = 1;
+        }
+        let info = info_of(&ctx, &state);
+        for p in &mut state.sides[0].pokemon[..slots] {
+            p.protect_streak = 2;
+        }
+        // 324 double successes in the Endure / Head Smash distribution.
+        // 513 identical self-loop entries also exercise the uniqueness check.
+        for count in [1, 324, 513] {
+            let success = if slots == 1 { 1.0 / 3.0 } else { 1.0 / 9.0 };
+            let mut outcomes: Vec<_> = (0..count)
+                .map(|_| lazy_outcome(success / count as f64, state.clone()))
+                .collect();
+            if slots == 1 {
+                outcomes.push(BoundedOutcome::terminal(2.0 / 3.0, 0.0, 0));
+                let l = single_col(&ctx, &arena, &info, &outcomes, 1);
+                let u = single_row(&ctx, &arena, &info, &outcomes, 1);
+                assert!(l.feasible && u.feasible);
+                assert_eq!((l.succ_count > 1, u.succ_count > 1), (count > 1, count > 1));
+                assert_eq!(
+                    (l.succ_is_exact_self, u.succ_is_exact_self),
+                    (count == 1, count == 1)
+                );
+            } else {
+                let mut partial = state.clone();
+                partial.sides[0].pokemon[1].protect_streak = 0;
+                outcomes.push(lazy_outcome(4.0 / 9.0, partial));
+                outcomes.push(BoundedOutcome::terminal(4.0 / 9.0, 0.0, 0));
+                let l = double_col(
+                    &ctx,
+                    &arena,
+                    &info,
+                    &outcomes,
+                    success,
+                    4.0 / 9.0,
+                    4.0 / 9.0,
+                );
+                let u = double_row(
+                    &ctx,
+                    &arena,
+                    &info,
+                    &outcomes,
+                    success,
+                    4.0 / 9.0,
+                    4.0 / 9.0,
+                );
+                assert!(l.feasible && u.feasible);
+                assert_eq!(
+                    (l.both_succ_count > 1, u.both_succ_count > 1),
+                    (count > 1, count > 1)
+                );
+                assert_eq!(
+                    (l.both_succ_exact_self, u.both_succ_exact_self),
+                    (count == 1, count == 1)
+                );
+            }
+        }
+    }
 }

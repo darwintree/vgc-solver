@@ -6,7 +6,7 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::solver::arena::{ChunkedArena, NodeId, EPSILON, MAX_JOINT_WITNESSES};
+use crate::solver::arena::{BoundSnapshot, ChunkedArena, NodeId, EPSILON, MAX_JOINT_WITNESSES};
 use crate::solver::dominance::{LazyWakeEvent, PropagationOutput};
 
 use super::super::{
@@ -26,7 +26,13 @@ pub(crate) enum Side {
 
 impl Side {
     #[inline]
-    fn dominates_eps(self, e: &JointWitness, c: &JointWitness, v: &JointGroupView, eps: f64) -> bool {
+    fn dominates_eps(
+        self,
+        e: &JointWitness,
+        c: &JointWitness,
+        v: &JointGroupView,
+        eps: f64,
+    ) -> bool {
         match self {
             Self::Lower => joint_lower_witness_dominates_eps(e, c, v, eps),
             Self::Upper => joint_upper_witness_dominates_eps(e, c, v, eps),
@@ -46,7 +52,7 @@ impl Side {
         self,
         w: &JointWitness,
         vec: &[i16],
-        pp: &[u8],
+        pp: &crate::solver::pp_domain::PpVector,
         v: &JointGroupView,
     ) -> Option<u16> {
         match self {
@@ -115,9 +121,9 @@ pub(crate) fn emit_wake(
     val: f64,
     depth: u16,
     mask: u16,
-    drain: bool,
+    cand: &JointWitness,
 ) {
-    let payload = Some((val, depth, mask, drain));
+    let payload = Some((val, depth, mask, cand.used_drain, cand.domain));
     wakes.push(LazyWakeEvent {
         parent: w.parent,
         group_id: w.group_id,
@@ -210,7 +216,7 @@ pub(super) fn notify_group(
     cand: &JointWitness,
     group: &JointGroup,
     out: &mut PropagationOutput,
-    touched: &mut Vec<NodeId>,
+    touched: &mut Vec<(NodeId, BoundSnapshot)>,
 ) {
     if group.active_meta.may_match(side, cand.val) {
         let mut active = group.active.lock().unwrap_or_else(|e| e.into_inner());

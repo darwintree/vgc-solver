@@ -66,3 +66,16 @@ memo、PP 模板、键和模板准入集合按次 solve 重建，不跨规则变
 - [pp-transition-cache.ts](../../src/pp-transition-cache.ts)：`installTracker`、区间与消耗、`ppBaseKey`、二次请求准入；[showdown-adapter.ts](../../src/showdown-adapter.ts)：模板查找／建立、快照隔离与 outcome key 复用；[solver.ts](../../src/solver.ts)、[bounded-solver.ts](../../src/bounded-solver.ts) 和 [transition-worker.ts](../../src/transition-worker.ts)：solver／worker cache 的准入配置。
 - 验证：[native-memo-key.test.ts](../../test/native-memo-key.test.ts)、[pp-transition-cache.test.ts](../../test/pp-transition-cache.test.ts)、[pp-cache-semantic.test.ts](../../test/pp-cache-semantic.test.ts)、[snapshot-serialization.test.ts](../../test/snapshot-serialization.test.ts)。
 - 历史：[满 PP 优化](../optimization-records/full-pp-optimization.md)、[case 6 键优化](../optimization-records/case6-performance.md)。case 6 的 23.4% 为三项键优化的组合观测，不能分摊为单项收益。
+
+## Rust 有界求解器的单侧 PP 证明
+
+原生求解器在一次搜索内为上下界分别保存适用域。举例来说，若下界证明要求第一招剩余 PP 大于 2、第二招恰好为 1，则 `[5, 1]` 和 `[3, 1]` 都能使用该证明。`[2, 1]` 和 `[5, 2]` 都需要别的证据。即便另一条证明能在更大范围内给出更弱的下界，它也可能是这些状态唯一能用的见证。
+
+- **分组与域**。PP 见证键保留所有招式的零值模式，防止合法行动或挣扎发生变化。队伍位置固定为 `side * 12 + poke_idx * 4 + move_idx`。空槽和倒下的精灵在读取时为零。存活位置超出前三只时，当前状态的证明仅用于原 PP 向量。非线性 PP 机制及复活机制禁用跨 PP 复用。转移模板和守住自环仍单独区分 0、1、2 与至少 3 PP。
+- **回传**。对每个非平凡端点，合并所有参与证明的随机结果。仍存活的精确坐标固定在父节点原值，阈值坐标加上边扣费上界。倒下者只保留边扣费。父节点原值不超过阈值时也固定在原值。若原 PP 与目标 PP 都大于子阈值加扣费上界，则经历任一实际扣费后两者仍满足子阈值。终局只需当前边的条件。未展开概率质量沿用保守极值。按 [L5、L6 和 L8](../game-theory-lemmas.md) 对证明方正权行动和对手全部响应取交集。
+- **延迟规范化**。同一节点的等价格保存独立的上下界需求和折叠行动的扣费上界。固定掩码取并集、阈值逐坐标取最大值，到节点发布时才规范化。逐结果仍核对域 ID 和存活位，两者都相同才可省略重复求交。严格更弱的矩阵端点不收集证明，同值候选仍有机会替换整条证明。详见[回传与锁开销](../optimization-records/rust-pp-throughput-2026-12-14.md)。
+- **守住**。先检查自环和原有连用步数上限。合并非自环格、失败分支和双打部分成功分支的证明，计入实际使用的备用招式前提。每个可重复的联合行动都计入双方全体行动者。若一项出口需精确 PP，且自环可能消耗它，则只能使用起始步。其余坐标按最坏的前序成功次数加扣费。未参与的低 PP 招式没有附加条件。
+- **继承**。纯 PP、HP 单调及联合支配均保留供体域。HP 轴分类对 PP 只检查是否耗尽，联合键同时固定零值模式和轴模式。转移仍需满足 HP 方向、存活、吸血及全体相邻攻击条件。懒加载和 HP 盒拆分传递同一证明。数值、深度、倒下掩码、吸血标志和两侧域 ID 在同一次 seqlock 写入中发布。
+- **索引**。每侧单独维护见证。替代已有见证需要覆盖它的适用域、数值不弱、深度不增，且倒下及吸血标记不更严格。每组至多 256 个开放节点接收主动推送。关闭或未订阅的节点仍可贡献见证。联合支配沿用独立的见证容量及推送阈值。
+
+实现见 [PP 域](../../native/vgc-core/src/solver/pp_domain/mod.rs)、[PP 见证](../../native/vgc-core/src/solver/dominance/pp.rs)、[守住证明](../../native/vgc-core/src/solver/protect/proof.rs)及[验证记录](../optimization-records/rust-pp-domains-2026-12-14.md)。

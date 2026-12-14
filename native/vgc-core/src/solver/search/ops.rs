@@ -147,14 +147,8 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
         "bounded solver requires at least one legal action per player"
     );
 
-    let flags1: Vec<(bool, u16)> = actions1
-        .iter()
-        .map(|action| MonotoneAnalyzer::action_flags(&solver.ctx, &node.state, 0, action))
-        .collect();
-    let flags2: Vec<(bool, u16)> = actions2
-        .iter()
-        .map(|action| MonotoneAnalyzer::action_flags(&solver.ctx, &node.state, 1, action))
-        .collect();
+    let [flags1, flags2] =
+        MonotoneAnalyzer::action_flags(&solver.ctx, &node.state, [&actions1, &actions2]);
     let protect = protect_contraction_info(&solver.ctx, &solver.analyzer, &node.state);
 
     let (m, n) = (actions1.len(), actions2.len());
@@ -190,8 +184,16 @@ fn run_transition(
     let (actions1, actions2) = (node.actions1.get()?, node.actions2.get()?);
     let (action1, action2) = (actions1.get(i)?, actions2.get(j)?);
     let use_cache = solver.analyzer.can_use_pp_template_cache;
+    // Template replay distinguishes 1/2 PP. Reuse the dominance key only
+    // when it agrees with the template key on every live coordinate.
     let cached_masked = use_cache
-        .then(|| node.pp_sig.get().and_then(|s| s.as_ref()).map(|s| &s.group_key))
+        .then(|| {
+            node.pp_sig
+                .get()
+                .and_then(|s| s.as_ref())
+                .filter(|s| s.template_compatible)
+                .map(|s| &s.group_key)
+        })
         .flatten();
     if use_cache {
         let hit = if let Some(masked) = cached_masked {
@@ -298,14 +300,6 @@ pub fn expand_cell(
         true,
     );
 
-    let group_id = {
-        let Some(lock) = node.matrix.get() else {
-            return false;
-        };
-        let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
-        matrix.get_or_create_group(i, j).0
-    };
-
     let mut watches: Vec<LazyWatch> = Vec::new();
     let mut linked: SmallVec<[NodeId; 8]> = SmallVec::new();
     let mut interned: Vec<BoundedOutcome> = Vec::with_capacity(formatted.len());
@@ -334,12 +328,19 @@ pub fn expand_cell(
         linked.extend(outcome.upper_child);
     }
 
-    {
+    // Install the group and its outcomes in one critical section. Another
+    // worker may have folded this coordinate while we were interning its
+    // children. Keep the published group's proofs and watcher IDs intact.
+    let group_id = {
         let Some(lock) = node.matrix.get() else {
             return false;
         };
         let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
-        let already_populated = matrix.group(group_id).outcomes.is_some();
+        let (group_id, _) = matrix.get_or_create_group(i, j);
+        if matrix.group(group_id).outcomes.is_some() {
+            claim.commit();
+            return true;
+        }
         let group = matrix.group_mut(group_id);
         for outcome in &mut interned {
             outcome.uid = group.alloc_outcome_uid();
@@ -378,10 +379,9 @@ pub fn expand_cell(
             }
         }
         matrix.mark_group_dirty(group_id);
-        if !already_populated {
-            solver.stats.expanded_cells.fetch_add(1, Ordering::Relaxed);
-        }
-    }
+        solver.stats.expanded_cells.fetch_add(1, Ordering::Relaxed);
+        group_id
+    };
 
     claim.commit();
     for &child in linked.iter() {

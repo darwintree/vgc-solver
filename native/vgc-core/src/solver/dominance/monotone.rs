@@ -4,12 +4,13 @@
 //! a masked persistent state. One-dimensional groups keep nodes sorted by HP
 //! coordinate, two-dimensional and ND groups keep Pareto frontiers.
 
+use crate::solver::pp_domain::PpDomainId;
 use std::sync::{Arc, RwLock};
 
 use smallvec::SmallVec;
 
 use crate::context::StaticContext;
-use crate::solver::arena::{ChunkedArena, NodeId, SearchNode, EPSILON};
+use crate::solver::arena::{BoundSnapshot, ChunkedArena, NodeId, SearchNode, EPSILON};
 use crate::solver::signatures::{MonotoneAnalyzer, MonotoneKind, MonotoneSignature};
 use crate::state::PersistentState;
 
@@ -29,6 +30,7 @@ pub(crate) struct Frontier2D {
     pub h2: i16,
     pub val: f64,
     pub depth: u16,
+    pub domain: PpDomainId,
     pub faint_mask: u16,
     pub used_drain: bool,
 }
@@ -38,6 +40,7 @@ pub(crate) struct FrontierNd {
     pub vec: SmallVec<[i16; 12]>,
     pub val: f64,
     pub depth: u16,
+    pub domain: PpDomainId,
     pub faint_mask: u16,
     pub used_drain: bool,
 }
@@ -127,25 +130,25 @@ impl MonotoneShardStore {
         arena: &ChunkedArena,
         root_id: Option<NodeId>,
         node_id: NodeId,
-    ) -> bool {
+    ) -> Option<BoundSnapshot> {
         let node = arena.get(node_id);
-        let Some(sig) = signature(node) else {
-            return false;
-        };
+        let sig = signature(node)?;
         let group_arc = self.get_or_create_group(sig);
         let mut group = group_arc.write().unwrap_or_else(|e| e.into_inner());
         if group.kind != sig.kind {
-            return false;
+            return None;
         }
         let _ = node.mono_group.set(Arc::clone(&group_arc));
         if group.nodes.iter().any(|entry| entry.id == node_id) {
-            return false;
+            return None;
         }
-        if !is_root(node_id, root_id) {
-            pull_initial(arena, node_id, sig, &group);
-        }
+        let snapshot = if is_root(node_id, root_id) {
+            node.bound.read()
+        } else {
+            pull_initial(arena, node_id, sig, &group)
+        };
         insert_node(node_id, sig, &mut group);
-        true
+        Some(snapshot)
     }
 
     /// Pushes a source node's bounds to group peers, returning touched peers.
@@ -155,7 +158,7 @@ impl MonotoneShardStore {
         source_id: NodeId,
         root_id: Option<NodeId>,
         out: &mut PropagationOutput,
-    ) -> Vec<NodeId> {
+    ) -> Vec<(NodeId, BoundSnapshot)> {
         let source = arena.get(source_id);
         let Some(sig) = signature(source) else {
             return Vec::new();
@@ -332,9 +335,7 @@ impl MonotoneShardStore {
         }
         match kind {
             MonotoneKind::ND => query::query_nd(&group, &vec, bounds, req),
-            MonotoneKind::TwoD => {
-                query::query_2d(&group, s0_hp as i16, s1_hp as i16, bounds, req)
-            }
+            MonotoneKind::TwoD => query::query_2d(&group, s0_hp as i16, s1_hp as i16, bounds, req),
             MonotoneKind::H1 => query::query_1d(arena, &group, s0_hp as i16, bounds, req),
             MonotoneKind::H2 => query::query_1d(arena, &group, -(s1_hp as i16), bounds, req),
         }
@@ -347,7 +348,7 @@ fn pull_initial(
     node_id: NodeId,
     sig: &MonotoneSignature,
     group: &MonotoneGroup,
-) {
+) -> BoundSnapshot {
     let node = arena.get(node_id);
     let cur = node.bound.read();
     let mut next = cur;
@@ -359,6 +360,7 @@ fn pull_initial(
                     next.lower_depth = f.depth;
                     next.lower_faint_mask = f.faint_mask;
                     next.lower_used_drain = f.used_drain;
+                    next.lower_pp_domain = f.domain;
                 }
             }
             for f in &group.upper_frontier_nd {
@@ -367,6 +369,7 @@ fn pull_initial(
                     next.upper_depth = f.depth;
                     next.upper_faint_mask = f.faint_mask;
                     next.upper_used_drain = f.used_drain;
+                    next.upper_pp_domain = f.domain;
                 }
             }
         }
@@ -379,6 +382,7 @@ fn pull_initial(
                     next.lower_depth = f.depth;
                     next.lower_faint_mask = f.faint_mask;
                     next.lower_used_drain = f.used_drain;
+                    next.lower_pp_domain = f.domain;
                 }
             }
             for f in &group.upper_frontier {
@@ -387,6 +391,7 @@ fn pull_initial(
                     next.upper_depth = f.depth;
                     next.upper_faint_mask = f.faint_mask;
                     next.upper_used_drain = f.used_drain;
+                    next.upper_pp_domain = f.domain;
                 }
             }
         }
@@ -399,6 +404,7 @@ fn pull_initial(
                     next.lower_depth = peer.lower_depth;
                     next.lower_faint_mask = peer.lower_faint_mask;
                     next.lower_used_drain = peer.lower_used_drain;
+                    next.lower_pp_domain = peer.lower_pp_domain;
                 }
             }
             if lo < group.nodes.len() {
@@ -408,6 +414,7 @@ fn pull_initial(
                     next.upper_depth = peer.upper_depth;
                     next.upper_faint_mask = peer.upper_faint_mask;
                     next.upper_used_drain = peer.upper_used_drain;
+                    next.upper_pp_domain = peer.upper_pp_domain;
                 }
             }
         }
@@ -416,21 +423,14 @@ fn pull_initial(
         next.upper = next.lower;
         next.upper_depth = next.lower_depth.max(next.upper_depth);
     }
-    node.bound.write_monotone(
-        Some((
-            next.lower,
-            next.lower_depth,
-            next.lower_faint_mask,
-            next.lower_used_drain,
-        )),
-        Some((
-            next.upper,
-            next.upper_depth,
-            next.upper_faint_mask,
-            next.upper_used_drain,
-        )),
-        false,
-    );
+    node.bound
+        .write_proofs(
+            Some(&arena.domains),
+            Some(next.endpoint(true)),
+            Some(next.endpoint(false)),
+            false,
+        )
+        .snapshot
 }
 
 fn insert_node(node_id: NodeId, sig: &MonotoneSignature, group: &mut MonotoneGroup) {

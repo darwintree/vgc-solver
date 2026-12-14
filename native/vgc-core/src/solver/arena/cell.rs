@@ -3,6 +3,7 @@
 //! Mirrors the BoundedCell / CellEquivClass / NodeMatrix structures in
 //! src/bounded/types.ts and src/bounded-solver.ts.
 
+use crate::solver::pp_domain::{PpDomainId, PpVector, Requirements};
 use std::sync::atomic::{AtomicI32, AtomicU16, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -29,6 +30,7 @@ pub struct BoundedOutcome {
     pub upper_child: Option<NodeId>,
     pub box_data: Option<Arc<MonotoneBoxData>>,
     pub faint_mask: u16,
+    pub(crate) pp_alive: Option<u32>,
     pub lower_req_no_faint_mask: u16,
     pub lower_req_no_drain: bool,
     pub upper_req_no_faint_mask: u16,
@@ -38,17 +40,21 @@ pub struct BoundedOutcome {
     pub lazy_upper_snapshot: Option<Arc<PersistentState>>,
     pub lazy_lower: Option<f64>,
     pub lazy_upper: Option<f64>,
+    pub lazy_lower_pp_domain: PpDomainId,
     pub lazy_lower_depth: u16,
+    pub lazy_upper_pp_domain: PpDomainId,
     pub lazy_upper_depth: u16,
     pub lazy_lower_faint_mask: u16,
     pub lazy_lower_used_drain: bool,
     pub lazy_upper_faint_mask: u16,
     pub lazy_upper_used_drain: bool,
     pub valid_box_lower: Option<f64>,
+    pub valid_box_lower_pp_domain: PpDomainId,
     pub valid_box_lower_depth: u16,
     pub valid_box_lower_faint_mask: u16,
     pub valid_box_lower_used_drain: bool,
     pub valid_box_upper: Option<f64>,
+    pub valid_box_upper_pp_domain: PpDomainId,
     pub valid_box_upper_depth: u16,
     pub valid_box_upper_faint_mask: u16,
     pub valid_box_upper_used_drain: bool,
@@ -64,6 +70,7 @@ impl BoundedOutcome {
             upper_child: None,
             box_data: None,
             faint_mask,
+            pp_alive: None,
             lower_req_no_faint_mask: 0,
             lower_req_no_drain: false,
             upper_req_no_faint_mask: 0,
@@ -73,17 +80,21 @@ impl BoundedOutcome {
             lazy_upper_snapshot: None,
             lazy_lower: None,
             lazy_upper: None,
+            lazy_lower_pp_domain: PpDomainId::SOURCE_ONLY,
             lazy_lower_depth: 0,
+            lazy_upper_pp_domain: PpDomainId::SOURCE_ONLY,
             lazy_upper_depth: 0,
             lazy_lower_faint_mask: 0,
             lazy_lower_used_drain: false,
             lazy_upper_faint_mask: 0,
             lazy_upper_used_drain: false,
             valid_box_lower: None,
+            valid_box_lower_pp_domain: PpDomainId::SOURCE_ONLY,
             valid_box_lower_depth: 0,
             valid_box_lower_faint_mask: 0,
             valid_box_lower_used_drain: false,
             valid_box_upper: None,
+            valid_box_upper_pp_domain: PpDomainId::SOURCE_ONLY,
             valid_box_upper_depth: 0,
             valid_box_upper_faint_mask: 0,
             valid_box_upper_used_drain: false,
@@ -93,6 +104,7 @@ impl BoundedOutcome {
     /// Copies the lower lazy bounds from a dominance snapshot.
     pub fn write_lazy_lower(&mut self, snap: &crate::solver::dominance::LazySnapshotBounds) {
         self.lazy_lower = Some(snap.lower);
+        self.lazy_lower_pp_domain = snap.lower_pp_domain;
         self.lazy_lower_depth = snap.lower_depth;
         self.lazy_lower_faint_mask = snap.lower_faint_mask;
         self.lazy_lower_used_drain = snap.lower_used_drain;
@@ -101,6 +113,7 @@ impl BoundedOutcome {
     /// Copies the upper lazy bounds from a dominance snapshot.
     pub fn write_lazy_upper(&mut self, snap: &crate::solver::dominance::LazySnapshotBounds) {
         self.lazy_upper = Some(snap.upper);
+        self.lazy_upper_pp_domain = snap.upper_pp_domain;
         self.lazy_upper_depth = snap.upper_depth;
         self.lazy_upper_faint_mask = snap.upper_faint_mask;
         self.lazy_upper_used_drain = snap.upper_used_drain;
@@ -170,6 +183,9 @@ pub struct CellEquivClass {
     pub remaining_probability: f64,
     pub lower: f64,
     pub upper: f64,
+    // All coordinates use this node's roster. Normalize only at publication.
+    pub(crate) pp_proofs: [Requirements; 2],
+    pub(crate) pp_cost: Option<PpVector>,
     pub lower_depth: u16,
     pub upper_depth: u16,
     pub lower_faint_mask: u16,
@@ -193,6 +209,8 @@ impl CellEquivClass {
             remaining_probability: 0.0,
             lower: DEFAULT_LOWER,
             upper: DEFAULT_UPPER,
+            pp_proofs: [Requirements::BLOCKED; 2],
+            pp_cost: None,
             lower_depth: 0,
             upper_depth: 0,
             lower_faint_mask: 0,
@@ -323,7 +341,9 @@ pub struct SparseSupport {
 pub struct NodeMatrix {
     pub m: usize,
     pub n: usize,
-    pub cell_group: Vec<Option<CellGroupId>>,
+    // A zero slot denotes an unexpanded coordinate. Only populated groups
+    // carry the two PP proofs, even for very wide sparse matrices.
+    cell_group: Vec<u32>,
     pub groups: Vec<CellEquivClass>,
     pub populated_coords: Vec<(u16, u16, CellGroupId)>,
     pub populated_cell_count: usize,
@@ -365,7 +385,7 @@ impl NodeMatrix {
         Self {
             m,
             n,
-            cell_group: vec![None; m * n],
+            cell_group: vec![0; m * n],
             groups: Vec::new(),
             populated_coords: Vec::new(),
             populated_cell_count: 0,
@@ -429,7 +449,12 @@ impl NodeMatrix {
     }
 
     pub fn group_id(&self, i: usize, j: usize) -> Option<CellGroupId> {
-        self.cell_group[self.idx(i, j)]
+        self.group_id_at(self.idx(i, j))
+    }
+
+    #[inline]
+    pub(crate) fn group_id_at(&self, idx: usize) -> Option<CellGroupId> {
+        self.cell_group[idx].checked_sub(1)
     }
 
     pub fn group(&self, gid: CellGroupId) -> &CellEquivClass {
@@ -499,10 +524,10 @@ impl NodeMatrix {
     /// Folds an unpopulated cell (i, j) into group gid. Returns true when newly attached.
     pub fn fold_equivalent_cell(&mut self, gid: CellGroupId, i: usize, j: usize) -> bool {
         let idx = self.idx(i, j);
-        if self.cell_group[idx].is_some() {
+        if self.cell_group[idx] != 0 {
             return false;
         }
-        self.cell_group[idx] = Some(gid);
+        self.cell_group[idx] = gid.checked_add(1).expect("cell group ID overflow");
         let coord = CellCoord {
             i: i as u16,
             j: j as u16,
@@ -511,6 +536,7 @@ impl NodeMatrix {
         let is_sibling = {
             let group = self.group_mut(gid);
             group.coords.push(coord);
+            group.pp_cost = None;
             let sibling = group.coords.len() > 1;
             if sibling {
                 group.needs_sync = true;

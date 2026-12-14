@@ -4,6 +4,7 @@ use super::support::*;
 use crate::solver::arena::{NodeId, EPSILON};
 use crate::solver::dominance::joint::JointShardStore;
 use crate::solver::dominance::{Bounds, PropagationOutput};
+use crate::solver::pp_domain::PpDomainId;
 
 #[test]
 fn joint_query_skips_dirty_witness_for_clean_request() {
@@ -21,9 +22,13 @@ fn joint_query_skips_dirty_witness_for_clean_request() {
         .joint_sig
         .set(Some(joint_sig(key, [100, -90], [16, 16, 16, 16], [0, 0])));
     let store = JointShardStore::new();
-    assert!(store.register(&arena, None, a));
-    assert!(store.register(&arena, None, b));
-    arena.get(a).bound.update_lower(0.5, 2, 0, false);
+    store.register(&arena, None, a).unwrap();
+    store.register(&arena, None, b).unwrap();
+    arena.get(a).bound.publish(
+        &arena.domains,
+        true,
+        (0.5, 2, 0, false, PpDomainId::UNIVERSAL),
+    );
     let mut out = PropagationOutput::default();
     store.propagate(&arena, a, None, &mut out);
 

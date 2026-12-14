@@ -1,4 +1,4 @@
-//! Sharded dominance index: monotone-HP groups, PP-horizon groups,
+//! Sharded dominance index: monotone-HP groups, per-move PP groups,
 //! joint HPxPP groups and exact lazy watchers.
 //!
 //! Mirrors the dominance index in src/bounded/dominance.ts. Every store is
@@ -6,11 +6,13 @@
 //! ever held while taking a SearchNode matrix or parents lock; matrix/parents
 //! mutation happens in the free post-lock helpers in apply.rs.
 
+use crate::solver::pp_domain::PpDomainId;
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::context::StaticContext;
 use crate::solver::arena::{
-    CellGroupId, ChunkedArena, NodeId, ShardedTT, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
+    BoundSnapshot, CellGroupId, ChunkedArena, NodeId, ShardedTT, DEFAULT_LOWER, DEFAULT_UPPER,
+    EPSILON,
 };
 use crate::solver::signatures::{JointMonoPpSignature, MonotoneAnalyzer};
 use crate::state::{shard_for_hash, PersistentState, PreHashedBucketMap};
@@ -30,7 +32,6 @@ pub use joint::{
     joint_upper_witness_dominates,
 };
 pub use monotone::vec_dominates;
-pub use pp::pp_vectors_compatible;
 
 use joint::JointShardStore;
 use monotone::MonotoneShardStore;
@@ -80,7 +81,9 @@ impl<K: Eq, V> Default for ShardedMap<K, V> {
 pub struct Bounds {
     pub lower: f64,
     pub upper: f64,
+    pub lower_pp_domain: PpDomainId,
     pub lower_depth: u16,
+    pub upper_pp_domain: PpDomainId,
     pub upper_depth: u16,
     pub lower_faint_mask: u16,
     pub lower_used_drain: bool,
@@ -93,7 +96,9 @@ impl Bounds {
         Self {
             lower: DEFAULT_LOWER,
             upper: DEFAULT_UPPER,
+            lower_pp_domain: PpDomainId::SOURCE_ONLY,
             lower_depth: 0,
+            upper_pp_domain: PpDomainId::SOURCE_ONLY,
             upper_depth: 0,
             lower_faint_mask: 0,
             lower_used_drain: false,
@@ -142,7 +147,9 @@ pub struct LazySnapshotBounds {
     pub joint_sig: Option<JointMonoPpSignature>,
     pub lower: f64,
     pub upper: f64,
+    pub lower_pp_domain: PpDomainId,
     pub lower_depth: u16,
+    pub upper_pp_domain: PpDomainId,
     pub upper_depth: u16,
     pub lower_faint_mask: u16,
     pub lower_used_drain: bool,
@@ -157,7 +164,9 @@ impl Default for LazySnapshotBounds {
             joint_sig: None,
             lower: DEFAULT_LOWER,
             upper: DEFAULT_UPPER,
+            lower_pp_domain: PpDomainId::SOURCE_ONLY,
             lower_depth: 0,
+            upper_pp_domain: PpDomainId::SOURCE_ONLY,
             upper_depth: 0,
             lower_faint_mask: 0,
             lower_used_drain: false,
@@ -174,8 +183,8 @@ pub struct LazyWakeEvent {
     pub group_id: CellGroupId,
     pub outcome_idx: u32,
     pub kind: u8,
-    pub lower: Option<(f64, u16, u16, bool)>,
-    pub upper: Option<(f64, u16, u16, bool)>,
+    pub lower: Option<crate::solver::arena::seqlock::Endpoint>,
+    pub upper: Option<crate::solver::arena::seqlock::Endpoint>,
 }
 
 /// A lazy outcome that should now materialize into an interned node.
@@ -222,7 +231,7 @@ impl DominanceIndex {
     pub fn with_tolerance(tolerance: f64) -> Self {
         Self {
             monotone: MonotoneShardStore::new(),
-            pp: PpShardStore::new(),
+            pp: PpShardStore::with_tolerance(tolerance),
             joint: JointShardStore::with_tolerance(tolerance),
             exact: ExactWatcherStore::new(),
         }
@@ -260,14 +269,30 @@ impl DominanceIndex {
             .set(analyzer.joint_mono_pp_signature(ctx, &node.state));
 
         let start = node.bound_snapshot();
-        self.monotone.register(arena, root_id, node_id);
-        self.pp.register(arena, root_id, node_id);
-        self.joint.register(arena, root_id, node_id);
+        let pulls = [
+            self.pp.register(arena, root_id, node_id),
+            self.monotone.register(arena, root_id, node_id),
+            self.joint.register(arena, root_id, node_id),
+        ];
 
         let after = node.bound_snapshot();
         if tighter(after.lower, after.upper, start.lower, start.upper) {
             out.updated_nodes.push(node_id);
-            self.propagate(arena, node_id, root_id, out);
+        }
+        if after.lower > DEFAULT_LOWER || after.upper < DEFAULT_UPPER {
+            let mut snapshots = smallvec::SmallVec::<[BoundSnapshot; 5]>::new();
+            for snap in [start]
+                .into_iter()
+                .chain(pulls.into_iter().flatten())
+                .chain([after])
+            {
+                if (snap.lower > DEFAULT_LOWER || snap.upper < DEFAULT_UPPER)
+                    && snapshots.last() != Some(&snap)
+                {
+                    snapshots.push(snap);
+                }
+            }
+            self.propagate_snapshots(arena, node_id, root_id, &snapshots, out);
         }
     }
 
@@ -279,16 +304,40 @@ impl DominanceIndex {
         root_id: Option<NodeId>,
         out: &mut PropagationOutput,
     ) {
+        let snapshot = arena.get(source_id).bound.read();
+        self.propagate_snapshots(arena, source_id, root_id, &[snapshot], out);
+    }
+
+    /// A later, stronger publication can have a narrower PP domain. Index
+    /// the snapshots accepted by the writer, even if propagation is delayed.
+    pub(crate) fn propagate_snapshots(
+        &self,
+        arena: &ChunkedArena,
+        source_id: NodeId,
+        root_id: Option<NodeId>,
+        snapshots: &[BoundSnapshot],
+        out: &mut PropagationOutput,
+    ) {
         let mono = self.monotone.propagate(arena, source_id, root_id, out);
-        let pp = self.pp.propagate(arena, source_id, root_id, out);
-        self.joint.propagate(arena, source_id, root_id, out);
-        // Each pass releases its shard before crossing to the other index.
-        // Only direct peers get a second hop.
-        for id in mono {
-            self.pp.propagate(arena, id, root_id, out);
+        for (id, snap) in mono {
+            self.pp.propagate_snapshot(arena, id, root_id, snap, out);
         }
-        for id in pp {
-            self.monotone.propagate(arena, id, root_id, out);
+        for &snap in snapshots {
+            let pp = self
+                .pp
+                .propagate_snapshot(arena, source_id, root_id, snap, out);
+            let joint = self
+                .joint
+                .propagate_snapshot(arena, source_id, root_id, snap, out);
+            // Each pass releases its group lock before crossing to the other
+            // index. Only direct peers get a second hop.
+            for (id, accepted) in joint {
+                self.pp
+                    .propagate_snapshot(arena, id, root_id, accepted, out);
+            }
+            for id in pp {
+                self.monotone.propagate(arena, id, root_id, out);
+            }
         }
     }
 
@@ -314,7 +363,9 @@ impl DominanceIndex {
                     joint_sig: None,
                     lower: snap.lower,
                     upper: snap.upper,
+                    lower_pp_domain: snap.lower_pp_domain,
                     lower_depth: snap.lower_depth,
+                    upper_pp_domain: snap.upper_pp_domain,
                     upper_depth: snap.upper_depth,
                     lower_faint_mask: snap.lower_faint_mask,
                     lower_used_drain: snap.lower_used_drain,
@@ -344,7 +395,7 @@ impl DominanceIndex {
         let mut joint_sig = None;
         let sig = analyzer.joint_mono_pp_signature(ctx, snapshot);
         if let Some(s) = &sig {
-            if !s.vec.is_empty() && !s.pp.is_empty() {
+            if !s.vec.is_empty() {
                 self.joint.query(s, &mut bounds, req);
                 joint_sig = sig;
             }
@@ -377,7 +428,9 @@ impl DominanceIndex {
             joint_sig,
             lower: bounds.lower,
             upper: bounds.upper,
+            lower_pp_domain: bounds.lower_pp_domain,
             lower_depth: bounds.lower_depth,
+            upper_pp_domain: bounds.upper_pp_domain,
             upper_depth: bounds.upper_depth,
             lower_faint_mask: bounds.lower_faint_mask,
             lower_used_drain: bounds.lower_used_drain,

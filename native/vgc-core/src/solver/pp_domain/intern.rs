@@ -1,0 +1,138 @@
+use super::{CanonicalPpDomain as Domain, PpDomainId as Id, PpVector};
+use crate::state::{fx_hash, shard_for_hash};
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Mutex, OnceLock,
+};
+
+type Page<T> = Box<[OnceLock<T>]>;
+fn page<T>(n: usize) -> Page<T> {
+    (0..n).map(|_| OnceLock::new()).collect()
+}
+
+#[derive(Debug)]
+struct Entry {
+    domain: Domain,
+    prev: Id,
+}
+
+// Immutable chains of IDs form the reverse map. A bucket head is
+// release-published only after the whole entry is initialized.
+const BUCKETS: usize = 1 << 15;
+
+/// The first 2^22 IDs need two lookups. Higher IDs add a sparse level
+/// so the full u32 range remains available without a huge directory.
+/// A published ID always names an initialized slot, even if another shard
+/// is still constructing a numerically earlier entry.
+#[derive(Debug)]
+pub struct PpDomainInterner {
+    shards: [Mutex<()>; 16],
+    heads: Box<[AtomicU32]>,
+    pages: Page<Page<Entry>>,
+    overflow: Page<Page<Page<Entry>>>,
+    next: AtomicU32,
+}
+
+impl Default for PpDomainInterner {
+    fn default() -> Self {
+        Self {
+            shards: Default::default(),
+            heads: (0..BUCKETS).map(|_| AtomicU32::new(0)).collect(),
+            pages: page(1024),
+            overflow: page(1024),
+            next: AtomicU32::new(2),
+        }
+    }
+}
+
+impl PpDomainInterner {
+    pub fn intern(&self, domain: Domain) -> Id {
+        // Only zero-mask constraints remain. The bucket already checks these.
+        if domain.val == [0; 24] {
+            return Id::UNIVERSAL;
+        }
+        let hash = fx_hash(&domain);
+        let bucket = shard_for_hash(hash, BUCKETS);
+        let head = &self.heads[bucket];
+        let lookup = |mut id: Id, stop: Id| {
+            while id != stop {
+                let entry = self.entry(id);
+                if entry.domain == domain {
+                    return Some(id);
+                }
+                id = entry.prev;
+            }
+            None
+        };
+        let seen = Id(head.load(Ordering::Acquire));
+        if let Some(id) = lookup(seen, Id::SOURCE_ONLY) {
+            return id;
+        }
+        let shard = &self.shards[bucket % self.shards.len()];
+        let _guard = shard.lock().unwrap_or_else(|e| e.into_inner());
+        // Another writer can have extended the chain while we waited.
+        let prev = Id(head.load(Ordering::Relaxed));
+        if let Some(id) = lookup(prev, seen) {
+            return id;
+        }
+        let Ok(n) = self
+            .next
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        else {
+            return Id::SOURCE_ONLY;
+        };
+        let n = n as usize;
+        self.chunk(n).get_or_init(|| page(4096))[n & 4095]
+            .set(Entry { domain, prev })
+            .unwrap();
+        head.store(n as u32, Ordering::Release);
+        Id(n as u32)
+    }
+
+    /// Sentinel IDs are handled by callers, never interpreted as vectors.
+    #[inline]
+    pub fn get(&self, id: Id) -> Domain {
+        self.entry(id).domain
+    }
+
+    #[inline]
+    fn chunk(&self, n: usize) -> &OnceLock<Page<Entry>> {
+        if n < 1 << 22 {
+            &self.pages[n >> 12]
+        } else {
+            &self.overflow[n >> 22].get_or_init(|| page(1024))[(n >> 12) & 1023]
+        }
+    }
+
+    #[inline]
+    fn entry(&self, id: Id) -> &Entry {
+        let n = id.0 as usize;
+        self.chunk(n).get().unwrap()[n & 4095].get().unwrap()
+    }
+
+    #[inline]
+    pub fn matches(&self, id: Id, pp: &PpVector) -> bool {
+        id == Id::UNIVERSAL || (id != Id::SOURCE_ONLY && self.get(id).matches(pp))
+    }
+
+    pub fn subsumes(&self, a: Id, b: Id) -> bool {
+        a == b
+            || a == Id::UNIVERSAL
+            || b == Id::SOURCE_ONLY
+            || (a != Id::SOURCE_ONLY && b != Id::UNIVERSAL && self.get(a).subsumes(&self.get(b)))
+    }
+}
+
+#[test]
+fn published_ids_span_the_direct_and_sparse_directories() {
+    let pool = PpDomainInterner::default();
+    pool.next.store((1 << 22) - 1, Ordering::Relaxed);
+    let first = Domain::new(&[8; 24], [2; 24], 0, 1);
+    let second = Domain::new(&[8; 24], [3; 24], 0, 1);
+    let a = pool.intern(first);
+    let b = pool.intern(second);
+    assert_eq!(pool.get(a), first);
+    assert_eq!(pool.get(b), second);
+    assert_eq!(pool.intern(first), a);
+    assert_eq!(pool.intern(second), b);
+}

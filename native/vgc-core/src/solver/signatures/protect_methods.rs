@@ -124,6 +124,25 @@ impl ProtectContractionInfo {
         self_shift_actions: &[&SideAction],
         max_proof_depth: u16,
     ) -> u8 {
+        self.streak_plan(
+            ctx,
+            state,
+            opp_action,
+            self_shift_actions,
+            max_proof_depth,
+            &mut Default::default(),
+        )
+    }
+
+    pub(crate) fn streak_plan(
+        &self,
+        ctx: &StaticContext,
+        state: &PersistentState,
+        opp_action: &SideAction,
+        self_shift_actions: &[&SideAction],
+        max_proof_depth: u16,
+        backup: &mut crate::solver::pp_domain::Requirements,
+    ) -> u8 {
         let req = (self.max_pp_loss_per_turn as u32 * max_proof_depth as u32 + 1).max(3);
         let mut min_pp: Option<u8> = None;
         let opp = 1 - self.stalling_side as usize;
@@ -169,7 +188,7 @@ impl ProtectContractionInfo {
                                 || m.special_kind == MoveSpecialKind::Endure
                         })
                     {
-                        let has_safe_backup = mvs.iter().enumerate().any(|(mi, bm)| {
+                        let safe_backup = mvs.iter().enumerate().position(|(mi, bm)| {
                             mi != *move_index as usize
                                 && bm.category != MoveCategory::Status
                                 && bm.flags & move_flag::PROTECT == 0
@@ -181,7 +200,15 @@ impl ProtectContractionInfo {
                                 )
                                 && p.pp[mi] as u32 >= req
                         });
-                        if has_safe_backup {
+                        if let Some(mi) = safe_backup {
+                            // Record the actual witness for the exemption.
+                            let longest = req
+                                + u32::from(5u8.saturating_sub(self.streak))
+                                    * u32::from(self.max_pp_loss_per_turn);
+                            if poke_idx < 3 && u32::from(p.pp[*move_index as usize]) < longest {
+                                let k = side * 12 + poke_idx as usize * 4 + mi;
+                                backup.req[k] = (req - 1) as u8;
+                            }
                             continue;
                         }
                     }

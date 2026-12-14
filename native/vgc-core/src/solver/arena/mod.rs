@@ -22,8 +22,7 @@ pub const DEFAULT_UPPER: f64 = 1.0;
 pub const EPSILON: f64 = 1e-12;
 /// Tie tolerance when selecting a frontier cell.
 pub const FRONTIER_TIE_EPSILON: f64 = 1e-9;
-pub const MAX_PP_PROP_DEPTH: u16 = 32;
-pub const MAX_PP_GROUP_NODES: usize = 128;
+
 pub const MAX_ND_GROUP_NODES: usize = 256;
 pub const MAX_ND_FRONTIER: usize = 64;
 pub const MAX_JOINT_WITNESSES: usize = 256;

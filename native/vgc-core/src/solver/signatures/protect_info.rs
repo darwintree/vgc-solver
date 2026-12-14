@@ -26,6 +26,7 @@ pub struct ProtectContractionInfo {
     pub battle_has_move_locker: bool,
     pub stall_has_contact_protect: bool,
     pub max_pp_loss_per_turn: u8,
+    pub(crate) move_loss: [u8; 2],
 }
 
 #[derive(Debug, Clone)]
@@ -274,5 +275,6 @@ pub fn protect_contraction_info(
         battle_has_move_locker,
         stall_has_contact_protect,
         max_pp_loss_per_turn: analyzer.max_pp_loss_per_turn,
+        move_loss: analyzer.move_loss,
     })
 }

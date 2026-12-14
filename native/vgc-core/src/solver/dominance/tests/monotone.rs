@@ -6,6 +6,7 @@ use crate::solver::arena::{
 };
 use crate::solver::dominance::monotone::MonotoneShardStore;
 use crate::solver::dominance::PropagationOutput;
+use crate::solver::pp_domain::PpDomainId;
 use crate::solver::signatures::MonotoneKind;
 
 fn bound(node: &SearchNode) -> BoundSnapshot {
@@ -37,8 +38,8 @@ fn h1_arena() -> (ChunkedArena, NodeId, NodeId) {
 fn h1_lower_moves_to_larger_hp_and_upper_to_smaller() {
     let (arena, a, b) = h1_arena();
     let store = MonotoneShardStore::new();
-    assert!(store.register(&arena, None, a));
-    assert!(store.register(&arena, None, b));
+    store.register(&arena, None, a).unwrap();
+    store.register(&arena, None, b).unwrap();
 
     arena.get(a).bound.update_lower(0.4, 1, 0, false);
     let out = prop(&store, &arena, a);
@@ -64,7 +65,7 @@ fn h2_lower_moves_to_smaller_opponent_hp_only() {
     }
     let store = MonotoneShardStore::new();
     for id in [mid, small, large] {
-        assert!(store.register(&arena, None, id));
+        store.register(&arena, None, id).unwrap();
     }
 
     arena.get(mid).bound.update_lower(0.35, 1, 0, false);
@@ -82,8 +83,8 @@ fn h2_lower_moves_to_smaller_opponent_hp_only() {
 fn root_is_never_updated_by_peers() {
     let (arena, a, b) = h1_arena();
     let store = MonotoneShardStore::new();
-    assert!(store.register(&arena, Some(a), a));
-    assert!(store.register(&arena, Some(a), b));
+    store.register(&arena, Some(a), a).unwrap();
+    store.register(&arena, Some(a), b).unwrap();
     arena.get(a).bound.update_lower(0.25, 1, 0, false);
     let mut out = PropagationOutput::default();
     store.propagate(&arena, a, Some(a), &mut out);
@@ -102,13 +103,13 @@ fn two_d_frontier_dominates_wider_hp_region() {
         let _ = arena.get(id).mono_sig.set(Some(sig));
     }
     let store = MonotoneShardStore::new();
-    assert!(store.register(&arena, None, source));
+    store.register(&arena, None, source).unwrap();
     arena.get(source).bound.update_lower(0.3, 2, 0, false);
     prop(&store, &arena, source);
 
-    assert!(store.register(&arena, None, covered));
+    store.register(&arena, None, covered).unwrap();
     assert!((bound(arena.get(covered)).lower - 0.3).abs() <= EPSILON);
-    assert!(store.register(&arena, None, outside));
+    store.register(&arena, None, outside).unwrap();
     assert!((bound(arena.get(outside)).lower + 1.0).abs() <= EPSILON);
 }
 
@@ -123,10 +124,10 @@ fn two_d_upper_frontier_only_covers_weak_side() {
         let _ = arena.get(id).mono_sig.set(Some(sig));
     }
     let store = MonotoneShardStore::new();
-    assert!(store.register(&arena, None, strong));
+    store.register(&arena, None, strong).unwrap();
     arena.get(strong).bound.update_upper(0.2, 1, 0, false);
     prop(&store, &arena, strong);
-    assert!(store.register(&arena, None, weak));
+    store.register(&arena, None, weak).unwrap();
     assert!((bound(arena.get(weak)).upper - 0.2).abs() <= EPSILON);
 }
 
@@ -142,7 +143,7 @@ fn nd_frontier_respects_vector_dominance() {
     }
     let store = MonotoneShardStore::new();
     for id in [low, high, mid] {
-        assert!(store.register(&arena, None, id));
+        store.register(&arena, None, id).unwrap();
     }
     arena.get(low).bound.update_lower(0.1, 1, 0, false);
     prop(&store, &arena, low);
@@ -166,10 +167,10 @@ fn nd_duplicate_lower_frontier_caps_and_keeps_best() {
         let _ = arena.get(id).mono_sig.set(Some(sig));
     }
     let store = MonotoneShardStore::new();
-    assert!(store.register(&arena, None, a));
+    store.register(&arena, None, a).unwrap();
     arena.get(a).bound.update_lower(0.6, 1, 0, false);
     prop(&store, &arena, a);
-    assert!(store.register(&arena, None, b));
+    store.register(&arena, None, b).unwrap();
     assert!((bound(arena.get(b)).lower - 0.6).abs() <= EPSILON);
     let _ = DEFAULT_UPPER;
 }
@@ -184,9 +185,9 @@ fn pp_and_hp_bounds_cross_in_both_directions() {
         arena
             .get(id)
             .pp_sig
-            .set(Some(pp_sig(key.clone(), [pp; 4], 1)))
+            .set(Some(pp_sig(key.clone(), [pp; 4])))
             .unwrap();
-        assert!(index.pp.register(&arena, None, id));
+        index.pp.register(&arena, None, id).unwrap();
     }
     for (id, hp) in [(b, 100), (c, 120)] {
         arena
@@ -194,14 +195,22 @@ fn pp_and_hp_bounds_cross_in_both_directions() {
             .mono_sig
             .set(Some(mono_sig(key.clone(), hp, MonotoneKind::H1)))
             .unwrap();
-        assert!(index.monotone.register(&arena, None, id));
+        index.monotone.register(&arena, None, id).unwrap();
     }
     let mut out = PropagationOutput::default();
-    arena.get(a).bound.update_lower(0.25, 2, 0, false);
+    arena.get(a).bound.publish(
+        &arena.domains,
+        true,
+        (0.25, 2, 0, false, PpDomainId::UNIVERSAL),
+    );
     index.propagate(&arena, a, None, &mut out);
     assert_eq!(bound(arena.get(c)).lower, 0.25);
     out.clear();
-    arena.get(c).bound.update_upper(0.5, 2, 0, false);
+    arena.get(c).bound.publish(
+        &arena.domains,
+        false,
+        (0.5, 2, 0, false, PpDomainId::UNIVERSAL),
+    );
     index.propagate(&arena, c, None, &mut out);
     assert_eq!(bound(arena.get(a)).upper, 0.5);
 }
@@ -226,7 +235,7 @@ fn two_d_scratch_query_enforces_both_hp_directions_soundly() {
     arena.get(n0).mono_sig.set(Some(sig)).unwrap();
 
     let store = MonotoneShardStore::new();
-    assert!(store.register(&arena, None, n0));
+    store.register(&arena, None, n0).unwrap();
     arena.get(n0).bound.update_lower(0.5, 2, 0, false);
     arena.get(n0).bound.update_upper(0.7, 2, 0, false);
     prop(&store, &arena, n0);
@@ -237,7 +246,15 @@ fn two_d_scratch_query_enforces_both_hp_directions_soundly() {
         s.sides[0].pokemon[0].hp = h1;
         s.sides[1].pokemon[0].hp = h2;
         let mut b = Bounds::unbounded();
-        store.query(&analyzer, &ctx, &arena, &s, &mut b, (0, false, 0, false), scratch);
+        store.query(
+            &analyzer,
+            &ctx,
+            &arena,
+            &s,
+            &mut b,
+            (0, false, 0, false),
+            scratch,
+        );
         (b.lower, b.upper)
     };
 
@@ -246,7 +263,10 @@ fn two_d_scratch_query_enforces_both_hp_directions_soundly() {
     // Worse for P1 (h1 <= 100, h2 >= 100): inherits upper only.
     assert_eq!(check(80, 120, &mut scratch), (DEFAULT_LOWER, 0.7));
     // Incomparable (h1 > 100, h2 > 100): must inherit neither bound.
-    assert_eq!(check(120, 120, &mut scratch), (DEFAULT_LOWER, DEFAULT_UPPER));
+    assert_eq!(
+        check(120, 120, &mut scratch),
+        (DEFAULT_LOWER, DEFAULT_UPPER)
+    );
     // Incomparable (h1 < 100, h2 < 100): must inherit neither bound.
     assert_eq!(check(80, 80, &mut scratch), (DEFAULT_LOWER, DEFAULT_UPPER));
 }

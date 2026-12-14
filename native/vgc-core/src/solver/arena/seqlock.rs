@@ -1,12 +1,16 @@
-//! Wait-free seqlock-wrapped bounds interval.
+//! Seqlock-wrapped bounds interval.
 //!
-//! Readers never block and never observe a torn snapshot. Writers serialize on a
+//! Readers retry on interference. Writers serialize on a
 //! mutex so the monotone update rule is applied to a consistent current value.
 
-use std::sync::atomic::{fence, AtomicU32, AtomicU64, Ordering};
+use crate::solver::pp_domain::{PpDomainId, PpDomainInterner};
+use std::sync::atomic::{fence, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use super::{DEFAULT_LOWER, DEFAULT_UPPER, EPSILON};
+
+/// Value, depth, faint mask, drain use and PP applicability travel together.
+pub type Endpoint = (f64, u16, u16, bool, PpDomainId);
 
 const LOWER_DEPTH_SHIFT: u32 = 0;
 const LOWER_FAINT_SHIFT: u32 = 16;
@@ -22,6 +26,8 @@ const MASK16: u64 = 0xFFFF;
 pub struct BoundSnapshot {
     pub lower: f64,
     pub upper: f64,
+    pub lower_pp_domain: PpDomainId,
+    pub upper_pp_domain: PpDomainId,
     pub lower_depth: u16,
     pub upper_depth: u16,
     pub lower_faint_mask: u16,
@@ -36,11 +42,33 @@ impl BoundSnapshot {
         self.upper - self.lower
     }
 
+    pub(crate) fn endpoint(&self, lower: bool) -> Endpoint {
+        if lower {
+            (
+                self.lower,
+                self.lower_depth,
+                self.lower_faint_mask,
+                self.lower_used_drain,
+                self.lower_pp_domain,
+            )
+        } else {
+            (
+                self.upper,
+                self.upper_depth,
+                self.upper_faint_mask,
+                self.upper_used_drain,
+                self.upper_pp_domain,
+            )
+        }
+    }
+
     /// Fully unbounded interval used before any work is done.
     pub fn default_unbounded() -> Self {
         Self {
             lower: DEFAULT_LOWER,
             upper: DEFAULT_UPPER,
+            lower_pp_domain: PpDomainId::SOURCE_ONLY,
+            upper_pp_domain: PpDomainId::SOURCE_ONLY,
             lower_depth: 0,
             upper_depth: 0,
             lower_faint_mask: 0,
@@ -57,6 +85,8 @@ impl BoundSnapshot {
         Self {
             lower: v,
             upper: v,
+            lower_pp_domain: PpDomainId::UNIVERSAL,
+            upper_pp_domain: PpDomainId::UNIVERSAL,
             lower_depth: 0,
             upper_depth: 0,
             lower_faint_mask: 0,
@@ -98,8 +128,11 @@ fn pack_hi(depth: u16, faint_mask: u16, drain: bool) -> u64 {
         | if drain { UPPER_DRAIN_BIT } else { 0 }
 }
 
-fn decode(lower: u64, upper: u64, meta_lo: u64, meta_hi: u64) -> BoundSnapshot {
+fn decode(lower: u64, upper: u64, meta_lo: u64, meta_hi: u64, domains: u64) -> BoundSnapshot {
+    let (lower_pp_domain, upper_pp_domain) = PpDomainId::unpack(domains);
     BoundSnapshot {
+        lower_pp_domain,
+        upper_pp_domain,
         lower: f64::from_bits(lower),
         upper: f64::from_bits(upper),
         lower_depth: ((meta_lo >> LOWER_DEPTH_SHIFT) & MASK16) as u16,
@@ -115,18 +148,19 @@ fn decode(lower: u64, upper: u64, meta_lo: u64, meta_hi: u64) -> BoundSnapshot {
 /// Concurrent monotone bounds for one search node.
 #[derive(Debug)]
 pub struct SeqlockBound {
-    seq: AtomicU32,
+    seq: AtomicU64,
     lower_bits: AtomicU64,
     upper_bits: AtomicU64,
     meta_lo: AtomicU64,
     meta_hi: AtomicU64,
+    domains: AtomicU64,
     write_lock: Mutex<()>,
 }
 
 impl SeqlockBound {
-    fn from_snapshot(snap: BoundSnapshot) -> Self {
+    pub(super) fn from_snapshot(snap: BoundSnapshot) -> Self {
         Self {
-            seq: AtomicU32::new(0),
+            seq: AtomicU64::new(0),
             lower_bits: AtomicU64::new(snap.lower.to_bits()),
             upper_bits: AtomicU64::new(snap.upper.to_bits()),
             meta_lo: AtomicU64::new(pack_lo(
@@ -140,6 +174,7 @@ impl SeqlockBound {
                 snap.upper_faint_mask,
                 snap.upper_used_drain,
             )),
+            domains: AtomicU64::new(snap.lower_pp_domain.pack(snap.upper_pp_domain)),
             write_lock: Mutex::new(()),
         }
     }
@@ -152,7 +187,7 @@ impl SeqlockBound {
         Self::from_snapshot(BoundSnapshot::terminal(val))
     }
 
-    /// Wait-free read of a consistent snapshot.
+    /// Optimistic read. A concurrent writer can force arbitrarily many retries.
     pub fn read(&self) -> BoundSnapshot {
         loop {
             let seq1 = self.seq.load(Ordering::Acquire);
@@ -164,10 +199,11 @@ impl SeqlockBound {
             let upper = self.upper_bits.load(Ordering::Acquire);
             let meta_lo = self.meta_lo.load(Ordering::Relaxed);
             let meta_hi = self.meta_hi.load(Ordering::Relaxed);
+            let domains = self.domains.load(Ordering::Relaxed);
             fence(Ordering::Acquire);
             let seq2 = self.seq.load(Ordering::Acquire);
             if seq1 == seq2 && seq2 & 1 == 0 {
-                return decode(lower, upper, meta_lo, meta_hi);
+                return decode(lower, upper, meta_lo, meta_hi, domains);
             }
             std::hint::spin_loop();
         }
@@ -175,48 +211,79 @@ impl SeqlockBound {
 
     pub fn write_monotone(
         &self,
-        cand_lower: Option<(f64, u16, u16, bool)>,
-        cand_upper: Option<(f64, u16, u16, bool)>,
+        lo: Option<(f64, u16, u16, bool)>,
+        hi: Option<(f64, u16, u16, bool)>,
+        exact: bool,
+    ) -> BoundUpdateResult {
+        let local = |(v, d, f, r)| (v, d, f, r, PpDomainId::SOURCE_ONLY);
+        self.write_proofs(None, lo.map(local), hi.map(local), exact)
+    }
+
+    pub fn publish(
+        &self,
+        pool: &PpDomainInterner,
+        lower: bool,
+        proof: Endpoint,
+    ) -> BoundUpdateResult {
+        self.write_proofs(
+            Some(pool),
+            lower.then_some(proof),
+            (!lower).then_some(proof),
+            false,
+        )
+    }
+
+    pub(crate) fn write_proofs(
+        &self,
+        pool: Option<&PpDomainInterner>,
+        cand_lower: Option<Endpoint>,
+        cand_upper: Option<Endpoint>,
         mark_exact: bool,
     ) -> BoundUpdateResult {
         let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let cur = self.read();
-        let old_lo_bits = self.meta_lo.load(Ordering::Relaxed);
-        let old_hi_bits = self.meta_hi.load(Ordering::Relaxed);
-        let old_lower_bits = self.lower_bits.load(Ordering::Relaxed);
-        let old_upper_bits = self.upper_bits.load(Ordering::Relaxed);
-
         let mut next = cur;
-        if let Some((val, depth, mask, drain)) = cand_lower {
+        // Never tighten a number without its evidence, even below EPSILON.
+        // A tie can replace an entire proof, never individual fields.
+        let better = |id, old, depth: u16, old_depth: u16| {
+            if id == old {
+                depth < old_depth
+            } else {
+                pool.is_some_and(|p| p.subsumes(id, old))
+            }
+        };
+        if let Some((val, depth, mask, drain, id)) = cand_lower.filter(|p| p.0.is_finite()) {
             let cand = clamp_bound(val);
-            if cand > cur.lower + EPSILON {
-                if cand > cur.upper {
-                    next.lower = cur.upper;
-                    next.lower_depth = depth.max(cur.upper_depth);
+            let v = cand.min(cur.upper);
+            if v > cur.lower + EPSILON
+                || (v >= cur.lower && better(id, cur.lower_pp_domain, depth, cur.lower_depth))
+            {
+                next.lower = v;
+                next.lower_depth = if cand > cur.upper {
+                    depth.max(cur.upper_depth)
                 } else {
-                    next.lower = cand;
-                    next.lower_depth = depth;
-                }
+                    depth
+                };
                 next.lower_faint_mask = mask;
                 next.lower_used_drain = drain;
-            } else if cand > cur.lower {
-                next.lower = cand.min(cur.upper);
+                next.lower_pp_domain = id;
             }
         }
-        if let Some((val, depth, mask, drain)) = cand_upper {
+        if let Some((val, depth, mask, drain, id)) = cand_upper.filter(|p| p.0.is_finite()) {
             let cand = clamp_bound(val);
-            if cand < cur.upper - EPSILON {
-                if cand < next.lower {
-                    next.upper = next.lower;
-                    next.upper_depth = depth.max(next.lower_depth);
+            let v = cand.max(next.lower);
+            if v < cur.upper - EPSILON
+                || (v <= cur.upper && better(id, cur.upper_pp_domain, depth, cur.upper_depth))
+            {
+                next.upper = v;
+                next.upper_depth = if cand < next.lower {
+                    depth.max(next.lower_depth)
                 } else {
-                    next.upper = cand;
-                    next.upper_depth = depth;
-                }
+                    depth
+                };
                 next.upper_faint_mask = mask;
                 next.upper_used_drain = drain;
-            } else if cand < cur.upper {
-                next.upper = cand.max(next.lower);
+                next.upper_pp_domain = id;
             }
         }
         next.exact_certified = cur.exact_certified || mark_exact;
@@ -234,14 +301,10 @@ impl SeqlockBound {
         );
         let lower_bits = next.lower.to_bits();
         let upper_bits = next.upper.to_bits();
-        let unchanged = lo_bits == old_lo_bits
-            && hi_bits == old_hi_bits
-            && lower_bits == old_lower_bits
-            && upper_bits == old_upper_bits;
         let lower_improved = next.lower - cur.lower > EPSILON;
         let upper_improved = cur.upper - next.upper > EPSILON;
         let exact_changed = next.exact_certified != cur.exact_certified;
-        if unchanged {
+        if next == cur {
             return BoundUpdateResult {
                 changed: false,
                 lower_improved: false,
@@ -252,15 +315,22 @@ impl SeqlockBound {
         }
 
         let seq = self.seq.load(Ordering::Relaxed);
-        self.seq.store(seq.wrapping_add(1), Ordering::Relaxed);
+        // Never reuse a sequence an outstanding reader might still hold.
+        // Check the 2^63 - 1 publication limit before marking the write in progress.
+        let committed = seq.checked_add(2).expect("bound sequence exhausted");
+        self.seq.store(seq + 1, Ordering::Relaxed);
         fence(Ordering::Release);
         self.lower_bits.store(lower_bits, Ordering::Relaxed);
         self.upper_bits.store(upper_bits, Ordering::Relaxed);
         self.meta_lo.store(lo_bits, Ordering::Relaxed);
         self.meta_hi.store(hi_bits, Ordering::Relaxed);
-        self.seq.store(seq.wrapping_add(2), Ordering::Release);
+        self.domains.store(
+            next.lower_pp_domain.pack(next.upper_pp_domain),
+            Ordering::Relaxed,
+        );
+        self.seq.store(committed, Ordering::Release);
         BoundUpdateResult {
-            changed: lower_improved || upper_improved || exact_changed,
+            changed: true,
             lower_improved,
             upper_improved,
             exact_changed,
@@ -291,4 +361,21 @@ impl SeqlockBound {
     pub fn mark_exact(&self) -> BoundUpdateResult {
         self.write_monotone(None, None, true)
     }
+}
+
+#[test]
+fn publication_across_32_bit_boundary_keeps_distinct_generations() {
+    let bound = SeqlockBound::new_unbounded();
+    let pool = PpDomainInterner::default();
+    let domain = pool.intern(crate::solver::pp_domain::CanonicalPpDomain::new(
+        &[12; 24], [4; 24], 0, 0xf,
+    ));
+    bound.publish(&pool, true, (0.0, 1, 0, false, PpDomainId::UNIVERSAL));
+    // Advance to the even generation just before 2^31 changed publications.
+    bound.seq.store(u64::from(u32::MAX) - 1, Ordering::Relaxed);
+    let endpoint = (0.5, 4, 1, true, domain);
+    let update = bound.publish(&pool, true, endpoint);
+    assert_eq!(bound.seq.load(Ordering::Acquire), 1u64 << 32);
+    assert_eq!(bound.read(), update.snapshot);
+    assert_eq!(update.snapshot.endpoint(true), endpoint);
 }

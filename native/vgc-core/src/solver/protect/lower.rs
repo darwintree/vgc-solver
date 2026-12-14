@@ -1,9 +1,12 @@
 //! Lower-bound contraction: P2 (side 1) is stalling and proves `node.lower`.
 
+use super::proof::StallProof;
 use crate::context::StaticContext;
 use crate::solver::arena::{
-    ChunkedArena, NodeMatrix, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, TW_P1_BIT,
+    BoundSnapshot, ChunkedArena, NodeMatrix, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
+    TW_P1_BIT,
 };
+use crate::solver::pp_domain::PpDomainId;
 use crate::solver::signatures::ProtectContractionInfo;
 use crate::state::SideAction;
 
@@ -58,7 +61,7 @@ pub(crate) fn contract_lower(
     actions1: &[SideAction],
     actions2: &[SideAction],
     flags1: Option<&Vec<(bool, u16)>>,
-) -> bool {
+) -> Option<BoundSnapshot> {
     let start = node.bound.read();
     let node_lower = start.lower;
     let node_upper = start.upper;
@@ -66,7 +69,6 @@ pub(crate) fn contract_lower(
     let full_mask = if one_slot { 1 } else { 3 };
     let s0 = info.streaks[0];
     let s1 = if one_slot { s0 } else { info.streaks[1] };
-    let k = s0.min(s1);
     let p0 = streak_success_prob(s0);
     let p1 = streak_success_prob(s1);
     let q0 = 1.0 - p0;
@@ -89,10 +91,11 @@ pub(crate) fn contract_lower(
         }
     }
     if !any_full {
-        return false;
+        return None;
     }
 
     let mut best_lower = node_lower;
+    let mut best_domain = PpDomainId::SOURCE_ONLY;
     let mut best_depth = start.lower_depth;
     let mut best_faint = start.lower_faint_mask;
     let mut best_drain = start.lower_used_drain;
@@ -104,6 +107,7 @@ pub(crate) fn contract_lower(
         let (flag_drain, mut row_faint) = action_flag(flags1, i);
         let mut row_drain = flag_drain;
         let mut non_stall_min = DEFAULT_UPPER;
+        let mut proof = StallProof::new(node);
         let mut max_proof_depth: u16 = 1;
         let mut feasible = true;
 
@@ -117,6 +121,7 @@ pub(crate) fn contract_lower(
                 break;
             }
             non_stall_min = non_stall_min.min(cell.lower);
+            proof.cell(&cell, true);
             fold_cell_lower(&cell, &mut max_proof_depth, &mut row_faint, &mut row_drain);
         }
         if !feasible {
@@ -149,11 +154,18 @@ pub(crate) fn contract_lower(
             } else {
                 ColScan::Single(single_col(ctx, arena, info, outcomes, sm))
             };
-            let (col_ok, depth, faint, drain) = scan.parts();
+            let (col_ok, depth, faint, drain, mut exits) = scan.parts();
             if !col_ok {
                 feasible = false;
                 break;
             }
+            exits.charge(&crate::solver::pp_domain::debit(
+                ctx,
+                &node.state,
+                [&actions1[i], &actions2[j]],
+                info.move_loss,
+            ));
+            proof.exits.join(&exits);
             max_proof_depth = max_proof_depth.max(depth);
             row_faint |= faint;
             row_drain |= drain;
@@ -180,6 +192,7 @@ pub(crate) fn contract_lower(
                             totals.single1_fail = totals.single1_fail.min(r.l_fail);
                             totals.single1_at_k = totals.single1_at_k.min(cell_lower);
                         }
+                        proof.cell(&cell, true);
                         fold_cell_lower(
                             &cell,
                             &mut max_proof_depth,
@@ -190,6 +203,7 @@ pub(crate) fn contract_lower(
                         totals.has_mix = true;
                         totals.mix_fail = totals.mix_fail.min(r.l_fail);
                         totals.mix_at_k = totals.mix_at_k.min(cell_lower);
+                        proof.cell(&cell, true);
                         fold_cell_lower(
                             &cell,
                             &mut max_proof_depth,
@@ -211,6 +225,7 @@ pub(crate) fn contract_lower(
                         totals.has_mix = true;
                         totals.mix_fail = totals.mix_fail.min(r.l_both_fail);
                         totals.mix_at_k = totals.mix_at_k.min(cell_lower);
+                        proof.cell(&cell, true);
                         fold_cell_lower(
                             &cell,
                             &mut max_proof_depth,
@@ -238,9 +253,14 @@ pub(crate) fn contract_lower(
         }
 
         let shift_refs: Vec<&SideAction> = totals.shift_actions.iter().collect();
-        let target_k =
-            info.max_safe_streak(ctx, &node.state, &actions1[i], &shift_refs, max_proof_depth);
-        let steps = u32::from(target_k.saturating_sub(k));
+        let steps = proof.steps(
+            info,
+            ctx,
+            &node.state,
+            &actions1[i],
+            &shift_refs,
+            max_proof_depth,
+        );
         if steps == 0 {
             continue;
         }
@@ -266,6 +286,7 @@ pub(crate) fn contract_lower(
         let cand_lower = DEFAULT_LOWER.max(node_upper.min(l_next - 1e-10));
         if cand_lower > best_lower + EPSILON {
             best_lower = cand_lower;
+            best_domain = proof.publish(arena);
             best_depth = max_proof_depth.saturating_add(steps as u16);
             best_faint = row_faint;
             best_drain = row_drain;
@@ -273,10 +294,12 @@ pub(crate) fn contract_lower(
     }
 
     if best_lower > node_lower + EPSILON {
-        return node
-            .bound
-            .update_lower(best_lower, best_depth, best_faint, best_drain)
-            .lower_improved;
+        let result = node.bound.publish(
+            &arena.domains,
+            true,
+            (best_lower, best_depth, best_faint, best_drain, best_domain),
+        );
+        return result.changed.then_some(result.snapshot);
     }
-    false
+    None
 }

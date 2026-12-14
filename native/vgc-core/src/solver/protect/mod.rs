@@ -4,25 +4,26 @@
 //!
 //! `stalling_side == 0` tightens the node upper bound from a P1 proving row;
 //! `stalling_side == 1` tightens the node lower bound from a P2 proving column.
-//! The caller already holds the node matrix lock. Children are read
-//! wait-freely through their seqlock bounds, so no other lock is taken here.
+//! The caller holds the node matrix lock. Child seqlock reads retry on interference.
 
 pub mod lower;
 mod lower_cols;
 pub mod markov;
+mod proof;
 pub mod upper;
 mod upper_rows;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_support;
+pub(crate) mod tests_support;
 
 use crate::context::StaticContext;
 use crate::solver::arena::{
-    faint_req_violated, CellEquivClass, ChunkedArena, NodeMatrix, SearchNode, DEFAULT_LOWER,
-    DEFAULT_UPPER, EPSILON,
+    faint_req_violated, BoundSnapshot, CellEquivClass, ChunkedArena, NodeMatrix, SearchNode,
+    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
 };
+use crate::solver::pp_domain::PpDomainId;
 use crate::state::PersistentState;
 
 pub use markov::{
@@ -80,12 +81,14 @@ pub(crate) fn cell_view(matrix: &NodeMatrix, i: usize, j: usize) -> CellView<'_>
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SideStats {
     pub value: f64,
+    pub domain: PpDomainId,
     pub depth: u16,
     pub faint_mask: u16,
     pub used_drain: bool,
 }
 
 pub(crate) const UNBOUNDED_LOWER: SideStats = SideStats {
+    domain: PpDomainId::UNIVERSAL,
     value: DEFAULT_LOWER,
     depth: 0,
     faint_mask: 0,
@@ -93,6 +96,7 @@ pub(crate) const UNBOUNDED_LOWER: SideStats = SideStats {
 };
 
 pub(crate) const UNBOUNDED_UPPER: SideStats = SideStats {
+    domain: PpDomainId::UNIVERSAL,
     value: DEFAULT_UPPER,
     depth: 0,
     faint_mask: 0,
@@ -141,7 +145,7 @@ pub(crate) fn upper_stats(
     } else {
         outcome.child
     };
-    let (value, depth, faint, drain) = match child {
+    let (value, depth, faint, drain, domain) = match child {
         Some(id) => {
             let snap = arena.get(id).bound.read();
             (
@@ -149,6 +153,7 @@ pub(crate) fn upper_stats(
                 snap.upper_depth,
                 snap.upper_faint_mask,
                 snap.upper_used_drain,
+                snap.upper_pp_domain,
             )
         }
         None => (
@@ -156,11 +161,13 @@ pub(crate) fn upper_stats(
             outcome.lazy_upper_depth,
             outcome.lazy_upper_faint_mask,
             outcome.lazy_upper_used_drain,
+            outcome.lazy_upper_pp_domain,
         ),
     };
     if !split {
         return SideStats {
             value,
+            domain,
             depth,
             faint_mask: faint,
             used_drain: drain,
@@ -176,6 +183,7 @@ pub(crate) fn upper_stats(
     let mut best: Option<SideStats> = if valid {
         Some(SideStats {
             value,
+            domain,
             depth,
             faint_mask: faint,
             used_drain: drain,
@@ -190,6 +198,7 @@ pub(crate) fn upper_stats(
                 best = Some(SideStats {
                     value: stored,
                     depth: outcome.valid_box_upper_depth,
+                    domain: outcome.valid_box_upper_pp_domain,
                     faint_mask: outcome.valid_box_upper_faint_mask,
                     used_drain: outcome.valid_box_upper_used_drain,
                 });
@@ -206,7 +215,7 @@ pub(crate) fn lower_stats(
 ) -> SideStats {
     let split = outcome.box_data.is_some();
     let child = outcome.child;
-    let (value, depth, faint, drain) = match child {
+    let (value, depth, faint, drain, domain) = match child {
         Some(id) => {
             let snap = arena.get(id).bound.read();
             (
@@ -214,6 +223,7 @@ pub(crate) fn lower_stats(
                 snap.lower_depth,
                 snap.lower_faint_mask,
                 snap.lower_used_drain,
+                snap.lower_pp_domain,
             )
         }
         None => (
@@ -221,11 +231,13 @@ pub(crate) fn lower_stats(
             outcome.lazy_lower_depth,
             outcome.lazy_lower_faint_mask,
             outcome.lazy_lower_used_drain,
+            outcome.lazy_lower_pp_domain,
         ),
     };
     if !split {
         return SideStats {
             value,
+            domain,
             depth,
             faint_mask: faint,
             used_drain: drain,
@@ -238,6 +250,7 @@ pub(crate) fn lower_stats(
     let mut best: Option<SideStats> = if valid {
         Some(SideStats {
             value,
+            domain,
             depth,
             faint_mask: faint,
             used_drain: drain,
@@ -252,6 +265,7 @@ pub(crate) fn lower_stats(
                 best = Some(SideStats {
                     value: stored,
                     depth: outcome.valid_box_lower_depth,
+                    domain: outcome.valid_box_lower_pp_domain,
                     faint_mask: outcome.valid_box_lower_faint_mask,
                     used_drain: outcome.valid_box_lower_used_drain,
                 });
@@ -268,14 +282,22 @@ pub fn try_protect_contraction(
     node: &SearchNode,
     matrix: &NodeMatrix,
 ) -> bool {
+    contract_snapshot(ctx, arena, node, matrix).is_some()
+}
+
+/// Return the accepted publication while it still identifies this contraction.
+pub(crate) fn contract_snapshot(
+    ctx: &StaticContext,
+    arena: &ChunkedArena,
+    node: &SearchNode,
+    matrix: &NodeMatrix,
+) -> Option<BoundSnapshot> {
     if node.terminal.is_some() {
-        return false;
+        return None;
     }
-    let Some(info) = node.protect_info.get().and_then(|o| o.as_ref()) else {
-        return false;
-    };
+    let info = node.protect_info.get()?.as_ref()?;
     let (Some(actions1), Some(actions2)) = (node.actions1.get(), node.actions2.get()) else {
-        return false;
+        return None;
     };
     let s0 = info.streaks[0];
     let s1 = if info.stall_slots_count == 2 {
@@ -285,7 +307,7 @@ pub fn try_protect_contraction(
     };
     let k = s0.min(s1);
     if !(1..6).contains(&k) || s0 > 6 || s1 > 6 {
-        return false;
+        return None;
     }
     let flags1 = node.action_flags1.get();
     let flags2 = node.action_flags2.get();
@@ -297,5 +319,8 @@ pub fn try_protect_contraction(
 }
 
 pub(crate) fn action_flag(flags: Option<&Vec<(bool, u16)>>, idx: usize) -> (bool, u16) {
-    flags.and_then(|f| f.get(idx)).copied().unwrap_or((false, 0))
+    flags
+        .and_then(|f| f.get(idx))
+        .copied()
+        .unwrap_or((false, 0))
 }

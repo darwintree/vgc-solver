@@ -74,7 +74,7 @@ fn apply_lazy_wakes_clamps_lower_against_upper() {
         group_id: gid,
         outcome_idx: 0,
         kind: 0,
-        lower: Some((0.6, 3, 0, false)),
+        lower: Some((0.6, 3, 0, false, Default::default())),
         upper: None,
     };
     let mut dirty = Vec::new();
@@ -112,12 +112,12 @@ fn lazy_kind1_respects_no_faint_request() {
         m.groups[gid as usize].outcomes = Some(vec![bo]);
     }
     let mut wake = event(1);
-    wake.lower = Some((0.5, 2, 0b001, false));
+    wake.lower = Some((0.5, 2, 0b001, false, Default::default()));
     let mut dirty = Vec::new();
     assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 0);
 
     let mut wake = event(1);
-    wake.lower = Some((0.5, 2, 0, false));
+    wake.lower = Some((0.5, 2, 0, false, Default::default()));
     assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 1);
     let _: fn(&SearchNode) -> _ = |_| ();
 }
@@ -137,10 +137,10 @@ fn lazy_kind1_respects_no_drain_request() {
     }
     let mut dirty = Vec::new();
     let mut wake = event(1);
-    wake.lower = Some((0.5, 2, 0, true));
+    wake.lower = Some((0.5, 2, 0, true, Default::default()));
     assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 0);
     let mut wake = event(1);
-    wake.lower = Some((0.5, 2, 0, false));
+    wake.lower = Some((0.5, 2, 0, false, Default::default()));
     assert_eq!(apply_lazy_wakes(&arena, &[wake], &mut dirty), 1);
 }
 
@@ -204,7 +204,7 @@ fn apply_lazy_wakes_coalesces_multiple_events_per_parent() {
             group_id: 0,
             outcome_idx: 10,
             kind: 0,
-            lower: Some((0.4, 2, 0, false)),
+            lower: Some((0.4, 2, 0, false, Default::default())),
             upper: None,
         },
         LazyWakeEvent {
@@ -213,14 +213,14 @@ fn apply_lazy_wakes_coalesces_multiple_events_per_parent() {
             outcome_idx: 10,
             kind: 0,
             lower: None,
-            upper: Some((-0.2, 3, 0, false)),
+            upper: Some((-0.2, 3, 0, false, Default::default())),
         },
         LazyWakeEvent {
             parent: NodeId(0),
             group_id: 0,
             outcome_idx: 11,
             kind: 0,
-            lower: Some((0.7, 2, 0, false)),
+            lower: Some((0.7, 2, 0, false, Default::default())),
             upper: None,
         },
     ];

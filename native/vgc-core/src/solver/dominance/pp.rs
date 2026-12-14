@@ -1,50 +1,102 @@
-//! 64-way sharded PP-horizon dominance groups.
-//!
-//! Mirrors the PP group rules in src/bounded/dominance.ts. Two nodes are
-//! compatible when their PP vectors agree on every slot that is still above
-//! the finite-horizon threshold on both sides.
-
+//! Bounded Pareto witnesses are independent of subscriber lifetime.
+use super::{clean, Bounds, PropagationOutput, ShardedMap};
+use crate::context::StaticContext;
+use crate::solver::arena::seqlock::Endpoint;
+use crate::solver::arena::{BoundSnapshot, ChunkedArena, NodeId, SearchNode, EPSILON};
+use crate::solver::pp_domain::{PpDomainId, PpDomainInterner, PpVector};
+use crate::solver::signatures::{pp::pp_nonzero_key, MonotoneAnalyzer, PpSignature};
+use crate::state::{BattlePhase, PersistentState};
 use std::sync::{Arc, RwLock};
 
-use smallvec::SmallVec;
+const MAX_SUBSCRIBERS: usize = 256;
+const MAX_PP_WITNESSES: usize = 64;
 
-use crate::context::StaticContext;
-use crate::solver::arena::{
-    ChunkedArena, NodeId, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, MAX_PP_GROUP_NODES,
-    MAX_PP_PROP_DEPTH,
-};
-use crate::solver::signatures::{MonotoneAnalyzer, PpSignature};
-use crate::state::PersistentState;
-
-use super::{clean, Bounds, PropagationOutput, ShardedMap};
-
-/// Two PP vectors are compatible when they only differ above the threshold.
-#[inline]
-pub fn pp_vectors_compatible(a: &[u8], b: &[u8], threshold: u16) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    if threshold >= u8::MAX as u16 {
-        return a == b;
-    }
-    let thr = threshold as u8;
-    a.iter()
-        .zip(b)
-        .all(|(&x, &y)| x == y || (x > thr && y > thr))
+#[derive(Debug, Clone, Copy)]
+struct PpWitness {
+    domain: PpDomainId,
+    value: f64,
+    depth: u16,
+    faint: u16,
+    drain: bool,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct PpNodeEntry {
-    pub id: NodeId,
-    pub pp: SmallVec<[u8; 24]>,
+impl PpWitness {
+    fn from(s: BoundSnapshot, lower: bool) -> Option<Self> {
+        let (value, depth, faint, drain, domain) = s.endpoint(lower);
+        (domain != PpDomainId::SOURCE_ONLY && if lower { value > -1.0 } else { value < 1.0 })
+            .then_some(Self {
+                domain,
+                value,
+                depth,
+                faint,
+                drain,
+            })
+    }
+    fn endpoint(self) -> Endpoint {
+        (self.value, self.depth, self.faint, self.drain, self.domain)
+    }
+    fn covers(self, b: Self, lower: bool, pool: &PpDomainInterner) -> bool {
+        (if lower {
+            self.value >= b.value
+        } else {
+            self.value <= b.value
+        }) && self.depth <= b.depth
+            && self.faint & !b.faint == 0
+            && (!self.drain || b.drain)
+            && pool.subsumes(self.domain, b.domain)
+    }
+    fn insert(self, list: &mut Vec<Self>, lower: bool, pool: &PpDomainInterner) -> bool {
+        if list.iter().any(|w| w.covers(self, lower, pool)) {
+            return false;
+        }
+        list.retain(|w| !self.covers(*w, lower, pool));
+        let pos = list.partition_point(|w| {
+            if lower {
+                w.value >= self.value
+            } else {
+                w.value <= self.value
+            }
+        });
+        // Strongest first. Eviction forgets an entire proof, never
+        // broadens its domain. Still offer this proof to current peers.
+        if pos < MAX_PP_WITNESSES {
+            if list.len() == MAX_PP_WITNESSES {
+                list.pop();
+            }
+            list.insert(pos, self);
+        }
+        true
+    }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct PpGroup {
-    pub nodes: Vec<PpNodeEntry>,
+    lower_witnesses: Vec<PpWitness>,
+    upper_witnesses: Vec<PpWitness>,
+    subscribers: Vec<NodeId>,
 }
-
+impl PpGroup {
+    fn best(
+        &self,
+        pool: &PpDomainInterner,
+        pp: &PpVector,
+        req: (u16, bool, u16, bool),
+    ) -> [Option<Endpoint>; 2] {
+        let select = |list: &[PpWitness], lower, faint, drain| {
+            list.iter()
+                .find(|w| {
+                    clean(lower, w.faint, w.drain, faint, drain) && pool.matches(w.domain, pp)
+                })
+                .map(|w| w.endpoint())
+        };
+        [
+            select(&self.lower_witnesses, true, req.0, req.1),
+            select(&self.upper_witnesses, false, req.2, req.3),
+        ]
+    }
+}
 pub(crate) struct PpShardStore {
+    tolerance: f64,
     groups: ShardedMap<PersistentState, Arc<RwLock<PpGroup>>>,
 }
 
@@ -53,9 +105,10 @@ fn signature(node: &SearchNode) -> Option<&PpSignature> {
 }
 
 impl PpShardStore {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn with_tolerance(tolerance: f64) -> Self {
         Self {
             groups: ShardedMap::new(),
+            tolerance,
         }
     }
 
@@ -74,162 +127,130 @@ impl PpShardStore {
             sig.group_hash,
             &sig.group_key,
             || sig.group_key.clone(),
-            || Arc::new(RwLock::new(PpGroup { nodes: Vec::new() })),
+            || Arc::new(RwLock::new(PpGroup::default())),
         )
         .clone()
     }
 
-    /// Registers a node and pulls compatible peer bounds into it.
     pub(crate) fn register(
         &self,
         arena: &ChunkedArena,
-        root_id: Option<NodeId>,
-        node_id: NodeId,
-    ) -> bool {
-        let node = arena.get(node_id);
-        let Some(sig) = signature(node) else {
-            return false;
+        root: Option<NodeId>,
+        id: NodeId,
+    ) -> Option<BoundSnapshot> {
+        let node = arena.get(id);
+        let sig = signature(node)?;
+        let arc = self.get_or_create_group(sig);
+        if node.pp_group.set(arc.clone()).is_err() {
+            return None;
+        }
+        if Some(id) == root {
+            return Some(node.bound.read());
+        }
+        // Subscribe and read existing proofs in the same critical section.
+        // A racing publisher either appears in best() or sees this subscriber.
+        let open = node.bound.read().width() > self.tolerance;
+        let [lo, hi] = {
+            let mut group = arc.write().unwrap_or_else(|e| e.into_inner());
+            if open {
+                if group.subscribers.len() == MAX_SUBSCRIBERS {
+                    group
+                        .subscribers
+                        .retain(|&sub| arena.get(sub).bound.read().width() > self.tolerance);
+                }
+                if group.subscribers.len() < MAX_SUBSCRIBERS {
+                    group.subscribers.push(id);
+                }
+            }
+            group.best(&arena.domains, &sig.pp, (0, false, 0, false))
         };
-        let group_arc = self.get_or_create_group(sig);
-        let _ = node.pp_group.set(Arc::clone(&group_arc));
-        let mut group = group_arc.write().unwrap_or_else(|e| e.into_inner());
-        if group.nodes.iter().any(|e| e.id == node_id) {
-            return false;
+        if lo.is_some() || hi.is_some() {
+            return Some(
+                node.bound
+                    .write_proofs(Some(&arena.domains), lo, hi, false)
+                    .snapshot,
+            );
         }
-        let before = node.bound.read();
-        let lost = sig.max_pp_loss_per_turn as u16;
-        let is_root = Some(node_id) == root_id;
-        for entry in group.nodes.iter().filter(|_| !is_root) {
-            let peer_id = entry.id;
-            if Some(peer_id) == root_id {
-                continue;
-            }
-            let peer = arena.get(peer_id).bound.read();
-            if peer.lower > before.lower + EPSILON
-                && peer.lower_depth > 0
-                && peer.lower_depth <= MAX_PP_PROP_DEPTH
-                && pp_vectors_compatible(&sig.pp, &entry.pp, lost * peer.lower_depth)
-            {
-                node.bound.update_lower(
-                    peer.lower,
-                    peer.lower_depth,
-                    peer.lower_faint_mask,
-                    peer.lower_used_drain,
-                );
-            }
-            if peer.upper < before.upper - EPSILON
-                && peer.upper_depth > 0
-                && peer.upper_depth <= MAX_PP_PROP_DEPTH
-                && pp_vectors_compatible(&sig.pp, &entry.pp, lost * peer.upper_depth)
-            {
-                node.bound.update_upper(
-                    peer.upper,
-                    peer.upper_depth,
-                    peer.upper_faint_mask,
-                    peer.upper_used_drain,
-                );
-            }
-        }
-        if group.nodes.len() < MAX_PP_GROUP_NODES {
-            group.nodes.push(PpNodeEntry {
-                id: node_id,
-                pp: sig.pp.clone(),
-            });
-        }
-        true
+        Some(node.bound.read())
     }
 
-    /// Pushes a source node's bounds to PP-compatible peers.
+    #[cfg(test)]
     pub(crate) fn propagate(
         &self,
         arena: &ChunkedArena,
-        source_id: NodeId,
-        root_id: Option<NodeId>,
+        source: NodeId,
+        root: Option<NodeId>,
         out: &mut PropagationOutput,
     ) -> Vec<NodeId> {
-        let source = arena.get(source_id);
-        let Some(sig) = signature(source) else {
-            return Vec::new();
-        };
-        let snap = source.bound.read();
-        let can_lower = snap.lower > DEFAULT_LOWER + EPSILON
-            && snap.lower_depth > 0
-            && snap.lower_depth <= MAX_PP_PROP_DEPTH;
-        let can_upper = snap.upper < DEFAULT_UPPER - EPSILON
-            && snap.upper_depth > 0
-            && snap.upper_depth <= MAX_PP_PROP_DEPTH;
-        if !can_lower && !can_upper {
-            return Vec::new();
-        }
-        let fetched;
-        let group_arc: &RwLock<PpGroup> = match source.pp_group.get() {
-            Some(g) => g,
-            None => {
-                let Some(g) = self.get_group(sig) else {
-                    return Vec::new();
-                };
-                fetched = g;
-                &fetched
-            }
-        };
-        let lost = sig.max_pp_loss_per_turn as u16;
-        let lower_thr = lost * snap.lower_depth;
-        let upper_thr = lost * snap.upper_depth;
-        let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
-        if group.nodes.len() <= 1 {
-            return Vec::new();
-        }
+        self.propagate_snapshot(arena, source, root, arena.get(source).bound.read(), out)
+    }
+
+    pub(crate) fn propagate_snapshot(
+        &self,
+        arena: &ChunkedArena,
+        source: NodeId,
+        root: Option<NodeId>,
+        snap: BoundSnapshot,
+        out: &mut PropagationOutput,
+    ) -> Vec<NodeId> {
+        let node = arena.get(source);
         let mut touched = Vec::new();
-        for entry in &group.nodes {
-            let peer_id = entry.id;
-            if peer_id == source_id || Some(peer_id) == root_id {
+        let Some(arc) = node.pp_group.get() else {
+            return touched;
+        };
+        if Some(source) == root {
+            return touched;
+        }
+        let lo = PpWitness::from(snap, true);
+        let hi = PpWitness::from(snap, false);
+        if lo.is_none() && hi.is_none() {
+            return touched;
+        }
+        let pool = &arena.domains;
+        let mut group = arc.write().unwrap_or_else(|e| e.into_inner());
+        let lo = lo.filter(|w| w.insert(&mut group.lower_witnesses, true, pool));
+        let hi = hi.filter(|w| w.insert(&mut group.upper_witnesses, false, pool));
+        if lo.is_none() && hi.is_none() {
+            return touched;
+        }
+        // Defer pruning to registration at capacity. Even a retrying
+        // seqlock read must not delay the publisher's group handoff.
+        if group.subscribers.as_slice() == [source] {
+            return touched;
+        }
+        let subscribers = smallvec::SmallVec::<[NodeId; 32]>::from_slice(&group.subscribers);
+        drop(group);
+
+        for id in subscribers {
+            if id == source {
                 continue;
             }
-            let peer_node = arena.get(peer_id);
-            let peer = peer_node.bound.read();
-            let mut hit = false;
-            if can_lower
-                && peer.lower < snap.lower - EPSILON
-                && pp_vectors_compatible(&sig.pp, &entry.pp, lower_thr)
-                && peer_node
-                    .bound
-                    .update_lower(
-                        snap.lower,
-                        snap.lower_depth,
-                        snap.lower_faint_mask,
-                        snap.lower_used_drain,
-                    )
-                    .lower_improved
-            {
-                out.pp_updates += 1;
-                hit = true;
+            let peer = arena.get(id);
+            let cur = peer.bound.read();
+            if cur.width() <= self.tolerance {
+                continue;
             }
-            if can_upper
-                && peer.upper > snap.upper + EPSILON
-                && pp_vectors_compatible(&sig.pp, &entry.pp, upper_thr)
-                && peer_node
-                    .bound
-                    .update_upper(
-                        snap.upper,
-                        snap.upper_depth,
-                        snap.upper_faint_mask,
-                        snap.upper_used_drain,
-                    )
-                    .upper_improved
-            {
-                out.pp_updates += 1;
-                hit = true;
+            let pp = &signature(peer).unwrap().pp;
+            let l = lo.filter(|w| w.value > cur.lower + EPSILON && pool.matches(w.domain, pp));
+            let h = hi.filter(|w| w.value < cur.upper - EPSILON && pool.matches(w.domain, pp));
+            if l.is_none() && h.is_none() {
+                continue;
             }
-            if hit {
-                out.updated_nodes.push(peer_id);
-                touched.push(peer_id);
+            let r = peer.bound.write_proofs(
+                Some(pool),
+                l.map(PpWitness::endpoint),
+                h.map(PpWitness::endpoint),
+                false,
+            );
+            if r.changed {
+                out.pp_updates += u64::from(r.lower_improved) + u64::from(r.upper_improved);
+                out.updated_nodes.push(id);
+                touched.push(id);
             }
         }
         touched
     }
 
-    /// Read-only PP peer lookup for an unmaterialized state, reusing `scratch`
-    /// to avoid per-query `PersistentState` heap allocations.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn query(
         &self,
@@ -241,75 +262,83 @@ impl PpShardStore {
         req: (u16, bool, u16, bool),
         scratch: &mut PersistentState,
     ) {
-        if !analyzer.pp_linear_safe || !matches!(snapshot.phase, crate::state::BattlePhase::Turn) {
+        if !analyzer.pp_linear_safe || !matches!(snapshot.phase, BattlePhase::Turn) {
             return;
         }
-        let mut pp: SmallVec<[u8; 24]> = SmallVec::new();
-        for s in 0..2 {
-            for p in &snapshot.sides[s].pokemon {
-                if p.fainted {
-                    continue;
-                }
-                if p.hp_dist.is_some() {
-                    return;
-                }
-                let len = (p.pp_len as usize).min(4);
-                for &v in &p.pp[..len] {
-                    pp.push(v);
-                }
+        let Some(pp) = pp_nonzero_key(ctx, snapshot, scratch, 0) else {
+            return;
+        };
+        let hash = crate::state::fx_hash(scratch);
+        let Some(arc) = self.groups.read_hash(hash).get(hash, scratch).cloned() else {
+            return;
+        };
+        let group = arc.read().unwrap_or_else(|e| e.into_inner());
+        let [lo, hi] = group.best(&arena.domains, &pp, req);
+        if let Some((v, d, f, r, id)) = lo {
+            if v > bounds.lower + EPSILON {
+                bounds.lower = v.min(bounds.upper);
+                bounds.lower_depth = d;
+                bounds.lower_faint_mask = f;
+                bounds.lower_used_drain = r;
+                bounds.lower_pp_domain = id;
             }
         }
-        crate::solver::signatures::canonical_masked_state_into(
-            ctx, snapshot, scratch, true, 0, 0, false, false,
+        if let Some((v, d, f, r, id)) = hi {
+            if v < bounds.upper - EPSILON {
+                bounds.upper = v.max(bounds.lower);
+                bounds.upper_depth = d;
+                bounds.upper_faint_mask = f;
+                bounds.upper_used_drain = r;
+                bounds.upper_pp_domain = id;
+            }
+        }
+    }
+}
+
+#[test]
+fn incomparable_pinned_vectors_retain_bounded_strongest_proofs() {
+    use crate::solver::pp_domain::CanonicalPpDomain;
+    let pool = PpDomainInterner::default();
+    let mut group = PpGroup::default();
+    let vector = |i: usize| {
+        let mut pp = [0; 24];
+        for (k, x) in pp[..4].iter_mut().enumerate() {
+            *x = 1 + ((i >> (4 * k)) & 15) as u8;
+        }
+        pp
+    };
+    // 16^4 incomparable exact domains. Equal lower values stress ties,
+    // decreasing upper values force eviction of the weakest proof.
+    const COUNT: usize = 1 << 16;
+    for i in 0..COUNT {
+        let domain = pool.intern(CanonicalPpDomain::new(&vector(i), [0; 24], 15, 15));
+        let mut w = PpWitness {
+            domain,
+            value: 0.0,
+            depth: 1,
+            faint: 0,
+            drain: false,
+        };
+        w.insert(&mut group.lower_witnesses, true, &pool);
+        w.value = 1.0 - (i + 1) as f64 / COUNT as f64;
+        w.insert(&mut group.upper_witnesses, false, &pool);
+    }
+    assert_eq!(group.lower_witnesses.len(), MAX_PP_WITNESSES);
+    assert_eq!(group.upper_witnesses.len(), MAX_PP_WITNESSES);
+    for i in [
+        0,
+        MAX_PP_WITNESSES - 1,
+        MAX_PP_WITNESSES,
+        COUNT - MAX_PP_WITNESSES - 1,
+        COUNT - MAX_PP_WITNESSES,
+        COUNT - 1,
+    ] {
+        let [lo, hi] = group.best(&pool, &vector(i), (0, false, 0, false));
+        let value = 1.0 - (i + 1) as f64 / COUNT as f64;
+        assert_eq!(lo.map(|e| e.0), (i < MAX_PP_WITNESSES).then_some(0.0));
+        assert_eq!(
+            hi.map(|e| e.0),
+            (i >= COUNT - MAX_PP_WITNESSES).then_some(value)
         );
-        let group_hash = crate::state::fx_hash(scratch);
-        let (lo_faint, lo_drain, hi_faint, hi_drain) = req;
-        let group_arc = {
-            let shard = self.groups.read_hash(group_hash);
-            shard.get(group_hash, scratch).cloned()
-        };
-        let Some(group_arc) = group_arc else {
-            return;
-        };
-        let group = group_arc.read().unwrap_or_else(|e| e.into_inner());
-        let lost = analyzer.max_pp_loss_per_turn as u16;
-        for entry in &group.nodes {
-            let peer = arena.get(entry.id).bound.read();
-            if peer.lower > bounds.lower + EPSILON
-                && peer.lower_depth > 0
-                && peer.lower_depth <= MAX_PP_PROP_DEPTH
-                && clean(
-                    true,
-                    peer.lower_faint_mask,
-                    peer.lower_used_drain,
-                    lo_faint,
-                    lo_drain,
-                )
-                && pp_vectors_compatible(&pp, &entry.pp, lost * peer.lower_depth)
-            {
-                bounds.lower = peer.lower.min(bounds.upper);
-                bounds.lower_depth = peer.lower_depth;
-                bounds.lower_faint_mask = peer.lower_faint_mask;
-                bounds.lower_used_drain = peer.lower_used_drain;
-            }
-            if peer.upper < bounds.upper - EPSILON
-                && peer.upper_depth > 0
-                && peer.upper_depth <= MAX_PP_PROP_DEPTH
-                && clean(
-                    false,
-                    peer.upper_faint_mask,
-                    peer.upper_used_drain,
-                    hi_faint,
-                    hi_drain,
-                )
-                && pp_vectors_compatible(&pp, &entry.pp, lost * peer.upper_depth)
-            {
-                bounds.upper = peer.upper.max(bounds.lower);
-                bounds.upper_depth = peer.upper_depth;
-                bounds.upper_faint_mask = peer.upper_faint_mask;
-                bounds.upper_used_drain = peer.upper_used_drain;
-            }
-        }
-        bounds.clamp();
     }
 }

@@ -7,6 +7,7 @@ pub(crate) mod box_format;
 pub mod box_outcome;
 mod box_split;
 pub mod keys;
+pub(crate) mod pp;
 pub mod protect_info;
 pub(crate) mod protect_methods;
 pub(crate) mod terrain_inert;

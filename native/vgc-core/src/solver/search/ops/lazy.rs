@@ -80,12 +80,14 @@ impl Leaf {
                 q.lower_depth,
                 q.lower_faint_mask,
                 q.lower_used_drain,
+                q.lower_pp_domain,
             )),
             upper: (self.kind != 1).then_some((
                 q.upper,
                 q.upper_depth,
                 q.upper_faint_mask,
                 q.upper_used_drain,
+                q.upper_pp_domain,
             )),
         };
         if apply_lazy_wakes(&solver.arena, &[wake], &mut scratch.dirty_parents) > 0 {
