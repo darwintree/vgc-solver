@@ -6,7 +6,7 @@
 //! Phase 2 evaluates the exact non-additive `K x K` submatrix over the top
 //! candidates with two independent CRN streams so PCFR+ sees real interactions.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, RwLock};
 use std::time::Instant;
 
@@ -37,8 +37,8 @@ fn material(ctx: &StaticContext, state: &PersistentState, side: usize) -> f64 {
         .sum()
 }
 
-pub(super) fn pick_best_unused(scores: &[f32], used: &[bool], maximize: bool) -> Option<usize> {
-    let mut best: Option<(usize, f32)> = None;
+pub(super) fn pick_best_unused(scores: &[f64], used: &[bool], maximize: bool) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
     for (idx, (&score, &is_used)) in scores.iter().zip(used.iter()).enumerate() {
         if is_used {
             continue;
@@ -62,7 +62,7 @@ pub(super) fn pick_best_unused(scores: &[f32], used: &[bool], maximize: bool) ->
 
 pub(super) fn top_candidates(
     anchors: &[usize],
-    sums: &[f32],
+    sums: &[f64],
     limit: usize,
     maximize: bool,
 ) -> Vec<usize> {
@@ -103,7 +103,7 @@ struct SharedPool {
     wake_helpers: Condvar,
     wake_main: Condvar,
     tasks: RwLock<Vec<(usize, usize, u64)>>,
-    out: Vec<AtomicU32>,
+    out: Vec<AtomicU64>,
     next_task: AtomicUsize,
     aborted: AtomicBool,
 }
@@ -131,7 +131,7 @@ impl SharedPool {
             wake_helpers: Condvar::new(),
             wake_main: Condvar::new(),
             tasks: RwLock::new(Vec::with_capacity(max_tasks)),
-            out: (0..max_tasks).map(|_| AtomicU32::new(0)).collect(),
+            out: (0..max_tasks).map(|_| AtomicU64::new(0)).collect(),
             next_task: AtomicUsize::new(0),
             aborted: AtomicBool::new(false),
         }
@@ -186,7 +186,7 @@ impl SharedPool {
         &self,
         pos: &Position<'_>,
         batch: &[(usize, usize, u64)],
-        dst: &mut [f32],
+        dst: &mut [f64],
         helpers: usize,
         deadline: Instant,
         main_scratch: &mut TurnScratch,
@@ -227,7 +227,7 @@ impl SharedPool {
             return None;
         }
         for (idx, slot) in dst.iter_mut().enumerate() {
-            *slot = f32::from_bits(self.out[idx].load(Ordering::Relaxed));
+            *slot = f64::from_bits(self.out[idx].load(Ordering::Relaxed));
         }
         Some(())
     }
@@ -247,7 +247,7 @@ impl Position<'_> {
         seed: u64,
         scratch: &mut TurnScratch,
         deadline: Instant,
-    ) -> Option<f32> {
+    ) -> Option<f64> {
         let mut state = sample_phase(
             self.ctx,
             self.state,
@@ -275,10 +275,10 @@ impl Position<'_> {
             let b = material(self.ctx, &state, 1);
             (a - b) / (a + b).max(0.01)
         });
-        Some((payoff * (1. - 0.04 * turns as f64)) as f32)
+        Some(payoff * (1. - 0.04 * turns as f64))
     }
 
-    pub(crate) fn estimate(&self, threads: usize, deadline: Instant) -> Option<Vec<f32>> {
+    pub(crate) fn estimate(&self, threads: usize, deadline: Instant) -> Option<Vec<f64>> {
         let (m, n) = (self.rows.len(), self.cols.len());
         let max_batch = (m + n).max(SUBMATRIX_K * SUBMATRIX_K + DOUBLE_SEED_K * DOUBLE_SEED_K);
         let workers = threads.clamp(1, 64);
@@ -308,18 +308,18 @@ impl Position<'_> {
         helpers: usize,
         deadline: Instant,
         main_scratch: &mut TurnScratch,
-    ) -> Option<Vec<f32>> {
+    ) -> Option<Vec<f64>> {
         let (m, n) = (self.rows.len(), self.cols.len());
-        let mut sums = vec![0f32; m * n];
+        let mut sums = vec![0f64; m * n];
         let mut counts = vec![0u8; m * n];
-        let mut row_sums = vec![0f32; m];
-        let mut col_sums = vec![0f32; n];
+        let mut row_sums = vec![0f64; m];
+        let mut col_sums = vec![0f64; n];
         let mut used_row = vec![false; m];
         let mut used_col = vec![false; n];
         let mut anchor_rows = Vec::with_capacity(MAX_CROSSES);
         let mut anchor_cols = Vec::with_capacity(MAX_CROSSES);
         let mut tasks = Vec::with_capacity(m + n);
-        let mut samples = vec![0f32; m + n];
+        let mut samples = vec![0f64; m + n];
 
         let mut next_r = 0usize;
         let mut next_c = 0usize;
@@ -417,7 +417,7 @@ impl Position<'_> {
                 }
             }
             if !tasks.is_empty() {
-                let mut sub_out = vec![0f32; tasks.len()];
+                let mut sub_out = vec![0f64; tasks.len()];
                 if pool
                     .dispatch(self, &tasks, &mut sub_out, helpers, deadline, main_scratch)
                     .is_some()
@@ -433,11 +433,11 @@ impl Position<'_> {
 
         // Additive completion anchored on the sampled cross intersections.
         // Direct observations (crosses + KxK tactical submatrix) are preserved.
-        let scale = 1. / rounds as f32;
-        let center = anchor_rows.iter().map(|&r| row_sums[r]).sum::<f32>() * scale * scale;
+        let scale = 1. / rounds as f64;
+        let center = anchor_rows.iter().map(|&r| row_sums[r]).sum::<f64>() * scale * scale;
         for (idx, value) in sums.iter_mut().enumerate() {
             *value = if counts[idx] > 0 {
-                *value / counts[idx] as f32
+                *value / counts[idx] as f64
             } else {
                 ((row_sums[idx / n] + col_sums[idx % n]) * scale - center).clamp(-1., 1.)
             };

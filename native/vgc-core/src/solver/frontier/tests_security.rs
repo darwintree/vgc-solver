@@ -2,6 +2,12 @@ use super::*;
 use crate::solver::frontier::policy::{choose_direction, refresh_axis_stats};
 use crate::solver::matrix::MatrixSolution;
 
+fn set_endpoint(matrix: &mut NodeMatrix, idx: usize, side: usize, value: f64) {
+    let mut bounds = matrix.cells.bounds(idx);
+    bounds[side] = value;
+    matrix.set_test_bounds(idx, bounds);
+}
+
 #[test]
 fn alternative_requires_a_majority_against_the_current_incumbent() {
     for lower in [true, false] {
@@ -10,9 +16,9 @@ fn alternative_requires_a_majority_against_the_current_incumbent() {
         for (a, values) in [(1, &[1., 1., 1.][..]), (2, &[-0.2; 4]), (3, &[0.1; 4])] {
             for (b, &v) in values.iter().enumerate() {
                 if lower {
-                    matrix.lower_matrix[a * 7 + b] = v;
+                    set_endpoint(&mut matrix, a * 7 + b, 0, v);
                 } else {
-                    matrix.upper_matrix[b * 7 + a] = -v;
+                    set_endpoint(&mut matrix, b * 7 + a, 1, -v);
                 }
             }
         }
@@ -83,10 +89,10 @@ fn large_matrix_virtual_loss_prefers_idle_refutation_and_diversifies_busy_cells(
         let mut matrix = NodeMatrix::new(6, 6);
         if lower {
             // Row 0 has a narrow refutation reply at col 1 ([-1.0, -0.84], gap = 0.16).
-            matrix.upper_matrix[1] = -0.84;
+            set_endpoint(&mut matrix, 1, 1, -0.84);
         } else {
             // Col 0 has a narrow refutation reply at row 1 ([0.84, 1.0], gap = 0.16).
-            matrix.lower_matrix[6] = 0.84;
+            set_endpoint(&mut matrix, 6, 0, 0.84);
         }
         refresh_axis_stats(&mut matrix);
         let bound = BoundSnapshot::default_unbounded();
@@ -128,15 +134,15 @@ fn capped_incumbent_on_flat_opposite_bound_reserves_counter_probes() {
         if lower {
             // Row 0 is the incumbent with floor -0.3 and optimistic cap -0.1 (< +1.0).
             for j in 0..6 {
-                matrix.lower_matrix[j] = -0.3;
+                set_endpoint(&mut matrix, j, 0, -0.3);
             }
-            matrix.upper_matrix[0] = -0.1;
+            set_endpoint(&mut matrix, 0, 1, -0.1);
         } else {
             // Col 0 is the incumbent with ceil 0.3 and optimistic cap 0.1 (> -1.0).
             for i in 0..6 {
-                matrix.upper_matrix[i * 6] = 0.3;
+                set_endpoint(&mut matrix, i * 6, 1, 0.3);
             }
-            matrix.lower_matrix[0] = 0.1;
+            set_endpoint(&mut matrix, 0, 0, 0.1);
         }
         refresh_axis_stats(&mut matrix);
         let mut bound = BoundSnapshot::default_unbounded();
@@ -152,12 +158,11 @@ fn capped_incumbent_on_flat_opposite_bound_reserves_counter_probes() {
         let mut scratch = FrontierScratch::new();
         for t in 1..=24 {
             scratch.begin_turn();
-            let expected = if t <= 16 {
-                lower
-            } else {
-                lower ^ (t & 3 == 0)
-            };
-            assert_eq!(choose_direction(&cfg, &matrix, bound, &mut scratch), expected);
+            let expected = if t <= 16 { lower } else { lower ^ (t & 3 == 0) };
+            assert_eq!(
+                choose_direction(&cfg, &matrix, bound, &mut scratch),
+                expected
+            );
         }
     }
 }
@@ -166,10 +171,10 @@ fn capped_incumbent_on_flat_opposite_bound_reserves_counter_probes() {
 fn small_matrix_breaks_flat_ties_by_optimistic_cap() {
     // Upper proof on a 2x4 matrix: all columns have flat ceil=1.0, but col 1 has a lower optimistic cap.
     let mut matrix = NodeMatrix::new(2, 4);
-    matrix.lower_matrix[0] = 0.94;
-    matrix.lower_matrix[1] = 0.90;
-    matrix.lower_matrix[2] = 0.94;
-    matrix.lower_matrix[3] = 0.94;
+    set_endpoint(&mut matrix, 0, 0, 0.94);
+    set_endpoint(&mut matrix, 1, 0, 0.90);
+    set_endpoint(&mut matrix, 2, 0, 0.94);
+    set_endpoint(&mut matrix, 3, 0, 0.94);
     refresh_axis_stats(&mut matrix);
     let mut bound = BoundSnapshot::default_unbounded();
     bound.lower = 0.90;
@@ -178,10 +183,10 @@ fn small_matrix_breaks_flat_ties_by_optimistic_cap() {
 
     // Lower proof mirror on a 4x2 matrix: all rows have flat floor=-1.0, row 1 has higher optimistic cap.
     let mut matrix = NodeMatrix::new(4, 2);
-    matrix.upper_matrix[0] = -0.94;
-    matrix.upper_matrix[2] = -0.90;
-    matrix.upper_matrix[4] = -0.94;
-    matrix.upper_matrix[6] = -0.94;
+    set_endpoint(&mut matrix, 0, 1, -0.94);
+    set_endpoint(&mut matrix, 2, 1, -0.90);
+    set_endpoint(&mut matrix, 4, 1, -0.94);
+    set_endpoint(&mut matrix, 6, 1, -0.94);
     refresh_axis_stats(&mut matrix);
     let mut bound = BoundSnapshot::default_unbounded();
     bound.upper = -0.90;
@@ -200,7 +205,7 @@ fn one_sided_pure_on_wide_root_keeps_even_workers_probing_pure_side() {
         if pure_is_upper {
             // Lower is mixed (-0.70 > pure -1.00), upper is still pure (+0.85 == pure +0.85).
             for i in 0..6 {
-                matrix.upper_matrix[i * 6] = 0.85;
+                set_endpoint(&mut matrix, i * 6, 1, 0.85);
             }
             refresh_axis_stats(&mut matrix);
             matrix.lower_solution = Some(MatrixSolution {
@@ -218,7 +223,7 @@ fn one_sided_pure_on_wide_root_keeps_even_workers_probing_pure_side() {
         } else {
             // Upper is mixed (+0.70 < pure +1.00), lower is still pure (-0.85 == pure -0.85).
             for j in 0..6 {
-                matrix.lower_matrix[j] = -0.85;
+                set_endpoint(&mut matrix, j, 0, -0.85);
             }
             refresh_axis_stats(&mut matrix);
             matrix.lower_solution = Some(MatrixSolution {
@@ -270,7 +275,7 @@ fn one_sided_pure_on_wide_root_keeps_even_workers_probing_pure_side() {
 fn near_closed_pure_incumbent_extends_stall_budget_before_rotating() {
     let mut matrix = NodeMatrix::new(6, 6);
     for j in 0..6 {
-        matrix.lower_matrix[j] = 0.90;
+        set_endpoint(&mut matrix, j, 0, 0.90);
     }
     refresh_axis_stats(&mut matrix);
     let mut bound = BoundSnapshot::default_unbounded();
@@ -283,7 +288,7 @@ fn near_closed_pure_incumbent_extends_stall_budget_before_rotating() {
 
 #[test]
 fn prior_guided_wide_root_requires_warmup_before_blocker_hijack() {
-    let mut matrix = NodeMatrix::new(20, 20);
+    let mut matrix = NodeMatrix::for_node(20, 20, true);
     let mut row_prior = vec![0.0; 20];
     row_prior[5] = 0.8;
     matrix.prior = Some(Box::new(crate::solver::prior::Prior {
@@ -295,7 +300,7 @@ fn prior_guided_wide_root_requires_warmup_before_blocker_hijack() {
     }));
     // Row 5 clears 1 reply first; odd hedging worker (no prior) should stay on row 0
     // while row 5 has fewer than 8 cleared replies, then join row 5 once it clears 8.
-    matrix.lower_matrix[5 * 20] = 0.5;
+    set_endpoint(&mut matrix, 5 * 20, 0, 0.5);
     refresh_axis_stats(&mut matrix);
     let bound = BoundSnapshot::default_unbounded();
     let odd_axis = Axis::new(&matrix, bound, true, None);
@@ -304,7 +309,7 @@ fn prior_guided_wide_root_requires_warmup_before_blocker_hijack() {
     assert_eq!(even_axis.select(0.04, Some(1)), 5);
 
     for j in 0..8 {
-        matrix.lower_matrix[5 * 20 + j] = 0.5;
+        set_endpoint(&mut matrix, 5 * 20 + j, 0, 0.5);
     }
     refresh_axis_stats(&mut matrix);
     let odd_after = Axis::new(&matrix, bound, true, None);
@@ -318,14 +323,14 @@ fn near_closed_one_sided_root_focuses_15_of_16_turns_on_proven_side() {
         let mut bound = BoundSnapshot::default_unbounded();
         if lower_proven {
             for j in 0..6 {
-                matrix.lower_matrix[j] = 0.90;
-                matrix.upper_matrix[j] = 0.99;
+                set_endpoint(&mut matrix, j, 0, 0.90);
+                set_endpoint(&mut matrix, j, 1, 0.99);
             }
             bound.lower = 0.90;
         } else {
             for i in 0..6 {
-                matrix.upper_matrix[i * 6] = -0.90;
-                matrix.lower_matrix[i * 6] = -0.99;
+                set_endpoint(&mut matrix, i * 6, 1, -0.90);
+                set_endpoint(&mut matrix, i * 6, 0, -0.99);
             }
             bound.upper = -0.90;
         }
@@ -352,10 +357,10 @@ fn capped_virtual_loss_spreads_near_tied_binding_replies_without_spilling_past_c
     let mut matrix = NodeMatrix::new(6, 6);
     // Row 0 proving lower toward +1.0 with tol=0.04 (close_line = 0.96).
     // Col 0 = 0.940 (worst), Col 1 = 0.941 (near-tied binding), Col 2 = 0.980 (already closed).
-    matrix.lower_matrix[0] = 0.940;
-    matrix.lower_matrix[1] = 0.941;
+    set_endpoint(&mut matrix, 0, 0, 0.940);
+    set_endpoint(&mut matrix, 1, 0, 0.941);
     for j in 2..6 {
-        matrix.lower_matrix[j] = 0.980;
+        set_endpoint(&mut matrix, j, 0, 0.980);
     }
     refresh_axis_stats(&mut matrix);
     let mut bound = BoundSnapshot::default_unbounded();
@@ -390,5 +395,9 @@ fn capped_virtual_loss_spreads_near_tied_binding_replies_without_spilling_past_c
     let bounded = axis
         .response(&arena, &cfg, Some(&conc), 0, cfg.scheduler_width, &empty)
         .unwrap();
-    assert!(bounded.j <= 1, "must stay on unclosed replies, got col {}", bounded.j);
+    assert!(
+        bounded.j <= 1,
+        "must stay on unclosed replies, got col {}",
+        bounded.j
+    );
 }

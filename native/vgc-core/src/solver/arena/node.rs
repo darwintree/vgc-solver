@@ -15,7 +15,7 @@ use crate::solver::signatures::{
 };
 use crate::state::{fx_hash, shard_for_hash, PersistentState, PreHashedBucketMap, SideAction};
 
-use super::cell::{CellConcurrency, NodeMatrix};
+use super::{CellConcurrency, NodeMatrix};
 use super::seqlock::{BoundSnapshot, SeqlockBound};
 use super::{CellGroupId, NodeId};
 

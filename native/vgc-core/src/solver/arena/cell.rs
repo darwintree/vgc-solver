@@ -4,7 +4,7 @@
 //! src/bounded/types.ts and src/bounded-solver.ts.
 
 use crate::solver::pp_domain::{PpDomainId, PpVector, Requirements};
-use std::sync::atomic::{AtomicI32, AtomicU16, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32};
 use std::sync::Arc;
 
 use smallvec::SmallVec;
@@ -15,9 +15,7 @@ use crate::state::PersistentState;
 
 use super::{CellGroupId, NodeId, DEFAULT_LOWER, DEFAULT_UPPER};
 
-pub const CELL_UNEXPANDED: u8 = 0;
-pub const CELL_EXPANDING: u8 = 1;
-pub const CELL_EXPANDED: u8 = 2;
+use super::storage::CellStorage;
 
 /// One transition outcome inside a matrix cell.
 #[derive(Debug, Clone)]
@@ -249,99 +247,6 @@ impl CellEquivClass {
     }
 }
 
-/// Ownership guard for an in-flight transition count.
-pub struct InFlightGuard<'a> {
-    owner: &'a CellConcurrency,
-    idx: usize,
-}
-
-impl Drop for InFlightGuard<'_> {
-    fn drop(&mut self) {
-        self.owner.in_flight[self.idx].fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// Per-coordinate expansion and in-flight bookkeeping.
-#[derive(Debug)]
-pub struct CellConcurrency {
-    m: usize,
-    n: usize,
-    state: Box<[AtomicU8]>,
-    in_flight: Box<[AtomicU16]>,
-}
-
-impl CellConcurrency {
-    pub(crate) fn heap_bytes(&self) -> usize {
-        size_of_val(&*self.state) + size_of_val(&*self.in_flight)
-    }
-
-    pub fn new(m: usize, n: usize) -> Self {
-        let count = m * n;
-        let state = (0..count).map(|_| AtomicU8::new(CELL_UNEXPANDED)).collect();
-        let in_flight = (0..count).map(|_| AtomicU16::new(0)).collect();
-        Self {
-            m,
-            n,
-            state,
-            in_flight,
-        }
-    }
-
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.state.len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.state.is_empty()
-    }
-
-    #[inline]
-    fn idx(&self, i: usize, j: usize) -> usize {
-        debug_assert!(i < self.m && j < self.n, "cell coordinate out of range");
-        i * self.n + j
-    }
-
-    pub fn load_state(&self, i: usize, j: usize) -> u8 {
-        self.state[self.idx(i, j)].load(Ordering::Acquire)
-    }
-
-    pub fn try_claim_expand(&self, i: usize, j: usize) -> bool {
-        self.state[self.idx(i, j)]
-            .compare_exchange(
-                CELL_UNEXPANDED,
-                CELL_EXPANDING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
-    }
-
-    pub fn release_expand_claim(&self, i: usize, j: usize) {
-        let _ = self.state[self.idx(i, j)].compare_exchange(
-            CELL_EXPANDING,
-            CELL_UNEXPANDED,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
-    }
-
-    pub fn mark_expanded(&self, i: usize, j: usize) {
-        self.state[self.idx(i, j)].store(CELL_EXPANDED, Ordering::Release);
-    }
-
-    pub fn enter_in_flight(&self, i: usize, j: usize) -> InFlightGuard<'_> {
-        let idx = self.idx(i, j);
-        self.in_flight[idx].fetch_add(1, Ordering::AcqRel);
-        InFlightGuard { owner: self, idx }
-    }
-
-    pub fn get_in_flight(&self, i: usize, j: usize) -> u16 {
-        self.in_flight[self.idx(i, j)].load(Ordering::Acquire)
-    }
-}
-
 /// Cached sparse positive support of a `MatrixSolution` stored on `NodeMatrix`.
 ///
 /// Avoids rescanning dense `m`/`n` strategy vectors on every worker descent and
@@ -355,27 +260,22 @@ pub struct SparseSupport {
     pub cert_tight: bool,
 }
 
-/// Flat row-major matrix of equivalence groups for one search node.
+/// Row-major matrix of equivalence groups for one search node.
 #[derive(Debug)]
 pub struct NodeMatrix {
     pub m: usize,
     pub n: usize,
-    // A zero slot denotes an unexpanded coordinate. Only populated groups
-    // carry the two PP proofs, even for very wide sparse matrices.
-    cell_group: Vec<u32>,
+    pub(crate) cells: CellStorage,
     pub groups: Vec<CellEquivClass>,
     pub populated_coords: Vec<(u16, u16, CellGroupId)>,
-    pub populated_cell_count: usize,
     pub dirty_groups: Vec<CellGroupId>,
     pub full_refresh_needed: bool,
-    /// True once `refresh_node` has synced `groups` into `lower_matrix`/`upper_matrix`.
+    /// True once `refresh_node` has published the group endpoints.
     pub flat_synced: bool,
     pub dirty_row_flags: Vec<u8>,
     pub dirty_row_list: Vec<u16>,
     pub dirty_col_flags: Vec<u8>,
     pub dirty_col_list: Vec<u16>,
-    pub lower_matrix: Vec<f64>,
-    pub upper_matrix: Vec<f64>,
     pub row_floor: Vec<f64>,
     pub row_opt_floor: Vec<f64>,
     pub row_lower_sum: Vec<f64>,
@@ -400,11 +300,6 @@ pub struct NodeMatrix {
 }
 
 impl NodeMatrix {
-    pub(crate) fn dense_bytes(&self) -> usize {
-        use crate::solver::memory_report::vec_bytes;
-        vec_bytes(&self.cell_group) + vec_bytes(&self.lower_matrix) + vec_bytes(&self.upper_matrix)
-    }
-
     pub(crate) fn axis_bytes(&self) -> usize {
         use crate::solver::memory_report::{spill, vec_bytes};
         let mut bytes = vec_bytes(&self.row_floor)
@@ -439,13 +334,16 @@ impl NodeMatrix {
     }
 
     pub fn new(m: usize, n: usize) -> Self {
+        Self::for_node(m, n, false)
+    }
+
+    pub(crate) fn for_node(m: usize, n: usize, root: bool) -> Self {
         Self {
             m,
             n,
-            cell_group: vec![0; m * n],
+            cells: CellStorage::new(m, n, root),
             groups: Vec::new(),
             populated_coords: Vec::new(),
-            populated_cell_count: 0,
             dirty_groups: Vec::new(),
             full_refresh_needed: false,
             flat_synced: false,
@@ -453,8 +351,6 @@ impl NodeMatrix {
             dirty_row_list: Vec::new(),
             dirty_col_flags: vec![0; n],
             dirty_col_list: Vec::new(),
-            lower_matrix: vec![DEFAULT_LOWER; m * n],
-            upper_matrix: vec![DEFAULT_UPPER; m * n],
             row_floor: vec![if n > 0 { DEFAULT_LOWER } else { f64::INFINITY }; m],
             row_opt_floor: vec![if n > 0 { DEFAULT_UPPER } else { f64::INFINITY }; m],
             row_lower_sum: vec![DEFAULT_LOWER * n as f64; m],
@@ -505,13 +401,23 @@ impl NodeMatrix {
         i * self.n + j
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_test_bounds(&mut self, idx: usize, bounds: [f64; 2]) {
+        if bounds != [DEFAULT_LOWER, DEFAULT_UPPER] || self.group_id_at(idx).is_some() {
+            let (gid, _) = self.get_or_create_group(idx / self.n, idx % self.n);
+            let group = self.group_mut(gid);
+            [group.lower, group.upper] = bounds;
+            self.cells.publish(idx, bounds);
+        }
+    }
+
     pub fn group_id(&self, i: usize, j: usize) -> Option<CellGroupId> {
         self.group_id_at(self.idx(i, j))
     }
 
     #[inline]
     pub(crate) fn group_id_at(&self, idx: usize) -> Option<CellGroupId> {
-        self.cell_group[idx].checked_sub(1)
+        self.cells.group_id(idx, &self.populated_coords)
     }
 
     pub fn group(&self, gid: CellGroupId) -> &CellEquivClass {
@@ -581,10 +487,9 @@ impl NodeMatrix {
     /// Folds an unpopulated cell (i, j) into group gid. Returns true when newly attached.
     pub fn fold_equivalent_cell(&mut self, gid: CellGroupId, i: usize, j: usize) -> bool {
         let idx = self.idx(i, j);
-        if self.cell_group[idx] != 0 {
+        if self.group_id_at(idx).is_some() {
             return false;
         }
-        self.cell_group[idx] = gid.checked_add(1).expect("cell group ID overflow");
         let coord = CellCoord {
             i: i as u16,
             j: j as u16,
@@ -601,7 +506,7 @@ impl NodeMatrix {
             sibling
         };
         self.populated_coords.push((i as u16, j as u16, gid));
-        self.populated_cell_count = self.populated_coords.len();
+        self.cells.attach(idx, &self.populated_coords);
         if is_sibling {
             self.mark_group_dirty(gid);
         }

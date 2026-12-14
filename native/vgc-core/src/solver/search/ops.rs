@@ -139,7 +139,7 @@ fn order_actions(
     });
 }
 
-/// Initializes action dimensions and the flat matrix for one node.
+/// Initializes action dimensions and coordinate storage for one node.
 pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let node = solver.arena.get(node_id);
     let _guard = node.init_guard();
@@ -160,8 +160,9 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let protect = protect_contraction_info(&solver.ctx, &solver.analyzer, &node.state);
 
     let (m, n) = (actions1.len(), actions2.len());
-    let mut matrix = NodeMatrix::new(m, n);
-    if node_id == solver.root_id {
+    let root = node_id == solver.root_id;
+    let mut matrix = NodeMatrix::for_node(m, n, root);
+    if root {
         if solver.options.enable_prior && m * n > 25 {
             matrix.prior = crate::solver::prior::build(solver, &node.state, &actions1, &actions2);
         }
@@ -174,7 +175,7 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
     let _ = node.action_flags1.set(flags1);
     let _ = node.action_flags2.set(flags2);
     let _ = node.protect_info.set(protect);
-    let _ = node.concurrency.set(CellConcurrency::new(m, n));
+    let _ = node.concurrency.set(CellConcurrency::for_node(m, n, root));
     let _ = node.matrix.set(std::sync::RwLock::new(matrix));
     node.take_dirty();
     node.publish_initialized_locked();

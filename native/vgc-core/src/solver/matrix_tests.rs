@@ -210,15 +210,13 @@ fn check_fast(matrix: &[f64], rows: usize, cols: usize, exact: &MatrixSolution) 
 
     let mins = row_mins(matrix, rows, cols);
     let maxs = col_maxs(matrix, rows, cols);
-    let row_prior: Vec<f32> = exact.p1.iter().map(|&p| p as f32).collect();
-    let col_prior: Vec<f32> = exact.p2.iter().map(|&q| q as f32).collect();
     let warm_hints = FastSolveHints {
         prev_p1: Some(&exact.p1),
         prev_p2: Some(&exact.p2),
         row_mins: Some(&mins),
         col_maxs: Some(&maxs),
-        row_prior: Some(&row_prior),
-        col_prior: Some(&col_prior),
+        row_prior: Some(&exact.p1),
+        col_prior: Some(&exact.p2),
         ..FastSolveHints::default()
     };
     let warm =
@@ -227,8 +225,8 @@ fn check_fast(matrix: &[f64], rows: usize, cols: usize, exact: &MatrixSolution) 
     assert!((warm.value - exact.value).abs() <= 1e-9);
 
     let prior_hints = FastSolveHints {
-        row_prior: Some(&row_prior),
-        col_prior: Some(&col_prior),
+        row_prior: Some(&exact.p1),
+        col_prior: Some(&exact.p2),
         ..Default::default()
     };
     let priors =

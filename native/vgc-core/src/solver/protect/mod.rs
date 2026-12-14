@@ -46,9 +46,6 @@ pub(crate) struct CellView<'a> {
 }
 
 pub(crate) fn cell_view(matrix: &NodeMatrix, i: usize, j: usize) -> CellView<'_> {
-    let idx = matrix.idx(i, j);
-    let lower = matrix.lower_matrix[idx];
-    let upper = matrix.upper_matrix[idx];
     match matrix.group_id(i, j) {
         Some(gid) => {
             let group = matrix.group(gid);
@@ -65,8 +62,8 @@ pub(crate) fn cell_view(matrix: &NodeMatrix, i: usize, j: usize) -> CellView<'_>
             }
         }
         None => CellView {
-            lower,
-            upper,
+            lower: DEFAULT_LOWER,
+            upper: DEFAULT_UPPER,
             lower_depth: 0,
             upper_depth: 0,
             lower_faint_mask: 0,

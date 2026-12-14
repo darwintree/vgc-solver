@@ -3,38 +3,125 @@
 use rustc_hash::FxHashSet;
 
 use crate::solver::arena::{
-    faint_req_violated, BoundedOutcome, CellConcurrency, ChunkedArena, NodeId, NodeMatrix,
-    CELL_EXPANDING, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
+    faint_req_violated, BoundedOutcome, ChunkedArena, NodeId, NodeMatrix, CELL_EXPANDING,
+    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
 };
 
 use super::FrontierConfig;
+use crate::solver::arena::storage::CellRead;
 
-/// Live bounds of one cell, preferring flat arrays once `refresh_node` has
-/// synced all dirty equivalence groups.
-#[inline]
-pub(crate) fn cell_bounds(matrix: &NodeMatrix, i: usize, j: usize) -> (f64, f64) {
-    if matrix.flat_synced && matrix.dirty_groups.is_empty() && !matrix.full_refresh_needed {
-        let idx = matrix.idx(i, j);
-        return (matrix.lower_matrix[idx], matrix.upper_matrix[idx]);
+/// Specialize a scan once per locked matrix. The dirty path must see the
+/// live group even when a newly folded sibling has no publication yet.
+pub(super) struct Scan<'a, C> {
+    pub matrix: &'a NodeMatrix,
+    cells: &'a C,
+    pub clean: bool,
+}
+
+impl<'a, C: CellRead> Scan<'a, C> {
+    pub fn new(matrix: &'a NodeMatrix, cells: &'a C) -> Self {
+        let clean =
+            matrix.flat_synced && matrix.dirty_groups.is_empty() && !matrix.full_refresh_needed;
+        Self {
+            matrix,
+            cells,
+            clean,
+        }
     }
-    match matrix.group_id(i, j) {
-        Some(gid) => {
-            let g = matrix.group(gid);
-            (g.lower, g.upper)
+
+    #[inline]
+    pub fn group_id(&self, i: usize, j: usize) -> Option<crate::solver::arena::CellGroupId> {
+        self.cells
+            .group_id(self.matrix.idx(i, j), &self.matrix.populated_coords)
+    }
+
+    #[inline]
+    pub fn bounds(&self, i: usize, j: usize) -> (f64, f64) {
+        if !self.clean {
+            if let Some(gid) = self.group_id(i, j) {
+                let g = self.matrix.group(gid);
+                return (g.lower, g.upper);
+            }
         }
-        None => {
-            let idx = matrix.idx(i, j);
-            (matrix.lower_matrix[idx], matrix.upper_matrix[idx])
-        }
+        self.cells.bounds(self.matrix.idx(i, j)).into()
+    }
+
+    /// The ranking loop has already checked the interval width.
+    pub fn has_live_leaf(
+        &self,
+        arena: &ChunkedArena,
+        i: usize,
+        j: usize,
+        path: &FxHashSet<NodeId>,
+        min_gap: f64,
+    ) -> bool {
+        let Some(gid) = self.group_id(i, j) else {
+            return true;
+        };
+        let Some(outcomes) = self.matrix.group(gid).outcomes.as_deref() else {
+            return true;
+        };
+        live_outcomes(arena, outcomes, path, min_gap)
+    }
+
+    #[inline]
+    pub fn is_unexpanded(&self, i: usize, j: usize) -> bool {
+        self.group_id(i, j)
+            .is_none_or(|gid| self.matrix.group(gid).outcomes.is_none())
     }
 }
 
-/// Mirrors `canExpandCell`: unresolved interval with at least one live leaf.
+macro_rules! with_scan {
+    // A promoted matrix still has paged counters. Only specialize the
+    // dense/dense combination when both independently supply slices.
+    ($matrix:expr, $concurrency:expr, |$scan:ident, $counters:ident| $body:expr) => {{
+        use $crate::solver::arena::storage::CellStorage;
+        use $crate::solver::frontier::scan::Scan;
+        let matrix: &$crate::solver::arena::NodeMatrix = $matrix;
+        let counters = $concurrency;
+        match (&matrix.cells, counters.and_then(|c| c.dense())) {
+            (CellStorage::Dense(d), Some(dense)) => {
+                let $scan = Scan::new(matrix, d);
+                let $counters = Some(&dense);
+                $body
+            }
+            (CellStorage::Dense(d), None) => {
+                let $scan = Scan::new(matrix, d);
+                let $counters = counters;
+                $body
+            }
+            (CellStorage::Sparse(s), _) => {
+                let $scan = Scan::new(matrix, s);
+                let $counters = counters;
+                $body
+            }
+        }
+    }};
+    ($matrix:expr, |$scan:ident| $body:expr) => {{
+        use $crate::solver::arena::storage::CellStorage;
+        use $crate::solver::frontier::scan::Scan;
+        let matrix: &$crate::solver::arena::NodeMatrix = $matrix;
+        match &matrix.cells {
+            CellStorage::Dense(d) => {
+                let $scan = Scan::new(matrix, d);
+                $body
+            }
+            CellStorage::Sparse(s) => {
+                let $scan = Scan::new(matrix, s);
+                $body
+            }
+        }
+    }};
+}
+pub(super) use with_scan;
+
+#[inline]
+pub(crate) fn cell_bounds(matrix: &NodeMatrix, i: usize, j: usize) -> (f64, f64) {
+    with_scan!(matrix, |scan| scan.bounds(i, j))
+}
+
 pub(crate) fn is_unexpanded(matrix: &NodeMatrix, i: usize, j: usize) -> bool {
-    match matrix.group_id(i, j) {
-        Some(gid) => matrix.group(gid).outcomes.is_none(),
-        None => true,
-    }
+    with_scan!(matrix, |scan| scan.is_unexpanded(i, j))
 }
 
 pub(crate) fn box_live_gap(arena: &ChunkedArena, outcome: &BoundedOutcome) -> f64 {
@@ -97,17 +184,18 @@ pub(crate) fn can_expand_cell(
     path: &FxHashSet<NodeId>,
     min_gap: f64,
 ) -> bool {
-    let (lo, hi) = cell_bounds(matrix, i, j);
-    if hi - lo <= min_gap {
-        return false;
-    }
-    let Some(gid) = matrix.group_id(i, j) else {
-        return true;
-    };
-    let group = matrix.group(gid);
-    let Some(outcomes) = group.outcomes.as_ref() else {
-        return true;
-    };
+    with_scan!(matrix, |scan| {
+        let (lo, hi) = scan.bounds(i, j);
+        hi - lo > min_gap && scan.has_live_leaf(arena, i, j, path, min_gap)
+    })
+}
+
+fn live_outcomes(
+    arena: &ChunkedArena,
+    outcomes: &[BoundedOutcome],
+    path: &FxHashSet<NodeId>,
+    min_gap: f64,
+) -> bool {
     // Native turns are single-pass. Discarded mass widens the certificate
     // but only retained successors can be refined after publication.
     for outcome in outcomes {
@@ -149,7 +237,7 @@ pub(crate) fn can_expand_cell(
 /// Applies virtual-loss damping and deterministic tie diversification.
 pub(crate) fn adjust_score(
     config: &FrontierConfig,
-    concurrency: Option<&CellConcurrency>,
+    concurrency: Option<&impl crate::solver::arena::concurrency::CounterRead>,
     i: usize,
     j: usize,
     score: f64,

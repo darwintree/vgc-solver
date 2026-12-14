@@ -9,7 +9,7 @@
 //!   and notifying subscribers, guaranteeing zero missed wakeups.
 
 use crate::solver::pp_domain::{CanonicalPpDomain, PpDomainId, PpVector};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use smallvec::SmallVec;
@@ -100,6 +100,8 @@ pub(crate) struct JointGroup {
     pub upper_corners_meta: CornerAtomics,
     watcher_count: Budget<MAX_JOINT_LAZY_WATCHERS>,
     lazy_only: AtomicBool,
+    sweep_backoff: AtomicU32,
+    sweeping: AtomicBool,
 }
 
 impl JointGroup {
@@ -129,6 +131,8 @@ impl JointGroup {
             upper_corners_meta: CornerAtomics::new(Side::Upper),
             watcher_count: Budget::default(),
             lazy_only: AtomicBool::new(lazy_only),
+            sweep_backoff: AtomicU32::new(0),
+            sweeping: AtomicBool::new(false),
         }
     }
 }
@@ -382,8 +386,9 @@ impl JointShardStore {
         }
         let Some(group) = self.admit_watcher(sig).or_else(|| {
             let group = self.get_group(sig)?;
-            let removed = group.sweep_stale(arena);
-            group.release_watchers(&self.lazy_watchers, removed);
+            if group.try_sweep_stale(arena, &self.lazy_watchers) == 0 {
+                return None;
+            }
             self.admit_watcher(sig)
         }) else {
             return false;

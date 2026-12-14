@@ -43,8 +43,7 @@ fn node_with_matrix(arena: &ChunkedArena, m: usize, n: usize, tag: u16) -> NodeI
 
 fn set_cell(matrix: &mut NodeMatrix, i: usize, j: usize, lo: f64, hi: f64) {
     let idx = matrix.idx(i, j);
-    matrix.lower_matrix[idx] = lo;
-    matrix.upper_matrix[idx] = hi;
+    matrix.set_test_bounds(idx, [lo, hi]);
 }
 
 #[test]
@@ -127,7 +126,7 @@ fn small_pure_descendant_under_mixed_auto_root_uses_security_with_root_direction
             node: child,
             i: 0,
             j: 1,
-            group_id: None,
+            group_id: Some(1),
         })
     );
 }
@@ -249,7 +248,7 @@ fn cycle_cell_is_skipped_in_favor_of_non_cycle_sibling() {
             node: child,
             i: 0,
             j: 1,
-            group_id: None,
+            group_id: Some(0),
         })
     );
 }

@@ -18,7 +18,7 @@ pub(crate) struct Prior {
     /// Greedy continuations undervalue switching when both teams can pivot.
     /// In those positions only use the prior to order individual cells.
     pub guide_axes: bool,
-    pub cells: Vec<f32>,
+    pub cells: Vec<f64>,
 }
 
 impl Prior {

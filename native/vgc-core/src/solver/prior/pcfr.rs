@@ -46,7 +46,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 }
 
 pub(super) fn solve(
-    data: &[f32],
+    data: &[f64],
     m: usize,
     n: usize,
     deadline: Instant,
@@ -60,8 +60,8 @@ pub(super) fn solve(
         for (i, values) in data.chunks_exact(n).enumerate() {
             let mut ev = 0.;
             for ((&v, &p), u) in values.iter().zip(&col.strategy).zip(&mut col.utility) {
-                ev += v as f64 * p;
-                *u -= v as f64 * row.strategy[i];
+                ev += v * p;
+                *u -= v * row.strategy[i];
             }
             row.utility[i] = ev;
         }
@@ -74,11 +74,7 @@ pub(super) fn solve(
         *x /= total;
     }
     for (i, values) in data.chunks_exact(n).enumerate() {
-        row.utility[i] = values
-            .iter()
-            .zip(&col.average)
-            .map(|(&v, p)| v as f64 * p)
-            .sum();
+        row.utility[i] = values.iter().zip(&col.average).map(|(&v, p)| v * p).sum();
     }
     let value = dot(&row.utility, &row.average).clamp(-1., 1.);
     Some((row.average, col.average, value))

@@ -48,6 +48,7 @@ pub struct MemoryReport {
     pub arena_node_signatures: usize,
     pub arena_node_parents: usize,
     pub arena_actions_and_meta: usize,
+    /// Coordinate and atomic storage, including sparse directories and allocated pages.
     pub matrix_dense_arrays: usize,
     pub matrix_axes_and_solutions: usize,
     pub matrix_groups_and_outcomes: usize,
@@ -194,7 +195,7 @@ impl MemoryReport {
         self.counts.initialized_matrix_nodes += 1;
         self.counts.total_matrix_coords += matrix.m * matrix.n;
         self.counts.total_equiv_groups += matrix.groups.len();
-        self.matrix_dense_arrays += matrix.dense_bytes();
+        self.matrix_dense_arrays += matrix.cells.heap_bytes();
         self.matrix_axes_and_solutions += matrix.axis_bytes();
         self.matrix_groups_and_outcomes += vec_bytes(&matrix.groups)
             + vec_bytes(&matrix.populated_coords)

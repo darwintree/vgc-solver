@@ -230,13 +230,22 @@ pub(super) fn compute_cell_bounds(
 
     let next_lower = clamp_bound(lower);
     let next_upper = clamp_bound(upper);
-    if next_lower > group.lower || next_upper < group.upper {
+    let cost_invalidated = group.pp_cost.is_none();
+    if cost_invalidated || next_lower > group.lower || next_upper < group.upper {
         if node.roster.is_none() {
             proofs = [Requirements::BLOCKED; 2];
+            if cost_invalidated {
+                group.pp_proofs = [Requirements::BLOCKED; 2];
+            }
         } else {
             let cost = *group
                 .pp_cost
                 .get_or_insert_with(|| cell_debit(solver, node, &group.coords));
+            if cost_invalidated {
+                for existing in &mut group.pp_proofs {
+                    existing.charge(&cost);
+                }
+            }
             for proof in &mut proofs {
                 proof.charge(&cost);
             }

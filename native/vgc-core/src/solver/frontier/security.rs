@@ -11,10 +11,10 @@ use crate::solver::arena::{
 };
 
 use super::joint;
-use super::scan::{
-    adjust_score, can_expand_cell, cell_bounds, is_unexpanded, tie_break, tie_prefers,
-};
+use super::scan::{adjust_score, is_unexpanded, tie_break, tie_prefers, with_scan, Scan};
 use super::{Candidate, FrontierConfig, FrontierScratch, SelectionPolicy};
+use crate::solver::arena::concurrency::CounterRead;
+use crate::solver::arena::storage::CellRead;
 
 /// A mixed solution on a partially revealed matrix can concentrate every
 /// worker on one reply. While just one endpoint is flat, or while the interval
@@ -235,6 +235,16 @@ impl<'a> Axis<'a> {
     }
 
     fn alternative(&self, chosen: usize, width: f64) -> Option<usize> {
+        with_scan!(self.matrix, |scan| self
+            .alternative_in(&scan, chosen, width))
+    }
+
+    fn alternative_in(
+        &self,
+        scan: &Scan<impl CellRead>,
+        chosen: usize,
+        width: f64,
+    ) -> Option<usize> {
         let mut best = None;
         for a in 0..self.floor.len() {
             let opt = self.signed(self.optimistic[a]);
@@ -259,7 +269,7 @@ impl<'a> Axis<'a> {
                 || (0..self.responses)
                     .filter(|&b| {
                         let (i, j) = self.coords(a, b);
-                        let (lo, hi) = cell_bounds(self.matrix, i, j);
+                        let (lo, hi) = scan.bounds(i, j);
                         (if self.lower { lo } else { -hi }) > self.incumbent + TIE
                     })
                     .nth(required - 1)
@@ -280,6 +290,21 @@ impl<'a> Axis<'a> {
         width: f64,
         path: &FxHashSet<NodeId>,
     ) -> Option<Candidate> {
+        with_scan!(self.matrix, conc, |scan, conc| self
+            .response_in(&scan, arena, config, conc, axis, width, path))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn response_in(
+        &self,
+        scan: &Scan<impl CellRead>,
+        arena: &ChunkedArena,
+        config: &FrontierConfig,
+        conc: Option<&impl CounterRead>,
+        axis: usize,
+        width: f64,
+        path: &FxHashSet<NodeId>,
+    ) -> Option<Candidate> {
         let matrix = self.matrix;
         let eps = if self.large { 1e-7 } else { TIE };
         let close_line = self.target - width.max(TIE);
@@ -290,11 +315,11 @@ impl<'a> Axis<'a> {
         let mut best_danger = f64::NEG_INFINITY;
         for b in 0..self.responses {
             let (i, j) = self.coords(axis, b);
-            let (lo, hi) = cell_bounds(matrix, i, j);
+            let (lo, hi) = scan.bounds(i, j);
             let gap = hi - lo;
             let endpoint = if self.lower { lo } else { -hi };
             // Endpoint and nonzero gap are cheap O(1) filters. Check the full
-            // ranking before walking outcome boxes in `can_expand_cell`.
+            // ranking before walking outcome boxes in `has_live_leaf`.
             if gap <= config.min_gap || endpoint - best_endpoint > eps {
                 continue;
             }
@@ -321,9 +346,9 @@ impl<'a> Axis<'a> {
             let round = if self.large
                 && lo <= DEFAULT_LOWER + EPSILON
                 && hi >= DEFAULT_UPPER - EPSILON
-                && !is_unexpanded(matrix, i, j)
+                && !scan.is_unexpanded(i, j)
             {
-                matrix.group_id(i, j).map_or(0, |gid| {
+                scan.group_id(i, j).map_or(0, |gid| {
                     matrix.group(gid).probes.load(Ordering::Relaxed) >> 4
                 })
             } else {
@@ -376,9 +401,9 @@ impl<'a> Axis<'a> {
                     };
                 }
                 if let Some(p) = self.prior {
-                    if is_unexpanded(matrix, i, j) && is_unexpanded(matrix, prev.i, prev.j) {
+                    if scan.is_unexpanded(i, j) && scan.is_unexpanded(prev.i, prev.j) {
                         let urgency = |i, j| {
-                            let estimate = self.signed(p.cells[matrix.idx(i, j)] as f64);
+                            let estimate = self.signed(p.cells[matrix.idx(i, j)]);
                             if estimate < self.signed(p.value) - 0.1 {
                                 2. - estimate
                             } else {
@@ -399,7 +424,7 @@ impl<'a> Axis<'a> {
                     (prev.score, tie_break(config, prev.i, prev.j)),
                 )
             });
-            if better && can_expand_cell(arena, matrix, i, j, path, config.min_gap) {
+            if better && scan.has_live_leaf(arena, i, j, path, config.min_gap) {
                 best = Some(Candidate { i, j, score, gap });
                 best_endpoint = eff_endpoint;
                 best_round = round;

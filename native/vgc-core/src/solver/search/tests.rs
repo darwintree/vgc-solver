@@ -493,3 +493,4 @@ mod certificates;
 mod lazy;
 mod switches;
 mod probability;
+mod sparse;

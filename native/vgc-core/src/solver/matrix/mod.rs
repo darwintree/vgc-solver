@@ -41,8 +41,8 @@ pub struct FastSolveHints<'a> {
     pub prev_p2_support: Option<&'a [(usize, f64)]>,
     pub row_mins: Option<&'a [f64]>,
     pub col_maxs: Option<&'a [f64]>,
-    pub row_prior: Option<&'a [f32]>,
-    pub col_prior: Option<&'a [f32]>,
+    pub row_prior: Option<&'a [f64]>,
+    pub col_prior: Option<&'a [f64]>,
 }
 
 #[derive(Default)]

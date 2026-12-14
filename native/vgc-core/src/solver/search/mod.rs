@@ -332,8 +332,8 @@ impl SharedSolver {
         let (mut lower_matrix, mut upper_matrix) = (Vec::new(), Vec::new());
         if let Some(lock) = node.matrix.get() {
             let matrix = lock.read().unwrap_or_else(|e| e.into_inner());
-            lower_matrix = matrix.lower_matrix.clone();
-            upper_matrix = matrix.upper_matrix.clone();
+            lower_matrix = matrix.cells.dense().lower_matrix.clone();
+            upper_matrix = matrix.cells.dense().upper_matrix.clone();
             lower_solution = matrix.lower_solution.clone();
             upper_solution = matrix.upper_solution.clone();
         }

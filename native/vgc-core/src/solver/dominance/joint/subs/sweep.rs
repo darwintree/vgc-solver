@@ -2,8 +2,26 @@
 //! Matrix locks never overlap a subscriber, witness or shard lock.
 use super::*;
 use crate::solver::arena::CellGroupId;
-use crate::solver::dominance::{apply::outcome_index, joint::JointGroup};
+use crate::solver::dominance::{
+    apply::outcome_index,
+    joint::{
+        budget::{Budget, LIVE_WATCHERS},
+        JointGroup,
+    },
+};
 use rustc_hash::FxHashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const MIN_BACKOFF_SCAN: usize = 32;
+const MAX_EMPTY_SWEEP_BACKOFF: u32 = 16_384;
+
+struct SweepGuard<'a>(&'a AtomicBool);
+
+impl Drop for SweepGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Target(NodeId, CellGroupId, u32, u8);
@@ -56,7 +74,46 @@ fn prune<H>(
 }
 
 impl JointGroup {
-    pub(in crate::solver::dominance::joint) fn sweep_stale(&self, arena: &ChunkedArena) -> usize {
+    pub(in crate::solver::dominance::joint) fn try_sweep_stale(
+        &self,
+        arena: &ChunkedArena,
+        global: &Budget<LIVE_WATCHERS>,
+    ) -> usize {
+        let mut cur = self.sweep_backoff.load(Ordering::Relaxed);
+        while cur > 0 {
+            match self.sweep_backoff.compare_exchange_weak(
+                cur,
+                cur - 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return 0,
+                Err(next) => cur = next,
+            }
+        }
+        if self
+            .sweeping
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return 0;
+        }
+        let _guard = SweepGuard(&self.sweeping);
+        if self.sweep_backoff.load(Ordering::Relaxed) > 0 {
+            return 0;
+        }
+        let (scanned, removed) = self.sweep_stale(arena);
+        if removed == 0 && scanned >= MIN_BACKOFF_SCAN {
+            let backoff = (scanned.saturating_mul(4))
+                .min(MAX_EMPTY_SWEEP_BACKOFF as usize) as u32;
+            self.sweep_backoff.store(backoff, Ordering::Relaxed);
+        }
+        drop(_guard);
+        self.release_watchers(global, removed);
+        removed
+    }
+
+    fn sweep_stale(&self, arena: &ChunkedArena) -> (usize, usize) {
         let mut targets = Vec::new();
         {
             let list = self.concrete.lock().unwrap_or_else(|e| e.into_inner());
@@ -70,9 +127,10 @@ impl JointGroup {
             let list = lock.lock().unwrap_or_else(|e| e.into_inner());
             targets.extend(list.cold.iter().map(Target::of));
         }
+        let scanned = targets.len();
         let stale: FxHashSet<_> = targets.into_iter().filter(|t| !t.live(arena)).collect();
         if stale.is_empty() {
-            return 0;
+            return (scanned, 0);
         }
         let mut removed = 0;
         {
@@ -95,6 +153,6 @@ impl JointGroup {
                 removed += n;
             }
         }
-        removed
+        (scanned, removed)
     }
 }

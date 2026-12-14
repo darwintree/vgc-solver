@@ -10,7 +10,7 @@ use crate::context::{
 use crate::state::{FieldState, PersistentState, PokemonState, SideAction, SideState, SlotAction};
 
 pub(crate) use crate::engine::ActionObservation;
-pub(crate) use crate::solver::arena::cell::{
+pub(crate) use crate::solver::arena::{
     CellConcurrency, NodeMatrix, CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
 };
 pub(crate) use crate::solver::arena::node::{ChunkedArena, ShardedTT};

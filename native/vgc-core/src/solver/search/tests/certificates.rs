@@ -544,8 +544,12 @@ fn root_strategies_secure_their_respective_endpoints() {
     {
         let mut matrix = lock.write().unwrap();
         assert_eq!((matrix.m, matrix.n), (2, 2));
-        matrix.lower_matrix = vec![0., 0., -0.99, -0.1];
-        matrix.upper_matrix = vec![0., 0., 1., 0.7];
+        for (idx, bounds) in [[0., 0.], [0., 0.], [-0.99, 1.], [-0.1, 0.7]]
+            .into_iter()
+            .enumerate()
+        {
+            matrix.cells.publish(idx, bounds);
+        }
     }
     let result = solver.build_result(0., 0.);
     assert_eq!(result.p1_strategy, [1., 0.]);
@@ -554,8 +558,7 @@ fn root_strategies_secure_their_respective_endpoints() {
     // Exercise LP validation failure on both sides.
     {
         let mut matrix = lock.write().unwrap();
-        matrix.lower_matrix[0] = f64::NAN;
-        matrix.upper_matrix[0] = f64::NAN;
+        matrix.cells.publish(0, [f64::NAN; 2]);
     }
     let result = solver.build_result(0., 0.);
     assert_eq!(result.p1_strategy, [0.5, 0.5]);

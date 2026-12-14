@@ -8,8 +8,10 @@ use crate::solver::arena::{
 };
 use crate::solver::matrix::MatrixSolution;
 
-use super::scan::{adjust_score, can_expand_cell, cell_bounds, is_unexpanded, tie_break};
+use super::scan::{adjust_score, tie_break, with_scan, Scan};
 use super::{Candidate, FrontierConfig, FrontierScratch};
+use crate::solver::arena::concurrency::CounterRead;
+use crate::solver::arena::storage::CellRead;
 
 // Keep the positive entries in axis order. Only the scheduling heuristic
 // uses this cutoff; the LP certificate still sees every positive weight.
@@ -73,11 +75,12 @@ fn prefers(
     tie_break(config, i, j) > tie_break(config, prev.i, prev.j)
 }
 
-fn strategy_sides(config: &FrontierConfig, matrix: &NodeMatrix) -> (bool, bool) {
+fn strategy_sides(config: &FrontierConfig, scan: &Scan<impl CellRead>) -> (bool, bool) {
+    let matrix = scan.matrix;
     let m = matrix.m;
     let n = matrix.n;
     let is_large = m * n > 25;
-    let clean = matrix.flat_synced && matrix.dirty_groups.is_empty() && !matrix.full_refresh_needed;
+    let clean = scan.clean;
     let upper_val = matrix
         .upper_solution
         .as_ref()
@@ -106,11 +109,7 @@ fn strategy_sides(config: &FrontierConfig, matrix: &NodeMatrix) -> (bool, bool) 
                 let mut ev = 0.0;
                 for &(i, w) in active {
                     if w > 1e-15 {
-                        let hi = if clean {
-                            matrix.upper_matrix[i * n + j]
-                        } else {
-                            cell_bounds(matrix, i, j).1
-                        };
+                        let hi = scan.bounds(i, j).1;
                         ev += w * hi;
                     }
                 }
@@ -141,14 +140,9 @@ fn strategy_sides(config: &FrontierConfig, matrix: &NodeMatrix) -> (bool, bool) 
             let mut max_ev = f64::NEG_INFINITY;
             for i in 0..m {
                 let mut ev = 0.0;
-                let row_off = i * n;
                 for &(j, w) in active {
                     if w > 1e-15 {
-                        let lo = if clean {
-                            matrix.lower_matrix[row_off + j]
-                        } else {
-                            cell_bounds(matrix, i, j).0
-                        };
+                        let lo = scan.bounds(i, j).0;
                         ev += lo * w;
                     }
                 }
@@ -181,7 +175,7 @@ pub(crate) fn node_strategies<'a>(
             scratch.col_strategy.as_deref(),
         );
     }
-    let (use_lower_p1, use_upper_p2) = strategy_sides(config, matrix);
+    let (use_lower_p1, use_upper_p2) = with_scan!(matrix, |scan| strategy_sides(config, &scan));
     let row = if use_lower_p1 {
         matrix.lower_solution.as_ref().map(|s| s.p1.as_slice())
     } else {
@@ -212,16 +206,15 @@ pub(crate) fn choose(
     // cells are populated and the next action must descend.
     let active = active_pairs(config, matrix, scratch);
     let active_slices = [active[0].as_slice(), active[1].as_slice()];
-    if let Some(found) = unexpanded(config, matrix, m * n > 25, conc, &active_slices) {
-        return Some(found);
-    }
     let path = &scratch.child_scratch.path;
-    if let Some(found) = choose_support(arena, config, matrix, conc, &active_slices, path) {
-        if found.score > EPSILON {
-            return Some(found);
-        }
-    }
-    widest_gap(arena, config, matrix, conc, path)
+    with_scan!(matrix, conc, |scan, conc| {
+        unexpanded(config, &scan, m * n > 25, conc, &active_slices)
+            .or_else(|| {
+                choose_support(arena, config, &scan, conc, &active_slices, path)
+                    .filter(|found| found.score > EPSILON)
+            })
+            .or_else(|| widest_gap(arena, config, &scan, conc, path))
+    })
 }
 
 fn active_pairs<'a>(
@@ -243,7 +236,7 @@ fn active_pairs<'a>(
                 .unwrap_or(SupportRef::Borrowed(&[])),
         ];
     }
-    let (use_lower_p1, use_upper_p2) = strategy_sides(config, matrix);
+    let (use_lower_p1, use_upper_p2) = with_scan!(matrix, |scan| strategy_sides(config, &scan));
     let row = if use_lower_p1 {
         cached_or_scan(
             matrix.lower_solution.as_ref(),
@@ -280,11 +273,12 @@ fn active_pairs<'a>(
 fn choose_support(
     arena: &ChunkedArena,
     config: &FrontierConfig,
-    matrix: &NodeMatrix,
-    conc: Option<&CellConcurrency>,
+    scan: &Scan<impl CellRead>,
+    conc: Option<&impl CounterRead>,
     &[rows, cols]: &[&[(usize, f64)]; 2],
     path: &FxHashSet<NodeId>,
 ) -> Option<Candidate> {
+    let matrix = scan.matrix;
     let mut best: Option<Candidate> = None;
     for &(i, rw) in rows {
         if rw <= 1e-15 {
@@ -294,7 +288,7 @@ fn choose_support(
             if cw <= 1e-15 {
                 continue;
             }
-            let (lo, hi) = cell_bounds(matrix, i, j);
+            let (lo, hi) = scan.bounds(i, j);
             let gap = hi - lo;
             if gap <= config.min_gap {
                 continue;
@@ -310,7 +304,7 @@ fn choose_support(
                                     && prefers(matrix, config, i, j, *b))))
                 }
             };
-            if better && can_expand_cell(arena, matrix, i, j, path, config.min_gap) {
+            if better && scan.has_live_leaf(arena, i, j, path, config.min_gap) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }
@@ -328,29 +322,36 @@ pub(crate) fn choose_unexpanded(
 ) -> Option<Candidate> {
     let active = active_pairs(config, matrix, scratch);
     let active_slices = [active[0].as_slice(), active[1].as_slice()];
-    unexpanded(config, matrix, require_support, conc, &active_slices)
+    with_scan!(matrix, conc, |scan, conc| unexpanded(
+        config,
+        &scan,
+        require_support,
+        conc,
+        &active_slices
+    ))
 }
 
 fn unexpanded(
     config: &FrontierConfig,
-    matrix: &NodeMatrix,
+    scan: &Scan<impl CellRead>,
     require_support: bool,
-    conc: Option<&CellConcurrency>,
+    conc: Option<&impl CounterRead>,
     active: &[&[(usize, f64)]; 2],
 ) -> Option<Candidate> {
+    let matrix = scan.matrix;
     let m = matrix.m;
     let n = matrix.n;
-    let supported = choose_unexpanded_support(config, conc, matrix, active);
+    let supported = choose_unexpanded_support(config, conc, scan, active);
     if require_support || supported.is_some_and(|c| c.score > EPSILON) {
         return supported;
     }
     let mut best: Option<Candidate> = None;
     for i in 0..m {
         for j in 0..n {
-            if !is_unexpanded(matrix, i, j) {
+            if !scan.is_unexpanded(i, j) {
                 continue;
             }
-            let (lo, hi) = cell_bounds(matrix, i, j);
+            let (lo, hi) = scan.bounds(i, j);
             let gap = hi - lo;
             if gap <= config.min_gap {
                 continue;
@@ -372,10 +373,11 @@ fn unexpanded(
 
 fn choose_unexpanded_support(
     config: &FrontierConfig,
-    conc: Option<&CellConcurrency>,
-    matrix: &NodeMatrix,
+    conc: Option<&impl CounterRead>,
+    scan: &Scan<impl CellRead>,
     &[rows, cols]: &[&[(usize, f64)]; 2],
 ) -> Option<Candidate> {
+    let matrix = scan.matrix;
     let mut best: Option<Candidate> = None;
     for &(i, rw) in rows {
         if rw <= 1e-15 {
@@ -385,10 +387,10 @@ fn choose_unexpanded_support(
             if cw <= 1e-15 {
                 continue;
             }
-            if !is_unexpanded(matrix, i, j) {
+            if !scan.is_unexpanded(i, j) {
                 continue;
             }
-            let (lo, hi) = cell_bounds(matrix, i, j);
+            let (lo, hi) = scan.bounds(i, j);
             let gap = hi - lo;
             if gap <= config.min_gap {
                 continue;
@@ -409,17 +411,18 @@ fn choose_unexpanded_support(
 }
 
 /// Best-first fallback on raw cell gap, used when support scores vanish.
-pub(crate) fn widest_gap(
+fn widest_gap(
     arena: &ChunkedArena,
     config: &FrontierConfig,
-    matrix: &NodeMatrix,
-    conc: Option<&CellConcurrency>,
+    scan: &Scan<impl CellRead>,
+    conc: Option<&impl CounterRead>,
     path: &FxHashSet<NodeId>,
 ) -> Option<Candidate> {
+    let matrix = scan.matrix;
     let mut best: Option<Candidate> = None;
     for i in 0..matrix.m {
         for j in 0..matrix.n {
-            let (lo, hi) = cell_bounds(matrix, i, j);
+            let (lo, hi) = scan.bounds(i, j);
             let gap = hi - lo;
             if gap <= config.min_gap {
                 continue;
@@ -432,7 +435,7 @@ pub(crate) fn widest_gap(
                         || ((score - b.score).abs() <= EPSILON && prefers(matrix, config, i, j, *b))
                 }
             };
-            if better && can_expand_cell(arena, matrix, i, j, path, config.min_gap) {
+            if better && scan.has_live_leaf(arena, i, j, path, config.min_gap) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }

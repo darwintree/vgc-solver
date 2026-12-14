@@ -42,7 +42,7 @@ fn root_with_actions(arena: &ChunkedArena, m: usize, n: usize, initialized: bool
         .set((0..n).map(|_| crate::state::SideAction::new()).collect());
     if initialized {
         node.publish_initialized();
-        let matrix = NodeMatrix::new(m, n);
+        let matrix = NodeMatrix::for_node(m, n, true);
         let _ = node.matrix.set(std::sync::RwLock::new(matrix));
     }
     id
@@ -64,8 +64,7 @@ fn uninitialized_root_requests_initialize() {
 
 fn set_cell(matrix: &mut NodeMatrix, i: usize, j: usize, lower: f64, upper: f64) {
     let idx = matrix.idx(i, j);
-    matrix.lower_matrix[idx] = lower;
-    matrix.upper_matrix[idx] = upper;
+    matrix.set_test_bounds(idx, [lower, upper]);
 }
 
 #[test]
@@ -631,6 +630,6 @@ fn prior_orders_security_replies_rotates_and_breaks_joint_ties() {
     assert_eq!(choose(SelectionPolicy::Security), (3, 4));
     assert_eq!(choose(SelectionPolicy::Joint), (2, 4));
     let matrix = node.matrix.get().unwrap().read().unwrap();
-    assert_eq!(matrix.lower_matrix, vec![-1.; 36]);
-    assert_eq!(matrix.upper_matrix, vec![1.; 36]);
+    assert_eq!(matrix.cells.dense().lower_matrix, vec![-1.; 36]);
+    assert_eq!(matrix.cells.dense().upper_matrix, vec![1.; 36]);
 }

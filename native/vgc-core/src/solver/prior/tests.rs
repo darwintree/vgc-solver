@@ -25,7 +25,7 @@ fn predictive_regret_finds_asymmetric_mixture_and_respects_deadline() {
 
 #[test]
 fn adaptive_selection_picks_best_unused_and_preserves_anchors_in_top_candidates() {
-    let scores = [0.1f32, 0.9, -0.4, 0.7, 0.9];
+    let scores = [0.1f64, 0.9, -0.4, 0.7, 0.9];
     let mut used = [true, false, false, false, false];
     let best_max = rollout::pick_best_unused(&scores, &used, true);
     assert_eq!(best_max, Some(1));

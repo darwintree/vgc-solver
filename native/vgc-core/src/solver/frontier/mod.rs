@@ -22,6 +22,8 @@ use crate::solver::child::ChildSelectScratch;
 use crate::solver::signatures::SplitTarget;
 
 pub use policy::selection_policy_for_root;
+#[cfg(test)]
+pub(crate) use policy::refresh_axis_stats;
 
 /// Frontier family requested by the solver options or inferred at the root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

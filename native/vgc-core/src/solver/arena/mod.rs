@@ -5,9 +5,11 @@
 //! src/bounded/types.ts and src/bounded-solver.ts.
 
 pub mod cell;
+pub(crate) mod concurrency;
 pub mod node;
 pub mod pp_cache;
 pub mod seqlock;
+pub(crate) mod storage;
 
 #[cfg(test)]
 mod tests;
@@ -93,9 +95,9 @@ pub struct NodeId(pub u32);
 /// Index of an equivalence class within a node matrix groups vector.
 pub type CellGroupId = u32;
 
-pub use cell::{
-    BoundedOutcome, CellConcurrency, CellCoord, CellEquivClass, InFlightGuard, NodeMatrix,
-    SparseSupport, CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
+pub use cell::{BoundedOutcome, CellCoord, CellEquivClass, NodeMatrix, SparseSupport};
+pub use concurrency::{
+    CellConcurrency, InFlightGuard, CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
 };
 pub use node::{ChunkedArena, ParentLink, ParentLinks, SearchNode, ShardedTT};
 pub use pp_cache::{PpDelta, PpTemplateCache, PpTemplateEntry, PpTemplateKey, PpTemplateOutcome};

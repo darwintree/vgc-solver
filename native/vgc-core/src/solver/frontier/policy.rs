@@ -289,50 +289,58 @@ pub(crate) fn refresh_axis_stats(matrix: &mut NodeMatrix) {
     if m == 0 || n == 0 {
         return;
     }
-    for j in 0..n {
-        matrix.col_ceil[j] = f64::NEG_INFINITY;
-        matrix.col_opt_ceil[j] = f64::NEG_INFINITY;
-        matrix.col_upper_sum[j] = 0.0;
-        matrix.col_blockers[j] = 0;
+    // Count only absent coordinates first. Even a populated coordinate
+    // can still pin either endpoint, including a fully unknown publication.
+    matrix.row_blockers.fill(n);
+    matrix.col_blockers.fill(m);
+    for &(i, j, _) in &matrix.populated_coords {
+        matrix.row_blockers[i as usize] -= 1;
+        matrix.col_blockers[j as usize] -= 1;
     }
-    let mut best_row = f64::NEG_INFINITY;
-    for i in 0..m {
-        let mut rf = f64::INFINITY;
-        let mut rof = f64::INFINITY;
-        let mut rls = 0.0;
-        matrix.row_blockers[i] = 0;
-        for j in 0..n {
-            let idx = matrix.idx(i, j);
-            let lo = matrix.lower_matrix[idx];
-            let hi = matrix.upper_matrix[idx];
-            rf = rf.min(lo);
-            rof = rof.min(hi);
-            rls += lo;
-            matrix.row_blockers[i] += usize::from(lo <= DEFAULT_LOWER + FRONTIER_TIE_EPSILON);
-            matrix.col_blockers[j] += usize::from(hi >= DEFAULT_UPPER - FRONTIER_TIE_EPSILON);
+    for (floor, &missing) in matrix.row_floor.iter_mut().zip(&matrix.row_blockers) {
+        *floor = if missing > 0 {
+            DEFAULT_LOWER
+        } else {
+            DEFAULT_UPPER
+        };
+    }
+    for (ceil, &missing) in matrix.col_ceil.iter_mut().zip(&matrix.col_blockers) {
+        *ceil = if missing > 0 {
+            DEFAULT_UPPER
+        } else {
+            DEFAULT_LOWER
+        };
+    }
+    matrix.row_opt_floor.fill(DEFAULT_UPPER);
+    matrix.col_opt_ceil.fill(DEFAULT_LOWER);
+    matrix.row_lower_sum.fill(-(n as f64));
+    matrix.col_upper_sum.fill(m as f64);
+    matrix
+        .cells
+        .for_each_synced(&matrix.populated_coords, n, |i, j, [lo, hi]| {
+            matrix.row_floor[i] = matrix.row_floor[i].min(lo);
+            matrix.row_opt_floor[i] = matrix.row_opt_floor[i].min(hi);
             matrix.col_ceil[j] = matrix.col_ceil[j].max(hi);
             matrix.col_opt_ceil[j] = matrix.col_opt_ceil[j].max(lo);
-            matrix.col_upper_sum[j] += hi;
-        }
-        matrix.row_floor[i] = rf;
-        matrix.row_opt_floor[i] = rof;
-        matrix.row_lower_sum[i] = rls;
-        best_row = best_row.max(rf);
-    }
-    let mut best_col = f64::INFINITY;
-    for j in 0..n {
-        best_col = best_col.min(matrix.col_ceil[j]);
-    }
-    matrix.best_pure_row_floor = best_row;
-    matrix.best_pure_col_ceil = best_col;
+            matrix.row_lower_sum[i] += lo - DEFAULT_LOWER;
+            matrix.col_upper_sum[j] += hi - DEFAULT_UPPER;
+            matrix.row_blockers[i] += usize::from(lo <= DEFAULT_LOWER + FRONTIER_TIE_EPSILON);
+            matrix.col_blockers[j] += usize::from(hi >= DEFAULT_UPPER - FRONTIER_TIE_EPSILON);
+        });
+    matrix.best_pure_row_floor = matrix
+        .row_floor
+        .iter()
+        .copied()
+        .fold(DEFAULT_LOWER, f64::max);
+    matrix.best_pure_col_ceil = matrix
+        .col_ceil
+        .iter()
+        .copied()
+        .fold(DEFAULT_UPPER, f64::min);
 }
 
 /// Adapt only this large child. Small descendants inherit the root direction.
-pub(crate) fn local_direction(
-    matrix: &NodeMatrix,
-    bound: BoundSnapshot,
-    inherited: bool,
-) -> bool {
+pub(crate) fn local_direction(matrix: &NodeMatrix, bound: BoundSnapshot, inherited: bool) -> bool {
     let turn = matrix
         .local_visit_turn
         .fetch_add(1, Ordering::Relaxed)

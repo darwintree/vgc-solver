@@ -11,9 +11,10 @@ use crate::solver::signatures::SplitTarget;
 
 use super::joint;
 use super::policy::{choose_direction, refresh_axis_stats};
-use super::scan::{box_live_gap, can_expand_cell, cell_bounds, is_unexpanded};
+use super::scan::{box_live_gap, can_expand_cell, cell_bounds, is_unexpanded, with_scan, Scan};
 use super::security;
 use super::{Candidate, FrontierAction, FrontierConfig, FrontierScratch, Next, SelectionPolicy};
+use crate::solver::arena::storage::CellRead;
 
 #[derive(Default)]
 pub(super) struct Proof {
@@ -37,9 +38,10 @@ pub(super) fn plan_node(
 ) -> Option<Next> {
     let min_gap = config.min_gap;
     let guard = cur.matrix.get_or_init(|| {
-        std::sync::RwLock::new(NodeMatrix::new(
+        std::sync::RwLock::new(NodeMatrix::for_node(
             cur.actions1.get().map_or(0, |a| a.len()),
             cur.actions2.get().map_or(0, |a| a.len()),
+            cur_id == root_id,
         ))
     });
     let mut matrix = guard.read().unwrap_or_else(|e| e.into_inner());
@@ -198,33 +200,35 @@ pub(super) fn plan_node(
             if scratch.child_scratch.path.len() >= 6 {
                 let row = node_policy == SelectionPolicy::Security && step_lower;
                 let count = if row { matrix.n } else { matrix.m };
-                for k in 0..count {
+                let sibling = with_scan!(&matrix, |scan| (0..count).find_map(|k| {
                     let (i, j) = if row { (cand.i, k) } else { (k, cand.j) };
-                    if is_unexpanded(&matrix, i, j) {
-                        let (lo, hi) = cell_bounds(&matrix, i, j);
-                        if hi - lo > min_gap {
-                            path_out.push((cur_id, i, j));
-                            return Some(Next::Action(FrontierAction::ExpandCell {
-                                node: cur_id,
-                                i,
-                                j,
-                                group_id: matrix.group_id(i, j),
-                            }));
-                        }
+                    if !scan.is_unexpanded(i, j) {
+                        return None;
                     }
+                    let (lo, hi) = scan.bounds(i, j);
+                    (hi - lo > min_gap).then_some((i, j))
+                }));
+                if let Some((i, j)) = sibling {
+                    path_out.push((cur_id, i, j));
+                    return Some(Next::Action(FrontierAction::ExpandCell {
+                        node: cur_id,
+                        i,
+                        j,
+                        group_id: matrix.group_id(i, j),
+                    }));
                 }
             }
         } else {
             let (row_strat, col_strat) = joint::node_strategies(config, &matrix, scratch);
-            if let Some(sibling) = small_matrix_sibling(
-                &matrix,
+            if let Some(sibling) = with_scan!(&matrix, |scan| small_matrix_sibling(
+                &scan,
                 cand,
                 node_policy,
                 step_lower,
                 row_strat,
                 col_strat,
                 min_gap,
-            ) {
+            )) {
                 path_out.push((cur_id, sibling.i, sibling.j));
                 return Some(Next::Action(FrontierAction::ExpandCell {
                     node: cur_id,
@@ -329,7 +333,7 @@ fn local_policy(matrix: &NodeMatrix) -> SelectionPolicy {
 }
 
 fn small_matrix_sibling(
-    matrix: &NodeMatrix,
+    scan: &Scan<impl CellRead>,
     chosen: Candidate,
     policy: SelectionPolicy,
     step_lower: bool,
@@ -337,15 +341,16 @@ fn small_matrix_sibling(
     col_strategy: Option<&[f64]>,
     min_gap: f64,
 ) -> Option<Candidate> {
+    let matrix = scan.matrix;
     let prefer_row = policy == SelectionPolicy::Security && step_lower;
     let mut best: Option<(Candidate, u8, f64)> = None;
     for i in 0..matrix.m {
         let rw = row_strategy.and_then(|s| s.get(i)).copied().unwrap_or(0.0);
         for j in 0..matrix.n {
-            if !is_unexpanded(matrix, i, j) {
+            if !scan.is_unexpanded(i, j) {
                 continue;
             }
-            let (lo, hi) = cell_bounds(matrix, i, j);
+            let (lo, hi) = scan.bounds(i, j);
             let gap = hi - lo;
             if gap <= min_gap {
                 continue;
@@ -396,13 +401,7 @@ pub(crate) fn find_any_frontier(
     path.clear();
     let mut stack = vec![root_id];
     let mut seen: FxHashSet<NodeId> = FxHashSet::default();
-    let mut deferred_split: Option<(
-        NodeId,
-        usize,
-        usize,
-        crate::solver::arena::CellGroupId,
-        usize,
-    )> = None;
+    let mut deferred_split: Option<DeferredSplit> = None;
     while let Some(id) = stack.pop() {
         if !seen.insert(id) {
             continue;
@@ -419,101 +418,23 @@ pub(crate) fn find_any_frontier(
             return Some(FrontierAction::Initialize { node: id });
         }
         let guard = node.matrix.get_or_init(|| {
-            std::sync::RwLock::new(NodeMatrix::new(
+            std::sync::RwLock::new(NodeMatrix::for_node(
                 node.actions1.get().map_or(0, |a| a.len()),
                 node.actions2.get().map_or(0, |a| a.len()),
+                id == root_id,
             ))
         });
         let matrix = guard.read().unwrap_or_else(|e| e.into_inner());
-        for i in 0..matrix.m {
-            for j in 0..matrix.n {
-                let (lo, hi) = cell_bounds(&matrix, i, j);
-                if hi - lo <= min_gap {
-                    continue;
-                }
-                let Some(gid) = matrix.group_id(i, j) else {
-                    path.push((id, i, j));
-                    return Some(FrontierAction::ExpandCell {
-                        node: id,
-                        i,
-                        j,
-                        group_id: None,
-                    });
-                };
-                let group = matrix.group(gid);
-                let Some(outcomes) = group.outcomes.as_ref() else {
-                    path.push((id, i, j));
-                    return Some(FrontierAction::ExpandCell {
-                        node: id,
-                        i,
-                        j,
-                        group_id: Some(gid),
-                    });
-                };
-                for (k, outcome) in outcomes.iter().enumerate() {
-                    if outcome.utility.is_some() {
-                        continue;
-                    }
-                    if outcome.box_data.is_some() {
-                        if box_live_gap(arena, outcome) <= min_gap {
-                            continue;
-                        }
-                        if outcome.has_lazy_corner(true) {
-                            path.push((id, i, j));
-                            return Some(FrontierAction::MaterializeLazy {
-                                node: id,
-                                group_id: gid,
-                                outcome_idx: k,
-                                kind: 1,
-                            });
-                        }
-                        if outcome.has_lazy_corner(false) {
-                            path.push((id, i, j));
-                            return Some(FrontierAction::MaterializeLazy {
-                                node: id,
-                                group_id: gid,
-                                outcome_idx: k,
-                                kind: 2,
-                            });
-                        }
-                        if let Some(child) = outcome.child {
-                            if arena.get(child).bound.read().width() > min_gap {
-                                stack.push(child);
-                            }
-                        }
-                        if let Some(upper) = outcome.upper_child {
-                            if arena.get(upper).bound.read().width() > min_gap {
-                                stack.push(upper);
-                            }
-                        }
-                        if deferred_split.is_none()
-                            && outcome.box_data.as_ref().is_some_and(|b| {
-                                b.tail.is_some() || b.axes.iter().any(|a| a.entries().len() > 1)
-                            })
-                        {
-                            deferred_split = Some((id, i, j, gid, k));
-                        }
-                        continue;
-                    }
-                    if outcome.child.is_none() && outcome.lazy_snapshot.is_some() {
-                        let gap = outcome.lazy_upper.unwrap_or(DEFAULT_UPPER)
-                            - outcome.lazy_lower.unwrap_or(DEFAULT_LOWER);
-                        if gap <= min_gap {
-                            continue;
-                        }
-                        path.push((id, i, j));
-                        return Some(FrontierAction::MaterializeLazy {
-                            node: id,
-                            group_id: gid,
-                            outcome_idx: k,
-                            kind: 0,
-                        });
-                    }
-                    if let Some(child) = outcome.child {
-                        stack.push(child);
-                    }
-                }
-            }
+        if let Some(action) = with_scan!(&matrix, |scan| scan_node(
+            &scan,
+            arena,
+            id,
+            min_gap,
+            path,
+            &mut stack,
+            &mut deferred_split
+        )) {
+            return Some(action);
         }
     }
     if let Some((id, i, j, gid, k)) = deferred_split {
@@ -524,6 +445,117 @@ pub(crate) fn find_any_frontier(
             outcome_idx: k,
             target: SplitTarget::Any,
         });
+    }
+    None
+}
+
+type DeferredSplit = (
+    NodeId,
+    usize,
+    usize,
+    crate::solver::arena::CellGroupId,
+    usize,
+);
+
+fn scan_node(
+    scan: &Scan<impl CellRead>,
+    arena: &ChunkedArena,
+    id: NodeId,
+    min_gap: f64,
+    path: &mut Vec<(NodeId, usize, usize)>,
+    stack: &mut Vec<NodeId>,
+    deferred_split: &mut Option<DeferredSplit>,
+) -> Option<FrontierAction> {
+    let matrix = scan.matrix;
+    for i in 0..matrix.m {
+        for j in 0..matrix.n {
+            let (lo, hi) = scan.bounds(i, j);
+            if hi - lo <= min_gap {
+                continue;
+            }
+            let Some(gid) = scan.group_id(i, j) else {
+                path.push((id, i, j));
+                return Some(FrontierAction::ExpandCell {
+                    node: id,
+                    i,
+                    j,
+                    group_id: None,
+                });
+            };
+            let group = matrix.group(gid);
+            let Some(outcomes) = group.outcomes.as_ref() else {
+                path.push((id, i, j));
+                return Some(FrontierAction::ExpandCell {
+                    node: id,
+                    i,
+                    j,
+                    group_id: Some(gid),
+                });
+            };
+            for (k, outcome) in outcomes.iter().enumerate() {
+                if outcome.utility.is_some() {
+                    continue;
+                }
+                if outcome.box_data.is_some() {
+                    if box_live_gap(arena, outcome) <= min_gap {
+                        continue;
+                    }
+                    if outcome.has_lazy_corner(true) {
+                        path.push((id, i, j));
+                        return Some(FrontierAction::MaterializeLazy {
+                            node: id,
+                            group_id: gid,
+                            outcome_idx: k,
+                            kind: 1,
+                        });
+                    }
+                    if outcome.has_lazy_corner(false) {
+                        path.push((id, i, j));
+                        return Some(FrontierAction::MaterializeLazy {
+                            node: id,
+                            group_id: gid,
+                            outcome_idx: k,
+                            kind: 2,
+                        });
+                    }
+                    if let Some(child) = outcome.child {
+                        if arena.get(child).bound.read().width() > min_gap {
+                            stack.push(child);
+                        }
+                    }
+                    if let Some(upper) = outcome.upper_child {
+                        if arena.get(upper).bound.read().width() > min_gap {
+                            stack.push(upper);
+                        }
+                    }
+                    if deferred_split.is_none()
+                        && outcome.box_data.as_ref().is_some_and(|b| {
+                            b.tail.is_some() || b.axes.iter().any(|a| a.entries().len() > 1)
+                        })
+                    {
+                        *deferred_split = Some((id, i, j, gid, k));
+                    }
+                    continue;
+                }
+                if outcome.child.is_none() && outcome.lazy_snapshot.is_some() {
+                    let gap = outcome.lazy_upper.unwrap_or(DEFAULT_UPPER)
+                        - outcome.lazy_lower.unwrap_or(DEFAULT_LOWER);
+                    if gap <= min_gap {
+                        continue;
+                    }
+                    path.push((id, i, j));
+                    return Some(FrontierAction::MaterializeLazy {
+                        node: id,
+                        group_id: gid,
+                        outcome_idx: k,
+                        kind: 0,
+                    });
+                }
+                if let Some(child) = outcome.child {
+                    stack.push(child);
+                }
+            }
+        }
     }
     None
 }

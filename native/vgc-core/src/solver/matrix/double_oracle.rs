@@ -25,9 +25,9 @@ pub fn solve_matrix_fast(
         if value > best_row_min + 1e-12 {
             best_row_min = value;
             best_row = i;
-            best_row_priority = row_prior.map_or(0.0, |p| f64::from(p[i]));
+            best_row_priority = row_prior.map_or(0.0, |p| p[i]);
         } else if let Some(prior) = row_prior {
-            let priority = f64::from(prior[i]);
+            let priority = prior[i];
             if (value - best_row_min).abs() <= 1e-12 && priority > best_row_priority + 0.03 {
                 best_row = i;
                 best_row_priority = priority;
@@ -47,9 +47,9 @@ pub fn solve_matrix_fast(
         if value < best_col_max - 1e-12 {
             best_col_max = value;
             best_col = j;
-            best_col_priority = col_prior.map_or(0.0, |p| f64::from(p[j]));
+            best_col_priority = col_prior.map_or(0.0, |p| p[j]);
         } else if let Some(prior) = col_prior {
-            let priority = f64::from(prior[j]);
+            let priority = prior[j];
             if (value - best_col_max).abs() <= 1e-12 && priority < best_col_priority - 0.03 {
                 best_col = j;
                 best_col_priority = priority;
@@ -178,9 +178,9 @@ pub fn solve_matrix_fast(
             if expected > br_row_value + 1e-12 {
                 br_row_value = expected;
                 br_row = i;
-                br_row_priority = row_prior.map_or(0.0, |p| f64::from(p[i]));
+                br_row_priority = row_prior.map_or(0.0, |p| p[i]);
             } else if let Some(prior) = row_prior {
-                let priority = f64::from(prior[i]);
+                let priority = prior[i];
                 if (expected - br_row_value).abs() <= 1e-12 && priority > br_row_priority + 0.03 {
                     br_row = i;
                     br_row_priority = priority;
@@ -206,9 +206,9 @@ pub fn solve_matrix_fast(
             if expected < br_col_value - 1e-12 {
                 br_col_value = expected;
                 br_col = j;
-                br_col_priority = col_prior.map_or(0.0, |p| f64::from(p[j]));
+                br_col_priority = col_prior.map_or(0.0, |p| p[j]);
             } else if let Some(prior) = col_prior {
-                let priority = f64::from(prior[j]);
+                let priority = prior[j];
                 if (expected - br_col_value).abs() <= 1e-12 && priority < br_col_priority - 0.03 {
                     br_col = j;
                     br_col_priority = priority;
