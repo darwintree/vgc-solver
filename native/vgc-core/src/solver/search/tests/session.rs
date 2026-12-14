@@ -2,7 +2,7 @@ use super::certificates::{damage_position, large_position};
 use super::*;
 use crate::solver::arena::{BoundedOutcome, CellEquivClass, NodeId};
 use crate::solver::backup::{backup_from, BackupScratch};
-use crate::solver::search::{ops, BoundedSolveResult, FocusGoal, FocusTarget};
+use crate::solver::search::{ops, BoundedSolveResult, FocusGoal, FocusTarget, SessionOptions};
 use std::sync::atomic::Ordering;
 
 fn nested(old: &BoundedSolveResult, new: &BoundedSolveResult) {
@@ -325,4 +325,240 @@ fn checked_uids_cannot_wrap() {
             .is_err()
     );
     assert_eq!(group.next_outcome_uid, u32::MAX);
+}
+
+#[test]
+fn pair_goals_resume_after_node_and_memory_caps_in_serial_and_parallel() {
+    use FocusGoal::{LowerAtLeast, UpperAtMost};
+    for threads in [1, 8] {
+        for (reverse, goal, satisfied) in [
+            (false, LowerAtLeast(0.99), true),
+            (false, UpperAtMost(0.), false),
+            (true, UpperAtMost(-0.99), true),
+            (true, LowerAtLeast(0.), false),
+        ] {
+            // The faster side always wins in two hits, across all damage rolls.
+            let mut ctx = damage_position();
+            if reverse {
+                ctx.sides.swap(0, 1);
+            }
+            let mut opts = options(10_000, 1e-6);
+            opts.threads = threads;
+            let mut session = SolverSession::new(ctx.clone(), make_state(&ctx), opts.into());
+            let limits = AdvanceOptions {
+                focus: FocusTarget::Pair(0, 0),
+                focus_goal: Some(goal),
+                ..opts.into()
+            };
+            let mut before = session.snapshot().result;
+            for (max_nodes, max_bytes, stop) in [
+                (2, 0, Some("max_nodes")),
+                (10_000, 1, Some("memory_limit")),
+                (10_000, 0, if satisfied { None } else { Some("stalled") }),
+            ] {
+                let next = session
+                    .advance(AdvanceOptions {
+                        max_nodes,
+                        max_bytes,
+                        ..limits
+                    })
+                    .unwrap();
+                nested(&before, &next.result);
+                assert_eq!(next.result.stop_reason.as_deref(), stop);
+                assert_eq!(next.focus_satisfied, stop.is_none());
+                let truth = if reverse { -1. } else { 1. };
+                let result = &next.result;
+                assert!(result.lower_bound <= truth && truth <= result.upper_bound);
+                assert!(
+                    result.payoff_matrix_lower[0] <= truth
+                        && truth <= result.payoff_matrix_upper[0]
+                );
+                assert_eq!(session.snapshot().result, next.result);
+                before = next.result;
+            }
+            let (lo, hi) = (before.payoff_matrix_lower[0], before.payoff_matrix_upper[0]);
+            match goal {
+                UpperAtMost(t) if satisfied => assert!(hi <= t),
+                UpperAtMost(t) => assert!(lo > t),
+                LowerAtLeast(t) if satisfied => assert!(lo >= t),
+                LowerAtLeast(t) => assert!(hi < t),
+            }
+        }
+    }
+}
+
+#[test]
+fn every_publication_encloses_the_solved_chance_and_mixed_games() {
+    use crate::solver::frontier::{select_frontier, FrontierAction, FrontierScratch};
+    use crate::solver::search::frontier_config;
+    // A 2x2 subgame with diagonal (1,d) and both off-diagonal payoffs
+    // -1 has value (d-1)/(d+3). The parent plays this game with probability
+    // 3/4 and otherwise loses. Its other three cells make (0,0) a saddle.
+    for (d, value) in [(1., 0.), (0., -1. / 3.)] {
+        let truth = 0.75 * value - 0.25;
+        for goal in [
+            FocusGoal::UpperAtMost(truth + 0.01),
+            FocusGoal::LowerAtLeast(truth - 0.01),
+        ] {
+            let (mut ctx, _) = deterministic_ko();
+            for side in &mut ctx.sides {
+                let moves = &mut side.team[0].moves;
+                let mut other = moves[0].clone();
+                other.id_hash += 1;
+                other.base_power -= 1;
+                moves.push(other);
+            }
+            let state = make_state(&ctx);
+            let session = SolverSession::new(ctx, state.clone(), Default::default());
+            let run = Advance::new(
+                session.shared(),
+                AdvanceOptions {
+                    focus: FocusTarget::Pair(0, 0),
+                    focus_goal: Some(goal),
+                    ..Default::default()
+                },
+            );
+            let cfg = frontier_config(&run);
+            assert_eq!(cfg.focus_goal, Some(goal));
+            let root = run.root_id;
+            let child = run.arena.alloc(state, None).unwrap();
+            ops::initialize_node(&run, child);
+            let publish = |id, i, j, outcomes| {
+                let node = run.arena.get(id);
+                let mut matrix = node.matrix.get().unwrap().write().unwrap();
+                let gid = matrix.get_or_create_group(i, j).0;
+                matrix.group_mut(gid).outcomes = Some(outcomes);
+                matrix.mark_group_dirty(gid);
+                node.mark_dirty();
+                gid
+            };
+            let gid = publish(
+                root,
+                0,
+                0,
+                vec![
+                    BoundedOutcome::terminal(0.25, -1., 0),
+                    BoundedOutcome::concrete_interned(0.75, child, 0),
+                ],
+            );
+            run.link_child(root, gid, child);
+            for (i, j, v) in [(0, 1, 1.), (1, 0, -1.), (1, 1, 0.)] {
+                publish(root, i, j, vec![BoundedOutcome::terminal(1., v, 0)]);
+            }
+            let mut backup = BackupScratch::new();
+            let mut scratch = FrontierScratch::new();
+            backup_from(&run, &[child, root], &mut backup, false);
+            let payoffs = [1., -1., -1., d];
+            for step in 0..=4 {
+                for (id, expected, cells) in
+                    [(root, truth, [truth, 1., -1., 0.]), (child, value, payoffs)]
+                {
+                    let node = run.arena.get(id);
+                    let bound = node.bound.read();
+                    assert!(bound.lower <= expected && expected <= bound.upper);
+                    let m = node.matrix.get().unwrap().read().unwrap();
+                    for (idx, v) in cells.into_iter().enumerate() {
+                        let [lo, hi] = m.cells.bounds(idx);
+                        assert!(
+                            lo <= v && v <= hi,
+                            "step {step}, cell {idx}: {lo} <= {v} <= {hi}"
+                        );
+                    }
+                }
+                if run.goal_resolved() {
+                    break;
+                }
+                assert!(step < 4);
+                let action = select_frontier(&run.arena, root, &cfg, &mut scratch).unwrap();
+                let FrontierAction::ExpandCell { node, i, j, .. } = action else {
+                    panic!("unexpected frontier {action:?}");
+                };
+                assert_eq!(node, child);
+                publish(
+                    child,
+                    i,
+                    j,
+                    vec![BoundedOutcome::terminal(1., payoffs[2 * i + j], 0)],
+                );
+                backup_from(&run, &[child], &mut backup, false);
+            }
+            assert!(run.focus_satisfied());
+        }
+    }
+}
+
+#[test]
+fn pair_with_two_reserve_only_children_stalls_with_the_full_interval() {
+    for threads in [1, 2] {
+        let (ctx, state) = deterministic_ko();
+        let mut session = SolverSession::new(
+            ctx,
+            state.clone(),
+            SessionOptions {
+                threads,
+                ..Default::default()
+            },
+        );
+        let solver = session.shared();
+        let init = Advance::new(solver, AdvanceOptions::default());
+        let mut outcomes = Vec::new();
+        for p in [0.25, 0.75] {
+            let child = solver.arena.alloc(state.clone(), None).unwrap();
+            ops::initialize_node(&init, child);
+            let mut m = solver
+                .arena
+                .get(child)
+                .matrix
+                .get()
+                .unwrap()
+                .write()
+                .unwrap();
+            let gid = m.get_or_create_group(0, 0).0;
+            let group = m.group_mut(gid);
+            group.outcomes = Some(Vec::new());
+            group.remaining_probability = 1.;
+            outcomes.push(BoundedOutcome::concrete_interned(p, child, 0));
+        }
+        {
+            let root = solver.arena.get(solver.root_id);
+            let mut m = root.matrix.get().unwrap().write().unwrap();
+            let gid = m.get_or_create_group(0, 0).0;
+            m.group_mut(gid).outcomes = Some(outcomes);
+            m.mark_group_dirty(gid);
+        }
+        let snapshot = session
+            .advance(AdvanceOptions {
+                focus: FocusTarget::Pair(0, 0),
+                focus_goal: Some(FocusGoal::UpperAtMost(0.75)),
+                max_nodes: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(snapshot.result.stop_reason.as_deref(), Some("stalled"));
+        assert!(!snapshot.focus_satisfied && !snapshot.result.exact);
+        assert_eq!(snapshot.result.payoff_matrix_lower, [-1.]);
+        assert_eq!(snapshot.result.payoff_matrix_upper, [1.]);
+        // Initial publication and the idle workers' final root drains.
+        assert!(snapshot.result.stats.backup_updates <= 2 + threads as u64);
+    }
+}
+
+#[test]
+fn alternating_refreshes_share_a_stall_window_until_progress() {
+    use crate::solver::frontier::FrontierAction::RefreshOnly;
+    use crate::solver::worker::StallDetector;
+
+    let (ctx, state) = deterministic_ko();
+    let session = SolverSession::new(ctx, state, Default::default());
+    let solver = Advance::new(session.shared(), AdvanceOptions::default());
+    let mut stall = StallDetector::default();
+    let a = RefreshOnly { node: NodeId(1) };
+    let b = RefreshOnly { node: NodeId(2) };
+    for action in [a, a, b, b].into_iter().cycle().take(4100) {
+        stall.observe(&solver, action);
+    }
+    assert!(stall.stalled());
+    solver.stats.expanded_cells.fetch_add(1, Ordering::Relaxed);
+    stall.observe(&solver, b);
+    assert!(!stall.stalled());
 }

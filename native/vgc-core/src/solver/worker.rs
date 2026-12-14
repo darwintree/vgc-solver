@@ -87,10 +87,7 @@ fn worker_loop(
     frontier.proof_turn = worker_id as u32;
     let mut path: Vec<(NodeId, usize, usize)> = Vec::new();
     let mut iterations: u64 = 0;
-    let mut last_action: Option<FrontierAction> = None;
-    let mut last_root = solver.root_bound();
-    let mut last_progress = global_progress(solver);
-    let mut repeats = 0u32;
+    let mut stall = StallDetector::default();
     let mut consecutive_none = 0u32;
     let mut repeat_start = Instant::now();
 
@@ -145,26 +142,9 @@ fn worker_loop(
             continue;
         };
 
-        // A frontier that repeats without any global search progress or root
-        // bound movement is stuck; contention while siblings advance is not.
-        let root = solver.root_bound();
-        let progress = global_progress(solver);
-        if root.lower.to_bits() != last_root.lower.to_bits()
-            || root.upper.to_bits() != last_root.upper.to_bits()
-            || progress != last_progress
-        {
-            last_root = root;
-            last_progress = progress;
-            repeats = 0;
-        }
-        if last_action == Some(action) {
-            if repeats == 0 {
-                repeat_start = Instant::now();
-            }
-            repeats += 1;
-        } else {
-            last_action = Some(action);
-            repeats = 0;
+        stall.observe(solver, action);
+        if stall.repeats == 1 {
+            repeat_start = Instant::now();
         }
 
         if solver.goal_resolved() {
@@ -174,24 +154,62 @@ fn worker_loop(
         if did_work {
             // RefreshOnly / RefreshCell already observed dirty groups. Wait for
             // their publisher instead of selecting the same pending refresh again.
-            let coalesce = !matches!(
-                action,
-                FrontierAction::RefreshOnly { .. } | FrontierAction::RefreshCell { .. }
-            );
+            let coalesce = !is_refresh(action);
             backup_from(solver, &[node_id], backup, coalesce);
         } else {
             std::thread::yield_now();
         }
 
-        if repeats > 4096
+        if stall.stalled()
             && (did_work
-                || (repeats.is_multiple_of(256)
+                || (stall.repeats.is_multiple_of(256)
                     && repeat_start.elapsed() >= Duration::from_millis(250)))
         {
             solver.set_stop_reason("stalled");
             solver.done.store(true, Ordering::Release);
             return;
         }
+    }
+}
+
+fn is_refresh(action: FrontierAction) -> bool {
+    matches!(
+        action,
+        FrontierAction::RefreshOnly { .. } | FrontierAction::RefreshCell { .. }
+    )
+}
+
+/// Guided and ordinary passes can alternate between different refreshes.
+/// Count the entire run until a bound moves or a worker grows the graph.
+#[derive(Default)]
+pub(super) struct StallDetector {
+    last_action: Option<FrontierAction>,
+    progress: (u64, u64, u64),
+    repeats: u32,
+}
+
+impl StallDetector {
+    pub(super) fn observe(&mut self, solver: &Advance, action: FrontierAction) {
+        let root = solver.root_bound();
+        let progress = (
+            root.lower.to_bits(),
+            root.upper.to_bits(),
+            global_progress(solver),
+        );
+        let repeated = self
+            .last_action
+            .is_some_and(|last| last == action || (is_refresh(last) && is_refresh(action)));
+        self.repeats = if repeated && self.progress == progress {
+            self.repeats.saturating_add(1)
+        } else {
+            0
+        };
+        self.progress = progress;
+        self.last_action = Some(action);
+    }
+
+    pub(super) fn stalled(&self) -> bool {
+        self.repeats > 4096
     }
 }
 

@@ -9,6 +9,7 @@ use crate::solver::signatures::MonotoneKind;
 /// Monotone-group member with its outcome probability.
 #[derive(Debug, Clone, Copy)]
 pub struct GroupMember {
+    pub outcome_idx: usize,
     pub child: NodeId,
     pub prob: f64,
 }

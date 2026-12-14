@@ -12,6 +12,7 @@ mod focus;
 pub use focus::{FocusGoal, FocusTarget};
 pub mod joint;
 mod policy;
+mod residual;
 mod scan;
 pub mod security;
 
@@ -21,9 +22,12 @@ mod tests;
 mod tests_descend;
 #[cfg(test)]
 mod tests_focus;
+#[cfg(test)]
+mod tests_residual;
 
 use crate::solver::arena::{CellGroupId, ChunkedArena, NodeId};
 use crate::solver::child::ChildSelectScratch;
+use crate::solver::residual::ResidualGoal;
 use crate::solver::signatures::SplitTarget;
 
 #[cfg(test)]
@@ -50,6 +54,7 @@ pub(crate) fn min_gap(tolerance: f64) -> f64 {
 #[derive(Debug, Clone, Copy)]
 pub struct FrontierConfig {
     pub focus: FocusTarget,
+    pub focus_goal: Option<FocusGoal>,
     pub max_nodes: usize,
     pub scheduler_width: f64,
     pub min_gap: f64,
@@ -63,6 +68,7 @@ impl Default for FrontierConfig {
     fn default() -> Self {
         Self {
             focus: FocusTarget::Root,
+            focus_goal: None,
             max_nodes: usize::MAX,
             scheduler_width: DEFAULT_SCHEDULER_WIDTH,
             min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
@@ -168,7 +174,28 @@ pub fn select_frontier_with_path(
     scratch: &mut FrontierScratch,
     path_out: &mut Vec<(NodeId, usize, usize)>,
 ) -> Option<FrontierAction> {
-    let action = traverse(arena, root_id, config, scratch, path_out);
+    let turn = scratch.focus_turn.wrapping_add(config.worker_id as u32);
+    let guided = config.focus_goal.is_some() && ((turn >> 1) & 1) == 0;
+    if guided && matches!(config.focus, FocusTarget::Pair(..)) {
+        // focus::choose owns the turn increment. Replay a dead end with
+        // the same direction and a clean path before reporting no work.
+        let checkpoint = (
+            scratch.focus_turn,
+            scratch.mono_corner_turn,
+            scratch.child_scratch.limit_reached,
+        );
+        let goal = config.focus_goal.map(ResidualGoal);
+        if let Some(action) = traverse(arena, root_id, config, scratch, path_out, goal) {
+            return Some(action);
+        }
+        (
+            scratch.focus_turn,
+            scratch.mono_corner_turn,
+            scratch.child_scratch.limit_reached,
+        ) = checkpoint;
+        scratch.child_scratch.groups.clear();
+    }
+    let action = traverse(arena, root_id, config, scratch, path_out, None);
     if action.is_none()
         && config.focus == FocusTarget::Root
         && config.selection_policy != SelectionPolicy::Joint
@@ -178,7 +205,7 @@ pub fn select_frontier_with_path(
             selection_policy: SelectionPolicy::Joint,
             ..*config
         };
-        return traverse(arena, root_id, &joint, scratch, path_out);
+        return traverse(arena, root_id, &joint, scratch, path_out, None);
     }
     action
 }
@@ -189,30 +216,31 @@ fn traverse(
     config: &FrontierConfig,
     scratch: &mut FrontierScratch,
     path_out: &mut Vec<(NodeId, usize, usize)>,
+    residual: Option<ResidualGoal>,
 ) -> Option<FrontierAction> {
     scratch.child_scratch.path.clear();
     path_out.clear();
     let root_bound = arena.get(root_id).bound.read();
     let mut cur_id = root_id;
-    let mut proof = descend::Proof::default();
+    let mut proof = descend::Proof::new(residual);
 
-    loop {
+    let action = loop {
         let cur = arena.get(cur_id);
         if cur.terminal.is_some() {
             return None;
         }
         if cur_id != root_id && cur.bound.read().width() <= config.min_gap {
             if let Some(&(parent, pi, pj)) = path_out.last() {
-                return Some(FrontierAction::RefreshCell {
+                break FrontierAction::RefreshCell {
                     node: parent,
                     i: pi,
                     j: pj,
-                });
+                };
             }
             return None;
         }
         if !cur.is_initialized() {
-            return Some(FrontierAction::Initialize { node: cur_id });
+            break FrontierAction::Initialize { node: cur_id };
         }
         if !scratch.child_scratch.path.insert(cur_id) {
             return None;
@@ -222,19 +250,24 @@ fn traverse(
             arena, cur, cur_id, root_id, root_bound, config, scratch, &mut proof, path_out,
         );
         match action {
-            Some(Next::Descend(child)) => cur_id = child,
-            Some(Next::Action(action)) => return Some(action),
+            Some(Next::Descend(child, goal)) => {
+                cur_id = child;
+                proof.residual = goal;
+            }
+            Some(Next::Action(action)) => break action,
             None => {
                 path_out.clear();
                 return None;
             }
         }
-    }
+    };
+    proof.commit(arena);
+    Some(action)
 }
 
 /// Result of planning one node within the descent loop.
-pub(crate) enum Next {
-    Descend(NodeId),
+enum Next {
+    Descend(NodeId, Option<ResidualGoal>),
     Action(FrontierAction),
 }
 

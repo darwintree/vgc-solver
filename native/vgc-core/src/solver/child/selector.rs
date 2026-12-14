@@ -4,6 +4,7 @@ use crate::solver::arena::{
     faint_req_violated, BoundedOutcome, ChunkedArena, NodeId, NodeMatrix, SearchNode,
     DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
 };
+use crate::solver::residual::Allocation;
 
 use super::groups;
 use super::scratch::{ChildSelectScratch, GroupEntry, GroupMember};
@@ -61,7 +62,7 @@ pub(crate) fn upper_violated(outcome: &BoundedOutcome, val: f64, faint: u16, dra
             || (outcome.upper_req_no_drain && drain))
 }
 
-fn corner_lo(outcome: &BoundedOutcome, arena: &ChunkedArena) -> f64 {
+pub(super) fn corner_lo(outcome: &BoundedOutcome, arena: &ChunkedArena) -> f64 {
     let (val, faint, drain) = realized_lower(outcome, arena);
     let base = if outcome.has_corner(true) && !lower_violated(outcome, val, faint, drain) {
         val
@@ -71,7 +72,7 @@ fn corner_lo(outcome: &BoundedOutcome, arena: &ChunkedArena) -> f64 {
     base.max(outcome.valid_box_lower.unwrap_or(DEFAULT_LOWER))
 }
 
-fn corner_hi(outcome: &BoundedOutcome, arena: &ChunkedArena) -> f64 {
+pub(super) fn corner_hi(outcome: &BoundedOutcome, arena: &ChunkedArena) -> f64 {
     let (val, faint, drain) = realized_upper(outcome, arena);
     let base = if outcome.has_corner(false) && !upper_violated(outcome, val, faint, drain) {
         val
@@ -200,7 +201,7 @@ fn descendable(ctx: &Ctx<'_>, limit_reached: bool, outcome: &BoundedOutcome, low
 
 /// Runs `selectCellChild` over one cell's outcomes.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn select(
+pub(super) fn select(
     arena: &ChunkedArena,
     node: &SearchNode,
     matrix: &NodeMatrix,
@@ -208,8 +209,9 @@ pub(crate) fn select(
     prefer_lower: bool,
     prefer_knockouts: bool,
     min_gap: f64,
+    allocation: Option<Allocation>,
     scratch: &mut ChildSelectScratch,
-) -> ChildSelection {
+) -> (ChildSelection, Option<usize>) {
     let ctx = Ctx {
         arena,
         node,
@@ -223,9 +225,15 @@ pub(crate) fn select(
         prefer_lower,
         min_gap,
     };
+    // Cap only the ranking score. Keep raw mass for the untouched and
+    // opaque guards and for the caller's max_single_score.
+    let rank = |raw, child, faint| {
+        let useful = allocation.map_or(raw, |plan| plan.useful(raw));
+        eff_score(&ctx, useful, child, faint)
+    };
     let limit_reached = scratch.limit_reached;
     scratch.groups.clear();
-    let mut best_single: Option<NodeId> = None;
+    let mut best_single = None;
     let mut best_single_score = -1.0;
     let mut best_lazy: Option<usize> = None;
     let mut best_lazy_score = -1.0;
@@ -256,7 +264,7 @@ pub(crate) fn select(
             } else {
                 outcome.upper_child.or(outcome.child)
             };
-            let score = eff_score(&ctx, raw, ref_child, outcome.faint_mask);
+            let score = rank(raw, ref_child, outcome.faint_mask);
             let lo_can = descendable(&ctx, limit_reached, outcome, true);
             let hi_can = descendable(&ctx, limit_reached, outcome, false);
             let (lo_val, lo_faint, lo_drain) = realized_lower(outcome, arena);
@@ -302,7 +310,7 @@ pub(crate) fn select(
             if limit_reached {
                 continue;
             }
-            let score = eff_score(&ctx, raw, None, outcome.faint_mask);
+            let score = rank(raw, None, outcome.faint_mask);
             if score > best_lazy_score + EPSILON {
                 best_lazy = Some(idx);
                 best_lazy_score = score;
@@ -324,11 +332,11 @@ pub(crate) fn select(
         if gap >= FULL_SPREAD - EPSILON && outcome.probability > best_untouched {
             best_untouched = outcome.probability;
         }
-        let score = eff_score(&ctx, raw, Some(child), outcome.faint_mask);
+        let score = rank(raw, Some(child), outcome.faint_mask);
         match arena.get(child).mono_sig.get().and_then(|s| s.as_ref()) {
             None => {
                 if score > best_single_score {
-                    best_single = Some(child);
+                    best_single = Some((child, idx));
                     best_single_score = score;
                 }
             }
@@ -360,6 +368,7 @@ pub(crate) fn select(
                     });
                 scratch.groups[g].score += score;
                 scratch.groups[g].members.push(GroupMember {
+                    outcome_idx: idx,
                     child,
                     prob: outcome.probability,
                 });
@@ -385,12 +394,22 @@ pub(crate) fn select(
         && !best_opaque_violated
         && best_concrete > 0.0
         && best_untouched >= best_opaque_prob;
+    let split = |outcome_idx| ChildSelection::Split {
+        outcome_idx,
+        max_single_score: max_single,
+    };
+    let materialize = |outcome_idx| ChildSelection::MaterializeLazy {
+        outcome_idx,
+        kind: KIND_SNAPSHOT,
+        max_single_score: max_single,
+    };
+    let descend = |node_id| ChildSelection::Child {
+        node_id,
+        max_single_score: max_single,
+    };
     if let Some(idx) = best_opaque {
         if !limit_reached && !defer_opaque && best_opaque_score >= best_concrete - EPSILON {
-            return ChildSelection::Split {
-                outcome_idx: idx,
-                max_single_score: max_single,
-            };
+            return (split(idx), None);
         }
     }
     if let Some(idx) = best_corner {
@@ -398,7 +417,7 @@ pub(crate) fn select(
             && best_corner_score >= best_single_score - EPSILON
             && best_corner_score >= best_lazy_score - EPSILON
         {
-            return super::corner::resolve_corner_box(
+            let choice = super::corner::resolve_corner_box(
                 &ctx,
                 scratch,
                 limit_reached,
@@ -406,49 +425,36 @@ pub(crate) fn select(
                 idx,
                 max_single,
             );
+            return (choice, Some(idx));
         }
     }
     if let Some(idx) = best_lazy {
         if best_lazy_score >= best_group_score - EPSILON
             && best_lazy_score >= best_single_score - EPSILON
         {
-            return ChildSelection::MaterializeLazy {
-                outcome_idx: idx,
-                kind: KIND_SNAPSHOT,
-                max_single_score: max_single,
-            };
+            return (materialize(idx), None);
         }
     }
     if best_group.is_none() || best_single_score > best_group_score + EPSILON {
-        if let Some(node_id) = best_single {
-            return ChildSelection::Child {
-                node_id,
-                max_single_score: max_single,
-            };
+        if let Some((node_id, idx)) = best_single {
+            return (descend(node_id), Some(idx));
         }
         if let Some(idx) = best_lazy {
-            return ChildSelection::MaterializeLazy {
-                outcome_idx: idx,
-                kind: KIND_SNAPSHOT,
-                max_single_score: max_single,
-            };
+            return (materialize(idx), None);
         }
         if let Some(idx) = best_opaque {
             if !limit_reached {
-                return ChildSelection::Split {
-                    outcome_idx: idx,
-                    max_single_score: max_single,
-                };
+                return (split(idx), None);
             }
         }
-        return ChildSelection::None {
-            max_single_score: max_single,
-        };
+        return (
+            ChildSelection::None {
+                max_single_score: max_single,
+            },
+            None,
+        );
     }
-    let group_idx = best_group.unwrap_or(0);
-    let node_id = groups::pick(arena, &scratch.groups[group_idx], prefer_lower);
-    ChildSelection::Child {
-        node_id,
-        max_single_score: max_single,
-    }
+    let group = &scratch.groups[best_group.unwrap()];
+    let member = groups::pick(arena, group, prefer_lower);
+    (descend(member.child), Some(member.outcome_idx))
 }

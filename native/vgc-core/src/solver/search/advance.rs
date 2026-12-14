@@ -253,13 +253,10 @@ impl<'a> Advance<'a> {
     }
 
     fn serial(&self, backup: &mut BackupScratch, mut on_action: impl FnMut(FrontierAction)) {
-        let solver = self;
         let root_id = self.root_id;
         let mut turn = TurnScratch::new();
         let mut frontier = FrontierScratch::new();
-        let mut last_action: Option<FrontierAction> = None;
-        let mut repeats = 0u32;
-        let mut last_root_bound = solver.root_bound();
+        let mut stall = crate::solver::worker::StallDetector::default();
 
         while !self.stopped() {
             let config = frontier_config(self);
@@ -269,24 +266,10 @@ impl<'a> Advance<'a> {
                 self.set_stop_reason("stalled");
                 break;
             };
-            // A frontier that cannot make progress repeats verbatim without
-            // moving the root interval. Detect that instead of spinning forever.
-            let root_bound = solver.root_bound();
-            if root_bound.lower.to_bits() != last_root_bound.lower.to_bits()
-                || root_bound.upper.to_bits() != last_root_bound.upper.to_bits()
-            {
-                last_root_bound = root_bound;
-                repeats = 0;
-            }
-            if last_action == Some(action) {
-                repeats += 1;
-                if repeats > 4096 {
-                    solver.set_stop_reason("stalled");
-                    break;
-                }
-            } else {
-                last_action = Some(action);
-                repeats = 0;
+            stall.observe(self, action);
+            if stall.stalled() {
+                self.set_stop_reason("stalled");
+                break;
             }
             on_action(action);
 

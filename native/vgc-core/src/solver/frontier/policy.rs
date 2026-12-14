@@ -1,7 +1,5 @@
 //! Root selection policy and proof-direction choice.
 
-use std::sync::atomic::Ordering;
-
 use crate::solver::arena::{
     BoundSnapshot, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
 };
@@ -340,11 +338,12 @@ pub(crate) fn refresh_axis_stats(matrix: &mut NodeMatrix) {
 }
 
 /// Adapt only this large child. Small descendants inherit the root direction.
-pub(crate) fn local_direction(matrix: &NodeMatrix, bound: BoundSnapshot, inherited: bool) -> bool {
-    let turn = matrix
-        .local_visit_turn
-        .fetch_add(1, Ordering::Relaxed)
-        .wrapping_add(1);
+pub(crate) fn local_direction(
+    matrix: &NodeMatrix,
+    bound: BoundSnapshot,
+    inherited: bool,
+    turn: u32,
+) -> bool {
     match (
         bound.lower <= DEFAULT_LOWER + EPSILON,
         bound.upper >= DEFAULT_UPPER - EPSILON,

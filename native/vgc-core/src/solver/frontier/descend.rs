@@ -1,12 +1,15 @@
 //! Per-node frontier planning inside the descent loop.
 
 use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
+use std::sync::atomic::Ordering;
 
 use crate::solver::arena::{
     BoundSnapshot, ChunkedArena, NodeId, NodeMatrix, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER,
     EPSILON,
 };
-use crate::solver::child::{select_for_proof, ChildSelection};
+use crate::solver::child::{select_with_residual, ChildSelection};
+use crate::solver::residual::ResidualGoal;
 use crate::solver::signatures::SplitTarget;
 
 use super::joint;
@@ -16,10 +19,48 @@ use super::security;
 use super::{Candidate, FrontierAction, FrontierConfig, FrontierScratch, Next, SelectionPolicy};
 use crate::solver::arena::storage::CellRead;
 
+// A path visits each node at most once. Stage its scheduling charges
+// until the whole descent succeeds, including any ordinary suffix.
+struct Visit {
+    node: NodeId,
+    i: usize,
+    j: usize,
+    local_turn: bool,
+    stall_lower: Option<bool>,
+    probe: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Proof {
+    pub(super) residual: Option<ResidualGoal>,
     lower: bool,
     prefer_knockouts: bool,
+    visits: SmallVec<[Visit; 4]>,
+}
+
+impl Proof {
+    pub(super) fn new(residual: Option<ResidualGoal>) -> Self {
+        Self {
+            residual,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn commit(self, arena: &ChunkedArena) {
+        for visit in self.visits {
+            let lock = arena.get(visit.node).matrix.get().unwrap();
+            let matrix = lock.read().unwrap_or_else(|e| e.into_inner());
+            if visit.local_turn {
+                matrix.local_visit_turn.fetch_add(1, Ordering::Relaxed);
+            }
+            if let Some(lower) = visit.stall_lower {
+                security::note_stall(&matrix, visit.i, visit.j, lower);
+            }
+            if visit.probe {
+                security::note_probe(&matrix, visit.i, visit.j);
+            }
+        }
+    }
 }
 
 /// Plans the next step for one initialized node. The matrix lock is dropped
@@ -118,21 +159,43 @@ pub(super) fn plan_node(
         }
         None
     };
-    let step_lower = if !at_root && is_large && node_policy == SelectionPolicy::Security {
-        super::policy::local_direction(&matrix, bound, proof.lower)
+    let local_turn = !at_root && is_large && node_policy == SelectionPolicy::Security;
+    let step_lower = if local_turn {
+        let turn = matrix
+            .local_visit_turn
+            .load(Ordering::Relaxed)
+            .wrapping_add(1);
+        super::policy::local_direction(&matrix, bound, proof.lower, turn)
     } else {
         proof.lower
     };
-    let cand = selected.or_else(|| {
-        if node_policy == SelectionPolicy::Security {
-            security::choose(
-                arena, config, &matrix, conc, step_lower, scratch, bound, at_root,
-            )
-            .or_else(|| joint::choose(arena, config, &matrix, conc, scratch))
-        } else {
-            joint::choose(arena, config, &matrix, conc, scratch)
+    // The root pair is fixed. Below it a failed witness ends guidance
+    // for this path, leaving the ordinary chooser at this very node.
+    let guided = proof.residual.take().and_then(|goal| {
+        if let Some(pair) = selected {
+            return Some((pair, goal));
         }
+        if !goal.pending(bound.lower, bound.upper) {
+            return None;
+        }
+        with_scan!(&matrix, |scan| super::residual::choose(
+            arena, cur, &scan, config, scratch, goal,
+        ))
     });
+    let cell_goal = guided.map(|(_, goal)| goal);
+    let cand = guided
+        .map(|(candidate, _)| candidate)
+        .or(selected)
+        .or_else(|| {
+            if node_policy == SelectionPolicy::Security {
+                security::choose(
+                    arena, config, &matrix, conc, step_lower, scratch, bound, at_root,
+                )
+                .or_else(|| joint::choose(arena, config, &matrix, conc, scratch))
+            } else {
+                joint::choose(arena, config, &matrix, conc, scratch)
+            }
+        });
     let Some(cand) = cand else {
         if bound.width() > min_gap {
             // Every cell returned `can_expand_cell == false` while this node's
@@ -145,6 +208,12 @@ pub(super) fn plan_node(
                 .enumerate()
                 .filter_map(|(gid, g)| {
                     let outcomes = g.outcomes.as_ref()?;
+                    // With a reserve, a wide interval can persist after every
+                    // retained leaf closes. Rely on the dirty notifications
+                    // handled above for these groups, never width alone.
+                    if g.remaining_probability > 0. {
+                        return None;
+                    }
                     let threshold = (outcomes.len() as f64 + 1.0) * 1e-8;
                     let c = g.coords.first()?;
                     (g.upper - g.lower > threshold
@@ -187,7 +256,26 @@ pub(super) fn plan_node(
     }
 
     let gid = matrix.group_id(cand.i, cand.j);
-    if is_unexpanded(&matrix, cand.i, cand.j) {
+    let unexpanded = is_unexpanded(&matrix, cand.i, cand.j);
+    let probe = !focused && !unexpanded && cell_goal.is_none() && {
+        let (lo, hi) = cell_bounds(&matrix, cand.i, cand.j);
+        lo <= DEFAULT_LOWER + EPSILON && hi >= DEFAULT_UPPER - EPSILON
+    };
+    if is_large && !focused {
+        let stall_lower =
+            (!unexpanded && node_policy == SelectionPolicy::Security).then_some(step_lower);
+        if local_turn || stall_lower.is_some() || probe {
+            proof.visits.push(Visit {
+                node: cur_id,
+                i: cand.i,
+                j: cand.j,
+                local_turn,
+                stall_lower,
+                probe,
+            });
+        }
+    }
+    if unexpanded {
         path_out.push((cur_id, cand.i, cand.j));
         return Some(Next::Action(FrontierAction::ExpandCell {
             node: cur_id,
@@ -198,16 +286,8 @@ pub(super) fn plan_node(
     }
     let gid = gid?;
 
-    if !focused && is_large && node_policy == SelectionPolicy::Security {
-        security::note_stall(&matrix, cand.i, cand.j, step_lower);
-    }
-    let fully_unknown = {
-        let (lo, hi) = cell_bounds(&matrix, cand.i, cand.j);
-        lo <= DEFAULT_LOWER + EPSILON && hi >= DEFAULT_UPPER - EPSILON
-    };
-    if !focused && fully_unknown {
+    if probe {
         if is_large {
-            security::note_probe(&matrix, cand.i, cand.j);
             if scratch.child_scratch.path.len() >= 6 {
                 let row = node_policy == SelectionPolicy::Security && step_lower;
                 let count = if row { matrix.n } else { matrix.m };
@@ -276,7 +356,7 @@ pub(super) fn plan_node(
         }
     };
     scratch.child_scratch.limit_reached = arena.len() >= config.max_nodes;
-    let selection = select_for_proof(
+    let (selection, outgoing) = select_with_residual(
         arena,
         cur,
         &matrix,
@@ -284,6 +364,7 @@ pub(super) fn plan_node(
         prefer_lower,
         proof.prefer_knockouts,
         min_gap,
+        cell_goal,
         &mut scratch.child_scratch,
     );
     path_out.push((cur_id, cand.i, cand.j));
@@ -314,7 +395,7 @@ pub(super) fn plan_node(
             outcome_uid: matrix.outcome(gid, outcome_idx)?.uid,
             kind,
         })),
-        ChildSelection::Child { node_id, .. } => Some(Next::Descend(node_id)),
+        ChildSelection::Child { node_id, .. } => Some(Next::Descend(node_id, outgoing)),
         ChildSelection::None { .. } => {
             let empty = FxHashSet::default();
             if !scratch.child_scratch.limit_reached

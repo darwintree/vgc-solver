@@ -172,6 +172,7 @@ impl SharedSolver {
 pub(crate) fn frontier_config(solver: &Advance) -> FrontierConfig {
     FrontierConfig {
         focus: solver.limits.focus,
+        focus_goal: solver.limits.focus_goal,
         max_nodes: solver.limits.max_nodes,
         min_gap: crate::solver::frontier::min_gap(solver.tolerance()),
         selection_policy: solver.options.selection_policy,

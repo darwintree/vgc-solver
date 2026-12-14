@@ -110,6 +110,7 @@ fn small_pure_descendant_under_mixed_auto_root_uses_security_with_root_direction
 
     let cfg = FrontierConfig {
         focus: FocusTarget::Root,
+        focus_goal: None,
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
         min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
@@ -193,6 +194,7 @@ fn joint_split_emits_directional_target_for_one_sided_survive_self_box() {
 
     let cfg = FrontierConfig {
         focus: FocusTarget::Root,
+        focus_goal: None,
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
         min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),

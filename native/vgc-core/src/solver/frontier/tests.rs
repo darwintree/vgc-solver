@@ -22,6 +22,7 @@ fn state(tag: u16) -> PersistentState {
 fn config(policy: SelectionPolicy, virtual_loss: bool, worker_id: usize) -> FrontierConfig {
     FrontierConfig {
         focus: FocusTarget::Root,
+        focus_goal: None,
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
         min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
@@ -518,11 +519,11 @@ fn local_direction_uses_certified_child_progress() {
     let matrix = NodeMatrix::new(6, 6);
     let mut bound = crate::solver::arena::BoundSnapshot::default_unbounded();
     bound.upper = 0.25;
-    let turns = [(); 4].map(|_| policy::local_direction(&matrix, bound, true));
+    let turns = [1, 2, 3, 4].map(|turn| policy::local_direction(&matrix, bound, true, turn));
     assert_eq!(turns, [false, false, false, true]);
     bound.lower = -0.5;
     bound.upper = 1.0;
-    assert!(policy::local_direction(&matrix, bound, false));
+    assert!(policy::local_direction(&matrix, bound, false, 5));
 }
 
 #[test]
