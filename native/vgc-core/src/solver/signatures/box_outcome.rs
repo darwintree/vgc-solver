@@ -97,6 +97,13 @@ pub struct Tail {
     pub(super) start: usize,
 }
 
+impl Tail {
+    /// Even the consumed prefix is retained by this cursor.
+    pub(crate) fn backing_slice(&self) -> &Arc<[SolverTransitionOutcome]> {
+        &self.outcomes
+    }
+}
+
 impl std::ops::Deref for Tail {
     type Target = [SolverTransitionOutcome];
     fn deref(&self) -> &Self::Target {

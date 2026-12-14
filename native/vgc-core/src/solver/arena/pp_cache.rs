@@ -75,6 +75,25 @@ impl PpTemplateCache {
         Self { shards }
     }
 
+    pub(crate) fn heap_bytes(
+        &self,
+        counts: &mut crate::solver::memory_report::MemoryCounts,
+    ) -> usize {
+        use crate::solver::memory_report::{shard_bytes, spill, state_bytes, vec_bytes};
+        shard_bytes(&self.shards, |key, template| {
+            counts.pp_cache_entries += 1;
+            counts.pp_cache_outcomes += template.entries.len();
+            let mut bytes = state_bytes(&key.masked_state)
+                + spill(&key.p1)
+                + spill(&key.p2)
+                + vec_bytes(&template.entries);
+            for outcome in &template.entries {
+                bytes += state_bytes(&outcome.state) + outcome.dpp.iter().map(spill).sum::<usize>();
+            }
+            bytes
+        })
+    }
+
     #[inline]
     pub fn hash_parts(masked_state: &PersistentState, p1: &SideAction, p2: &SideAction) -> u64 {
         let mut h = FxHasher::default();

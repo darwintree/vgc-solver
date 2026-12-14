@@ -46,6 +46,22 @@ impl Default for PpDomainInterner {
 }
 
 impl PpDomainInterner {
+    /// Count full allocated pages but only published domains (excluding both sentinels).
+    pub(crate) fn storage(&self) -> (usize, usize) {
+        let mut bytes = size_of_val(&*self.heads) + size_of_val(&*self.overflow);
+        let mut domains = 0;
+        for directory in
+            std::iter::once(&self.pages).chain(self.overflow.iter().filter_map(OnceLock::get))
+        {
+            bytes += size_of_val(&**directory);
+            for page in directory.iter().filter_map(OnceLock::get) {
+                bytes += size_of_val(&**page);
+                domains += page.iter().filter_map(OnceLock::get).count();
+            }
+        }
+        (bytes, domains)
+    }
+
     pub fn intern(&self, domain: Domain) -> Id {
         // Only zero-mask constraints remain. The bucket already checks these.
         if domain.val == [0; 24] {

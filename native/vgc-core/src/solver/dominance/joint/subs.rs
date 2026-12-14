@@ -52,6 +52,19 @@ pub(crate) struct ActiveSubList {
 }
 
 impl ActiveSubList {
+    pub(super) fn heap_bytes(&self) -> usize {
+        use crate::solver::memory_report::{spill, vec_bytes};
+        vec_bytes(&self.hot)
+            + vec_bytes(&self.cold)
+            + spill(&self.max_vec)
+            + spill(&self.min_vec)
+            + self
+                .cold
+                .iter()
+                .map(|entry| spill(&entry.vec))
+                .sum::<usize>()
+    }
+
     pub(crate) fn new(dims: usize) -> Self {
         Self {
             hot: Vec::new(),
@@ -272,6 +285,20 @@ pub(crate) struct ConcreteWatchList {
 }
 
 impl ConcreteWatchList {
+    pub(super) fn heap_bytes(&self, watchers: &mut usize) -> usize {
+        use crate::solver::memory_report::{spill, vec_bytes};
+        *watchers += self.cold.len();
+        vec_bytes(&self.hot)
+            + vec_bytes(&self.cold)
+            + spill(&self.max_vec)
+            + spill(&self.min_vec)
+            + self
+                .cold
+                .iter()
+                .map(|entry| spill(&entry.vec))
+                .sum::<usize>()
+    }
+
     pub(crate) fn new(dims: usize) -> Self {
         Self {
             hot: Vec::new(),
@@ -434,6 +461,19 @@ pub(crate) struct CornerWatchList {
 }
 
 impl CornerWatchList {
+    pub(super) fn heap_bytes(&self, watchers: &mut usize) -> usize {
+        use crate::solver::memory_report::{spill, vec_bytes};
+        *watchers += self.cold.len();
+        vec_bytes(&self.hot)
+            + vec_bytes(&self.cold)
+            + spill(&self.env)
+            + self
+                .cold
+                .iter()
+                .map(|entry| spill(&entry.vec))
+                .sum::<usize>()
+    }
+
     pub(crate) fn new(side: Side, dims: usize) -> Self {
         Self {
             side,

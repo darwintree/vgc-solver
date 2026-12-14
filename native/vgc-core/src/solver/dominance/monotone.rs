@@ -98,6 +98,20 @@ pub(crate) fn lower_pos(group: &MonotoneGroup, target: i16) -> usize {
 }
 
 impl MonotoneShardStore {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use crate::solver::memory_report::{spill, state_bytes, vec_bytes};
+        self.groups.heap_bytes(state_bytes, |lock| {
+            let g = lock.read().unwrap_or_else(|e| e.into_inner());
+            let mut bytes =
+                vec_bytes(&g.nodes) + vec_bytes(&g.lower_frontier) + vec_bytes(&g.upper_frontier);
+            for frontier in [&g.lower_frontier_nd, &g.upper_frontier_nd] {
+                bytes +=
+                    vec_bytes(frontier) + frontier.iter().map(|w| spill(&w.vec)).sum::<usize>();
+            }
+            bytes
+        })
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             groups: ShardedMap::new(),

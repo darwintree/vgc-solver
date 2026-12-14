@@ -246,8 +246,7 @@ fn terminal_root_returns_exact_value() {
     assert_eq!(result.lower_bound, result.upper_bound);
 }
 
-#[test]
-fn deterministic_ko_converges_to_exact_one() {
+fn deterministic_ko() -> (StaticContext, PersistentState) {
     let hit = make_move(
         b"tackle",
         TypeId::Normal,
@@ -261,6 +260,38 @@ fn deterministic_ko_converges_to_exact_one() {
         vec![poke(b"slow", 120, 10, 10, vec![hit])],
     );
     let state = make_state(&ctx);
+    (ctx, state)
+}
+
+#[test]
+fn memory_report_after_deterministic_ko() {
+    use crate::solver::memory_report::solve_bounded_with_memory_report;
+    let (ctx, state) = deterministic_ko();
+    let (result, report) = solve_bounded_with_memory_report(ctx, state, options(100, 1e-3));
+    assert!(result.exact);
+    assert_eq!(report.counts.total_nodes, result.stats.nodes);
+    assert_eq!(report.counts.initialized_matrix_nodes, 1);
+    assert_eq!(
+        report.counts.total_matrix_coords,
+        result.payoff_matrix.len()
+    );
+    assert!(report.arena_node_structs > 0 && report.arena_node_states > 0);
+    assert!(report.tt_table >= report.arena_node_states);
+    assert!(report.matrix_dense_arrays > 0);
+    assert!(report.total_accounted_bytes > 0);
+    assert_eq!(
+        report.total_accounted_bytes,
+        report
+            .categories()
+            .iter()
+            .map(|(_, bytes)| bytes)
+            .sum::<usize>()
+    );
+}
+
+#[test]
+fn deterministic_ko_converges_to_exact_one() {
+    let (ctx, state) = deterministic_ko();
     let result = solve_bounded(ctx, state, options(50_000, 1e-3));
     assert!(result.converged, "stop={:?}", result.stop_reason);
     assert!(result.exact);

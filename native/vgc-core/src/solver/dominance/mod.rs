@@ -7,7 +7,7 @@
 //! mutation happens in the free post-lock helpers in apply.rs.
 
 use crate::solver::pp_domain::PpDomainId;
-use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::context::StaticContext;
 use crate::solver::arena::{
@@ -45,6 +45,32 @@ pub(crate) const NUM_SHARDS: usize = 64;
 /// Fixed-size 64-way pre-hashed sharded map (zero double-hashing).
 pub(crate) struct ShardedMap<K, V> {
     shards: Box<[RwLock<PreHashedBucketMap<K, V>>]>,
+}
+
+impl<K, G> ShardedMap<K, Arc<G>> {
+    // Each key owns one group. Node handles refer to those same groups.
+    // Release shard locks before inspecting any of the group's locks.
+    fn heap_bytes(
+        &self,
+        key_bytes: impl Fn(&K) -> usize,
+        mut group_bytes: impl FnMut(&G) -> usize,
+    ) -> usize {
+        let mut bytes = size_of_val(&*self.shards);
+        let mut groups = Vec::new();
+        for shard in &self.shards {
+            bytes += shard
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .heap_bytes(|key, group| {
+                    groups.push(Arc::clone(group));
+                    key_bytes(key) + crate::solver::memory_report::arc_bytes(group)
+                });
+            for group in groups.drain(..) {
+                bytes += group_bytes(&group);
+            }
+        }
+        bytes
+    }
 }
 
 impl<K: Eq, V> ShardedMap<K, V> {

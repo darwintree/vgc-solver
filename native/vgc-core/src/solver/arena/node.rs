@@ -48,6 +48,10 @@ impl ParentLinks {
         }
     }
 
+    pub(crate) fn heap_bytes(&self) -> usize {
+        (self.parents.capacity() + self.seen.capacity()) * size_of::<ParentLink>()
+    }
+
     pub fn snapshot(&self) -> SmallVec<[ParentLink; 4]> {
         self.parents.iter().copied().collect()
     }
@@ -274,6 +278,16 @@ impl ChunkedArena {
         self.len() == 0
     }
 
+    pub(crate) fn storage_bytes(&self) -> usize {
+        size_of_val(&*self.chunks)
+            + self
+                .chunks
+                .iter()
+                .filter_map(OnceLock::get)
+                .map(|chunk| size_of_val(&**chunk))
+                .sum::<usize>()
+    }
+
     pub(crate) fn into_chunks(self) -> impl Iterator<Item = ArenaChunk> {
         self.chunks
             .into_vec()
@@ -302,6 +316,11 @@ impl ShardedTT {
             .map(|_| RwLock::new(PreHashedBucketMap::new()))
             .collect();
         Self { shards }
+    }
+
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use crate::solver::memory_report::{shard_bytes, state_bytes};
+        shard_bytes(&self.shards, |key, _| state_bytes(key))
     }
 
     pub fn get(&self, state: &PersistentState) -> Option<NodeId> {

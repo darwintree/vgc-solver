@@ -105,6 +105,16 @@ fn signature(node: &SearchNode) -> Option<&PpSignature> {
 }
 
 impl PpShardStore {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use crate::solver::memory_report::{state_bytes, vec_bytes};
+        self.groups.heap_bytes(state_bytes, |lock| {
+            let g = lock.read().unwrap_or_else(|e| e.into_inner());
+            vec_bytes(&g.lower_witnesses)
+                + vec_bytes(&g.upper_witnesses)
+                + vec_bytes(&g.subscribers)
+        })
+    }
+
     pub(crate) fn with_tolerance(tolerance: f64) -> Self {
         Self {
             groups: ShardedMap::new(),

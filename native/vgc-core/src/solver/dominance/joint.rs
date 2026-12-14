@@ -151,6 +151,45 @@ pub(super) fn extend_min(dst: &mut [i16], src: &[i16]) {
 }
 
 impl JointShardStore {
+    pub(crate) fn heap_bytes(
+        &self,
+        counts: &mut crate::solver::memory_report::MemoryCounts,
+    ) -> usize {
+        use crate::solver::memory_report::{spill, state_bytes, vec_bytes};
+        self.groups.heap_bytes(
+            |key| state_bytes(&key.state),
+            |group| {
+                counts.joint_groups += 1;
+                let view = &group.view;
+                let mut bytes = spill(&view.sides) + spill(&view.bits) + spill(&view.modes);
+                {
+                    let w = group.witnesses.read().unwrap_or_else(|e| e.into_inner());
+                    for list in [&w.lower, &w.upper] {
+                        bytes +=
+                            vec_bytes(list) + list.iter().map(|x| spill(&x.vec)).sum::<usize>();
+                    }
+                }
+                bytes += group
+                    .active
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .heap_bytes();
+                bytes += group
+                    .concrete
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .heap_bytes(&mut counts.joint_watchers);
+                for corners in [&group.lower_corners, &group.upper_corners] {
+                    bytes += corners
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .heap_bytes(&mut counts.joint_watchers);
+                }
+                bytes
+            },
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::with_tolerance(0.0)

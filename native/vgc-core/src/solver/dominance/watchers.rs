@@ -27,6 +27,18 @@ pub(crate) struct ExactWatcherStore {
 }
 
 impl ExactWatcherStore {
+    pub(crate) fn heap_bytes(
+        &self,
+        seen: &mut crate::solver::memory_report::SharedAllocations,
+        count: &mut usize,
+    ) -> usize {
+        use crate::solver::memory_report::{shard_bytes, vec_bytes};
+        shard_bytes(&self.shards, |state, watchers| {
+            *count += watchers.len();
+            seen.state_bytes(state) + vec_bytes(watchers)
+        })
+    }
+
     pub(crate) fn new() -> Self {
         let shards = (0..NUM_SHARDS)
             .map(|_| RwLock::new(StateMap::new()))

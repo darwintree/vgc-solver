@@ -106,6 +106,13 @@ pub struct MonotoneAnalyzer {
 }
 
 impl MonotoneAnalyzer {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use crate::solver::memory_report::spill;
+        self.info.iter().map(spill).sum::<usize>()
+            + self.mon_has_endure.iter().map(spill).sum::<usize>()
+            + self.mon_has_fake_out.iter().map(spill).sum::<usize>()
+    }
+
     pub fn new(ctx: &StaticContext) -> Self {
         let mut info: [SmallVec<[MonStaticMonoInfo; 6]>; 2] = [SmallVec::new(), SmallVec::new()];
         let mut mon_has_endure: [SmallVec<[bool; 6]>; 2] = [SmallVec::new(), SmallVec::new()];

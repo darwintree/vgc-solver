@@ -92,6 +92,22 @@ impl<K, V> PreHashedBucketMap<K, V> {
         }
     }
 
+    /// Capacity of the hash/bucket pairs and collision buffers, plus the
+    /// allocations owned by each live entry. The map header lives in its shard.
+    pub(crate) fn heap_bytes(&self, mut entry: impl FnMut(&K, &V) -> usize) -> usize {
+        let mut bytes = self.inner.capacity() * size_of::<(u64, Bucket<K, V>)>();
+        for bucket in self.inner.values() {
+            bytes += match bucket {
+                Bucket::Single(k, v) => entry(k, v),
+                Bucket::Many(items) => {
+                    items.capacity() * size_of::<(K, V)>()
+                        + items.iter().map(|(k, v)| entry(k, v)).sum::<usize>()
+                }
+            };
+        }
+        bytes
+    }
+
     #[inline]
     pub fn len(&self) -> usize {
         self.count

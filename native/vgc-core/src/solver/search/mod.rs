@@ -468,6 +468,15 @@ pub fn solve_bounded(
     init_state: PersistentState,
     options: BoundedSolveOptions,
 ) -> BoundedSolveResult {
+    solve_and_inspect(ctx, init_state, options, |_| ()).0
+}
+
+pub(super) fn solve_and_inspect<T>(
+    ctx: StaticContext,
+    init_state: PersistentState,
+    options: BoundedSolveOptions,
+    inspect: impl FnOnce(&SharedSolver) -> T,
+) -> (BoundedSolveResult, T) {
     let (mut solver, canonical, prepare_ms) = prepare(ctx, init_state, options);
     search(&mut solver, canonical, |_| {});
     let result = if solver.arena.is_empty() {
@@ -476,8 +485,9 @@ pub fn solve_bounded(
         let search_ms = solver.start_instant.elapsed().as_secs_f64() * 1000.0;
         solver.build_result(prepare_ms, search_ms)
     };
+    let snapshot = inspect(&solver);
     crate::solver::reclaim::retire(solver);
-    result
+    (result, snapshot)
 }
 
 fn prepare(

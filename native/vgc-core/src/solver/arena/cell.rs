@@ -256,6 +256,10 @@ pub struct CellConcurrency {
 }
 
 impl CellConcurrency {
+    pub(crate) fn heap_bytes(&self) -> usize {
+        size_of_val(&*self.state) + size_of_val(&*self.in_flight)
+    }
+
     pub fn new(m: usize, n: usize) -> Self {
         let count = m * n;
         let state = (0..count).map(|_| AtomicU8::new(CELL_UNEXPANDED)).collect();
@@ -381,6 +385,44 @@ pub struct NodeMatrix {
 }
 
 impl NodeMatrix {
+    pub(crate) fn dense_bytes(&self) -> usize {
+        use crate::solver::memory_report::vec_bytes;
+        vec_bytes(&self.cell_group) + vec_bytes(&self.lower_matrix) + vec_bytes(&self.upper_matrix)
+    }
+
+    pub(crate) fn axis_bytes(&self) -> usize {
+        use crate::solver::memory_report::{spill, vec_bytes};
+        let mut bytes = vec_bytes(&self.row_floor)
+            + vec_bytes(&self.row_opt_floor)
+            + vec_bytes(&self.row_lower_sum)
+            + vec_bytes(&self.col_ceil)
+            + vec_bytes(&self.col_opt_ceil)
+            + vec_bytes(&self.col_upper_sum)
+            + vec_bytes(&self.row_blockers)
+            + vec_bytes(&self.col_blockers)
+            + vec_bytes(&self.row_opaque_probes)
+            + vec_bytes(&self.col_opaque_probes)
+            + vec_bytes(&self.row_stall_probes)
+            + vec_bytes(&self.col_stall_probes)
+            + vec_bytes(&self.dirty_row_flags)
+            + vec_bytes(&self.dirty_col_flags)
+            + vec_bytes(&self.dirty_row_list)
+            + vec_bytes(&self.dirty_col_list);
+        for solution in self.lower_solution.iter().chain(&self.upper_solution) {
+            bytes += vec_bytes(&solution.p1) + vec_bytes(&solution.p2);
+        }
+        for support in self.lower_support.iter().chain(&self.upper_support) {
+            bytes += spill(&support.p1) + spill(&support.p2);
+        }
+        if let Some(prior) = self.prior.as_deref() {
+            bytes += size_of_val(prior)
+                + vec_bytes(&prior.row)
+                + vec_bytes(&prior.col)
+                + vec_bytes(&prior.cells);
+        }
+        bytes
+    }
+
     pub fn new(m: usize, n: usize) -> Self {
         Self {
             m,
