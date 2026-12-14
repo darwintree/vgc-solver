@@ -1,14 +1,15 @@
-import {rawTransitionBounds, TransitionWeights} from '../../dist/src/analysis/certificate-math.js';
+import {minNormal, units, visitMasses} from './mass.mjs';
+import {difference, rawTransitionBounds, TransitionWeights} from '../../dist/src/analysis/certificate-math.js';
 
 const tolerance = 1e-9;
-const minNormal = 2 ** -1022;
 const unknown = [-1, 1];
 const partitions = new WeakMap();
 
 function freezePartition({remainingMass, outcomes}) {
   if (!Number.isFinite(remainingMass) || remainingMass < 0 || remainingMass > 1 + tolerance ||
       !Array.isArray(outcomes)) throw new Error('Invalid remaining mass or outcomes');
-  const entries = Array.from(outcomes, o => {
+  const entries = Array.from({length: outcomes.length}, (_, i) => {
+    const o = outcomes[i];
     const {probability} = o;
     const variants = ['terminal', 'childKey', 'forced', 'unresolved'].filter(k => Object.hasOwn(o, k));
     if (!Number.isFinite(probability) || probability <= 0 || probability > 1 + tolerance || variants.length !== 1) {
@@ -33,20 +34,20 @@ function freezePartition({remainingMass, outcomes}) {
   return part;
 }
 
-function evaluate(part, states) {
+function evaluate(part, states, bestFor) {
   const {normalized, incomplete, raw} = partitions.get(part);
   const acc = normalized.accumulator(), partial = incomplete?.accumulator();
   const intervals = part.outcomes.map(o => {
     let bounds = unknown;
     if (o.probability >= minNormal) {
-      if (Object.hasOwn(o, 'forced')) bounds = evaluate(o.forced, states);
+      if (Object.hasOwn(o, 'forced')) bounds = evaluate(o.forced, states, bestFor);
       else if (Object.hasOwn(o, 'terminal')) bounds = [o.terminal, o.terminal];
       else if (Object.hasOwn(o, 'childKey')) {
-        const child = states.get(o.childKey);
+        const child = states?.get(o.childKey);
         if (child) {
           const {certifiedLower: l, certifiedUpper: u} = child;
           if (!Number.isFinite(l) || !Number.isFinite(u) || l < -1 || u > 1 || l > u) throw new Error('Invalid child bounds');
-          bounds = [l, u];
+          bounds = bestFor === 'upper' ? [l, l] : bestFor === 'lower' ? [u, u] : [l, u];
         }
       }
     }
@@ -63,8 +64,55 @@ function evaluate(part, states) {
   return [Math.min(l, a, c), Math.max(u, b, d)];
 }
 
+// Compare each conditional distribution separately. A replacement can
+// spend only deferred leaf mass, never a terminal or a native reserve.
+function verifyPartition(before, after) {
+  const summarize = part => {
+    const children = new Map(), terminals = new Map(), forced = [];
+    let total = 0n, deferred = 0n, subnormal = 0n, subnormalCount = 0;
+    for (const o of part.outcomes) {
+      const p = units(o.probability);
+      total += p;
+      if (o.probability < minNormal) {
+        // Raw bounds charge minNormal once per leaf, even when mass is conserved.
+        subnormal += p;
+        subnormalCount++;
+      } else if (Object.hasOwn(o, 'forced')) forced.push(o);
+      else if (Object.hasOwn(o, 'terminal')) terminals.set(o.terminal, (terminals.get(o.terminal) ?? 0n) + p);
+      else if (Object.hasOwn(o, 'childKey')) children.set(o.childKey, (children.get(o.childKey) ?? 0n) + p);
+      else deferred += p;
+    }
+    return {children, terminals, forced, total, deferred, subnormal, subnormalCount};
+  };
+  const a = summarize(before), b = summarize(after);
+  // Re-stepping exposes the same binary64 factors. Require exact conservation
+  // inside the 1e-9 validity envelope, even for a sub-ulp unknown tail.
+  if (before.remainingMass !== after.remainingMass || a.total !== b.total ||
+      a.subnormal !== b.subnormal || a.subnormalCount !== b.subnormalCount || b.deferred > a.deferred ||
+      a.terminals.size !== b.terminals.size || a.forced.length !== b.forced.length) {
+    throw new Error('Inconsistent refinement mass');
+  }
+  for (const [value, p] of a.terminals) {
+    if (b.terminals.get(value) !== p) throw new Error('Changed terminal mass');
+  }
+  for (const [key, p] of a.children) {
+    if ((b.children.get(key) ?? 0n) < p) throw new Error('Lost materialized child mass');
+  }
+  a.forced.forEach((o, i) => {
+    if (o.probability !== b.forced[i].probability) throw new Error('Changed conditional mass');
+    verifyPartition(o.forced, b.forced[i].forced);
+  });
+}
+
 export class ChanceLedger {
   #weights = new Map();
+
+  // The constructor owns and freezes the entire partition. Reject facades
+  // and overrides before reading any fields or calling any edge methods.
+  static assertOwned(edge) {
+    if (!edge || typeof edge !== 'object' || !(#weights in edge) ||
+        Object.getPrototypeOf(edge) !== ChanceLedger.prototype) throw new Error('Invalid chance ledger');
+  }
 
   constructor({parentStateKey, row, col, outcomes, remainingMass}) {
     if (typeof parentStateKey !== 'string' || !parentStateKey ||
@@ -73,16 +121,19 @@ export class ChanceLedger {
     this.row = row;
     this.col = col;
     this.partition = freezePartition({remainingMass, outcomes});
-    // Path products are scheduling hints only. Proofs keep nested factors.
-    const collect = (part, mass) => {
-      for (const o of part.outcomes) {
-        if (o.probability < minNormal) continue;
-        const p = mass * o.probability;
-        if (Object.hasOwn(o, 'forced')) collect(o.forced, p);
-        if (Object.hasOwn(o, 'childKey')) this.#weights.set(o.childKey, (this.#weights.get(o.childKey) ?? 0) + p);
+    let unresolved = 0n, materialized = 0n, terminal = 0n;
+    const round = visitMasses(this.partition, (o, p) => {
+      if (!o || o.probability < minNormal || Object.hasOwn(o, 'unresolved')) unresolved += p;
+      else if (Object.hasOwn(o, 'terminal')) terminal += p;
+      else {
+        materialized += p;
+        this.#weights.set(o.childKey, (this.#weights.get(o.childKey) ?? 0n) + p);
       }
-    };
-    collect(this.partition, 1);
+    });
+    this.unresolvedMass = round(unresolved);
+    this.materializedMass = round(materialized);
+    this.terminalMass = round(terminal);
+    for (const [key, p] of this.#weights) this.#weights.set(key, round(p));
     this.childKeys = Object.freeze([...this.#weights.keys()]);
     Object.freeze(this);
   }
@@ -91,6 +142,33 @@ export class ChanceLedger {
   get remainingMass() { return this.partition.remainingMass; }
 
   bounds(states) { return evaluate(this.partition, states); }
+
+  weightedContribution(states, side) {
+    if (side !== 'upper' && side !== 'lower') throw new Error('Invalid side');
+    return this.bounds(states)[side === 'upper' ? 1 : 0];
+  }
+
+  // Upper bound on how far the existing children could move this endpoint.
+  // Even the optimistic evaluation keeps all unknown paths adverse.
+  attainableImprovement(states, side) {
+    const current = this.weightedContribution(states, side);
+    const [lower, upper] = evaluate(this.partition, states, side);
+    return side === 'upper' ? difference(current, upper, true) : difference(lower, current, true);
+  }
+
+  verifyRefinement(next) {
+    ChanceLedger.assertOwned(this);
+    ChanceLedger.assertOwned(next);
+    if (this.parentStateKey !== next.parentStateKey ||
+        this.row !== next.row || this.col !== next.col) throw new Error('Refinement cell mismatch');
+    verifyPartition(this.partition, next.partition);
+    return true;
+  }
+
+  refine(next) {
+    this.verifyRefinement(next);
+    return next;
+  }
 
   children(states) {
     return {bounds: this.bounds(states), weights: new Map(this.#weights)};

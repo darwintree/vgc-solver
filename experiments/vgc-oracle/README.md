@@ -14,24 +14,26 @@ node --test experiments/vgc-oracle/*.test.mjs
 
 ## Run and resume
 
-Start an upper campaign with a matching w10 file. Omit `--import-w10` to start
-from the replay alone. Use the same checkpoint directory for continuation.
+Continue an upper campaign from a version-1 checkpoint, including one from
+`ea22784`. A new directory starts from the replay. Add `--import-w10 ./w10.json`
+to seed or intersect matching w10 evidence.
 
 ```sh
 node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
-  --side upper --import-w10 ./w10.json --checkpoint ./oracle-t5 \
-  --budget-ms 1000 --batch-mib 32 --threads 1 --max-depth 2 \
-  --max-outcomes 2 --focus-pairs 2 --enable-prior false
+  --side upper --checkpoint ./oracle-t5 --budget-ms 30000 --threads 1 \
+  --max-depth 3 --max-outcomes 4 --max-widen-outcomes 32 --focus-pairs 2 \
+  --dwell-ms 140 --bootstrap-ms 75 --slice-ms 10 \
+  --explore-share 0.2 --challenger-cols 1,2,3 --json ./upper.json
 ```
 
-Probe lower bounds from P1 rows 0 and 1 using the same evidence. A fresh
-directory also works. Omit `--support-rows` for automatic binding-row selection.
+Use the same directory for a lower coverage sweep over P1 rows 0 and 1.
+Omit `--support-rows` to use all legal P1 rows.
 
 ```sh
 node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
-  --side lower --support-rows 0,1 --checkpoint ./oracle-t5 \
-  --budget-ms 1000 --batch-mib 32 --threads 1 --max-depth 2 \
-  --max-outcomes 2 --focus-pairs 2 --enable-prior false
+  --side lower --support-rows 0,1 --checkpoint ./oracle-t5 --budget-ms 30000 \
+  --threads 1 --slice-ms 25 --max-depth 2 --max-outcomes 4 \
+  --max-widen-outcomes 32 --json ./lower.json
 ```
 
 - The importer accepts `{fingerprint,p1Labels,p2Labels,L,U,y,certifiedLower,certifiedUpper}`.
@@ -50,6 +52,8 @@ node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
   rechecks witnesses and rebuilds parent cells bottom-up. Native search graphs
   are process-local. Keep the same engine build and replay inputs.
 - `--max-depth 2` allows two explicit decision edges beyond the root.
+  This is the default. Use `--max-depth 3` for a third decision on deterministic
+  or low-fanout edges (at most 1% unresolved mass when descending at depth 2).
   `0` uses direct native search only. A forced 1×1 replacement consumes no
   decision depth. Other replacements and mid-turn choices get their own
   matrices. A decision edge need not advance the turn number. Below the root,
@@ -60,10 +64,27 @@ node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
 - `--focus-pairs 2` selects up to two bottlenecks per matrix for decomposition
   in the current direction. Use `--focus-pairs '0,0;1,2'` to prioritize specific
   zero-based root coordinates. Every open pin is eligible even if earlier
-  partitions used up the automatic limit. `--max-outcomes` limits concrete nonterminal
-  paths materialized per new partition, heaviest first. Existing partitions
-  retain their weights and selection on resume. Direct native probes can
-  improve any cell, including those with unresolved tails.
+  partitions used up the automatic limit. Uncovered replies take priority
+  over pins during a lower sweep.
+- `--max-outcomes` (default 8) sets the initial number of distinct canonical
+  nonterminal children. `--max-widen-outcomes` (default 32) limits subsequent
+  widening. Start at 4 to allow 4 → 8 → 16 → 32. A cap at or below the
+  existing size leaves it intact. A campaign can widen saved partitions.
+- `--explore-share` (default 0.2, range 0 to 1) reserves upper root turns
+  for direct probes of P2 columns outside the current witness. At 0.2,
+  every fifth turn tries a challenger. `--challenger-cols` optionally limits
+  this pool to a comma-separated list of zero-based indices. Scores consider
+  the current binding P1 rows, known reductions, open width and previous
+  attempts. Unused turns return to the incumbent schedule.
+- Lower mode considers a column uncovered when every active row has
+  `L[i][j] <= -1 + 1e-12`. While any remain, only these root columns get
+  work. A focused `lowerAtLeast` probe uses at most 25 ms, targeting −0.98
+  or a smaller requested target. A refuting upper endpoint sends the probe
+  to another eligible row. If all rows refute that threshold, the best
+  remaining upper endpoint can still be tried for coverage. A column with
+  no possible improvement stays on the uncovered list. After coverage,
+  an LP over the active rows and **all** legal columns identifies the binding
+  minimum. Every proposed witness receives a full reply scan.
 - Recursive `--dwell-ms` defaults to 5000 ms per child visit, including the
   bootstrap. A child with a trivial bound in the requested direction starts
   with a root-focused advance of up to `--bootstrap-ms 2500`. Pair advances
@@ -73,12 +94,20 @@ node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
   or node cap retires the session. A productive capped advance permits one
   restart within the visit. The report counts `bootstraps`, `childAdvances`
   (including bootstraps) and `childSessions`.
-- Upper milestones are −0.02, −0.04, −0.10, −0.20 and −0.30 in P1 utility.
+- Upper milestones are −0.02, −0.04, −0.10, −0.20, −0.30, −0.34 and −0.40
+  in P1 utility.
   Lower probes start at −0.98. Override with decreasing upper or increasing
   lower targets, for example `--targets=-0.9,-0.7,-0.5` for lower.
   `--tolerance` controls root convergence (default 0.04). Meeting all
   milestones, refuting a milestone and exhausting the budget are distinct
   from convergence. `--json path` writes an invocation report.
+- `widenings` counts successful replacements at all depths. `challengerProbes`
+  counts actual root challenger advances. `uncoveredCols` lists remaining
+  P2 indices in lower mode. `rootGainPerSec` is the improvement in the
+  requested certified endpoint since preparation, divided by total wall
+  seconds. Each entry in `rootEdges` gives the `row,col` id, child count,
+  materialized and unresolved mass, and the intersected cell lower and upper
+  endpoints.
 - Other modes are `baseline`, `fresh-cell`, `col-batch` and `adaptive`.
   In these modes `--support-rows` is a count. Adaptive `--support-cols`
   controls initial exploration speed. Support can grow beyond that count.
@@ -93,6 +122,30 @@ weights. Explicit remaining mass, deferred subnormals and unselected successors
 stay unknown. Each partition checks total mass within 1e-9 and encloses the
 outward raw sum, normalized expectation and incomplete-batch reserve where
 applicable. See [certificate arithmetic](../../src/analysis/certificate-math.ts).
+
+Selection sums binary64 path products exactly by full canonical identity
+before ranking. Ties use the canonical bytes. The lexicographically smallest
+original buffer represents a newly selected key. The proof retains each
+conditional factor. On resume, every previous child keeps its ledger and
+original stepping buffer. A replacement must conserve each conditional
+total, terminal weights, native remaining mass and subnormal reserve.
+Only deferred mass can fund new children. Outcomes pointing to the parent
+or any ancestor remain unresolved. The graph checks the resulting ancestor
+intersections before publishing the replacement. A save commits the new
+set of records together by replacing the manifest.
+
+`terminalMass`, `materializedMass` (playable children) and `unresolvedMass`
+are disjoint raw path totals rounded up independently for reporting.
+`weightedContribution(states, side)` is the outward chance endpoint,
+including the adverse reserve. `attainableImprovement(states, side)`
+measures the maximum endpoint movement from closing existing children
+to their opposite bounds while keeping that reserve adverse.
+
+If those children cannot reach the requested cell threshold, the scheduler
+checks how much more mass the cap would expose. It doubles the child count
+when it can recover at least 10% of the unresolved tail or enough mass
+to span the remaining shortfall at full utility width. Otherwise it probes the parent
+directly. These estimates only schedule work.
 
 Each snapshot intersects every cell, including incidental improvements.
 Crossing evidence is rejected. The LP proposes witnesses. BigInt-directed
@@ -126,7 +179,7 @@ at a time. `--batch-mib` limits native retained allocations per batch.
 In-flight allocations can overshoot before retirement. Process RSS also
 includes JS ledgers, transition buffers and runtime overhead.
 
-A historical smoke check before child bootstrapping used the two commands above on working tree
+A historical smoke check before child bootstrapping used 1000 ms, 32 MiB, depth 2 and two outcomes on working tree
 `635817b` plus these edits, Node 25.8.1, Rust 1.90.0, native release, one
 thread, no prior, zero warmups and one sample per direction. The w10-format
 input was generated from a 25 ms native snapshot with a five-column candidate.
@@ -141,3 +194,24 @@ Replay PP was unchanged, P1 `[7,12,11,20] [8,11,16,8]` and P2
 Both reached decision depth 2 and stopped on budget. Peak native retained
 bytes were 33,556,170 and 33,569,704 respectively against 33,554,432 configured.
 These samples verify continuation only. They do not establish a speedup.
+
+### Batch 2A continuation check
+
+With the same unchanged Turn 5 PP above, Node 25.8.1 and Rust 1.90.0,
+a native release run used one thread, the default prior, 256 MiB, zero
+warmups and one sample per direction. The initial checkpoint came from
+`ea22784` with `--mode recursive --cases 2700441321_r4 --side upper
+--max-outcomes 4 --focus-pairs 2 --budget-ms 250 --threads 1` and a fresh
+checkpoint directory. The Batch 2A working tree then ran the upper and
+lower commands in [Run and resume](#run-and-resume) with `--budget-ms 3000`
+against that directory.
+
+| Run | Prepare ms | Native search ms | Total ms | Certified interval | Converged |
+| --- | ---: | ---: | ---: | --- | --- |
+| Initial checkpoint | 32.81 | 202.02 | 280.60 | [−1, 1] | No |
+| Upper continuation | 48.74 | 2010.94 | 3043.95 | [−1, 1] | No |
+| Lower sweep | 69.15 | 2747.28 | 3023.64 | [−0.911549, 1] | No |
+
+The upper run widened two edges and issued 42 challenger probes. The lower
+run finished with all 80 columns covered. Both continuations reached depth
+1 in this sample. The deterministic battle tests exercise depth 3.

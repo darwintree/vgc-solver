@@ -82,6 +82,32 @@ test('atomic generations rederive parent cells bottom-up and survive interruptio
   assert.throws(() => store.load(p), /digest/);
 });
 
+test('a saved mixed witness is verified against derived cells before its parent is restored', t => {
+  const store = new CheckpointStore(directory(t));
+  const p = prepare(leftoversThreeHKO()), graph = new LedgerGraph(createState(p));
+  const {root} = graph;
+  const i = root.p1Labels.indexOf('Seismic Toss'), j = root.p2Labels.indexOf('Seismic Toss');
+  const [key] = decompose(graph, p, root, i, j, 2).childKeys;
+  const child = graph.states.get(key);
+  // Column 0 alone beats the saved mixture on direct evidence. The two
+  // partitions complete [[0.5, -0.25], [-0.5, 0.25]] with value zero.
+  const y = [1 / 3, 2 / 3];
+  child.merge({...child, U: [[0.5, 1], [-0.5, 1]], y: [1, 0]});
+  for (const row of child.rows) {
+    graph.attach(new ChanceLedger({parentStateKey: key, row, col: 1, remainingMass: 0, outcomes: [
+      {probability: 0.25, terminal: row ? 1 : -1}, {probability: 0.75, terminal: 0},
+    ]}));
+  }
+  child.verify({y});
+  graph.recompute();
+  assert.equal(root.U[i][j], 0);
+  store.save(graph);
+  const restored = store.load(p);
+  assert.deepEqual(restored.states.get(key).y, y);
+  assert.equal(restored.states.get(key).certifiedUpper, 0);
+  assert.equal(restored.root.U[i][j], 0);
+});
+
 test('one child refinement propagates to both parents before the shared root is verified', () => {
   const [root, a, b, child] = [0, 1, 2, 3].map(i => new StateLedger({
     ctxFingerprint: 'aa', canonicalHex: '0' + i, stateBuf: Buffer.from([i]), actions1: ['01'], actions2: ['02'],
@@ -143,4 +169,99 @@ test('publication verifies a reused orphan before replacing a valid manifest', t
   assert.throws(() => store.save(graph), /digest/);
   assert.deepEqual(readFileSync(store.manifest), original);
   assert.deepEqual(store.load(p).root.L, [[-1, -1], [-1, -1]]);
+});
+
+test('atomic refinement guards all ancestors of shared children before inserting dependencies', () => {
+  const [root, a, b, shared, child, extra] = [0, 1, 2, 3, 4, 5].map(i => new StateLedger({
+    ctxFingerprint: 'aa', canonicalHex: '0' + i, stateBuf: Buffer.of(i), actions1: ['01'], actions2: ['02'],
+  }));
+  const graph = new LedgerGraph(root);
+  for (const game of [a, b, shared, child]) graph.states.set(game.key, game);
+  const edge = (parent, outcomes) => new ChanceLedger({
+    parentStateKey: parent.key, row: 0, col: 0, remainingMass: 0, outcomes,
+  });
+  const link = (game, probability = 1) => ({childKey: game.key, probability});
+  graph.attach(edge(root, [link(a, 0.5), link(b, 0.5)]));
+  for (const game of [a, b]) graph.attach(edge(game, [link(shared)]));
+  const first = graph.attach(edge(shared, [link(child, 0.25), {probability: 0.75, unresolved: true}]));
+  const additions = new Map([[extra.key, extra]]);
+  assert.throws(() => graph.refineEdge(edge(shared, [link(extra)]), additions), /child/);
+  assert.equal(graph.edges.get(shared.key).get('0,0'), first);
+  assert.equal(graph.states.size, 5);
+  const second = graph.refineEdge(edge(shared, [link(child, 0.25), link(extra, 0.25),
+    ...[root, a, b, shared].map(g => link(g, 0.125))]), additions);
+  assert.equal(second.unresolvedMass, 0.5);
+  assert.deepEqual(second.childKeys, [child.key, extra.key]);
+  assert.equal(graph.states.get(child.key), child);
+  const tail = graph.attach(edge(extra, [link(root)]));
+  assert.equal(tail.unresolvedMass, 1);
+  child.merge({...child, L: [[1]]});
+  extra.merge({...extra, L: [[1]]});
+  graph.recompute(new Set([child.key, extra.key]));
+  assert.equal(root.certifiedLower, 0);
+});
+
+test('only owned immutable partitions can be checked and published', () => {
+  const root = new StateLedger({ctxFingerprint: 'aa', canonicalHex: '00', stateBuf: Buffer.of(0),
+    actions1: ['01'], actions2: ['02']});
+  const graph = new LedgerGraph(root);
+  const first = new ChanceLedger({parentStateKey: root.key, row: 0, col: 0, remainingMass: 0,
+    outcomes: [{probability: 1, unresolved: true}]});
+  let reads = 0;
+  const fake = Object.create(ChanceLedger.prototype, {
+    ...Object.getOwnPropertyDescriptors(first),
+    partition: {get() {
+      reads++;
+      return reads === 1 ? first.partition : {remainingMass: 0, outcomes: [{probability: 1, terminal: 1}]};
+    }},
+  });
+  assert.throws(() => graph.attach(fake), /Invalid chance ledger/);
+  graph.attach(first);
+  for (const candidate of [fake, new Proxy(first, {})]) {
+    assert.throws(() => first.verifyRefinement(candidate), /Invalid chance ledger/);
+    assert.throws(() => graph.refineEdge(candidate), /Invalid chance ledger/);
+  }
+  assert.equal(reads, 0);
+  assert.equal(graph.edges.get(root.key).get('0,0'), first);
+  assert.deepEqual(first.bounds(), [-1, 1]);
+});
+
+test('a contradictory ancestor rejects the entire initial attachment before publication', () => {
+  const [root, mid, leaf] = [0, 1, 2].map(i => new StateLedger({
+    ctxFingerprint: 'aa', canonicalHex: '0' + i, stateBuf: Buffer.of(i), actions1: ['01'], actions2: ['02'],
+  }));
+  const graph = new LedgerGraph(root);
+  const attach = (parent, child) => graph.attach(new ChanceLedger({parentStateKey: parent.key,
+    row: 0, col: 0, remainingMass: 0, outcomes: [{probability: 1, childKey: child.key}]}),
+    new Map([[child.key, child]]));
+  root.merge({...root, U: [[0]]});
+  leaf.merge({...leaf, L: [[1]]});
+  attach(root, mid);
+  assert.throws(() => attach(mid, leaf), /intersection/);
+  assert.deepEqual([...graph.states.keys()], [root.key, mid.key]);
+  assert.deepEqual([...graph.edges.keys()], [root.key]);
+  assert.deepEqual([mid.L[0][0], mid.certifiedLower, root.certifiedUpper], [-1, -1, 0]);
+  const draw = new ChanceLedger({parentStateKey: mid.key, row: 0, col: 0, remainingMass: 0,
+    outcomes: [{probability: 1, terminal: 0}]});
+  graph.attach(draw);
+  assert.equal(root.certifiedLower, 0);
+});
+
+test('a contradictory ancestor rejects the entire refinement before publication', () => {
+  const [root, mid, leaf] = [0, 1, 2].map(i => new StateLedger({
+    ctxFingerprint: 'aa', canonicalHex: '0' + i, stateBuf: Buffer.of(i), actions1: ['01'], actions2: ['02'],
+  }));
+  const graph = new LedgerGraph(root);
+  graph.states.set(mid.key, mid);
+  root.merge({...root, U: [[0]]});
+  leaf.merge({...leaf, L: [[1]]});
+  const edge = (parent, child) => new ChanceLedger({parentStateKey: parent.key, row: 0, col: 0, remainingMass: 0,
+    outcomes: [{probability: 1, ...(child ? {childKey: child.key} : {unresolved: true})}]});
+  graph.attach(edge(root, mid));
+  const initial = graph.attach(edge(mid));
+  graph.recompute();
+  assert.throws(() => graph.refineEdge(edge(mid, leaf), new Map([[leaf.key, leaf]])), /intersection/);
+  assert.equal(graph.edges.get(mid.key).get('0,0'), initial);
+  assert.equal(graph.states.size, 2);
+  assert.deepEqual([mid.L[0][0], mid.certifiedLower, root.certifiedUpper], [-1, -1, 0]);
 });

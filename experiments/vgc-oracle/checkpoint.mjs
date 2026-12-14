@@ -31,13 +31,14 @@ export function importW10(w10Path, battleOrPrepared) {
 
 // A back-edge has no independent certificate. Keep its probability inside
 // the original conditional partition, including any forced replacements.
-function withoutBackEdges(edge, ancestors) {
+export function deferChildren(edge, excluded) {
+  if (!excluded.size) return edge;
   let changed = false;
   const rewrite = ({remainingMass, outcomes}) => ({
     remainingMass,
     outcomes: outcomes.map(o => {
       if (Object.hasOwn(o, 'forced')) return {probability: o.probability, forced: rewrite(o.forced)};
-      if (Object.hasOwn(o, 'childKey') && ancestors.has(o.childKey)) {
+      if (Object.hasOwn(o, 'childKey') && excluded.has(o.childKey)) {
         changed = true;
         return {probability: o.probability, unresolved: true};
       }
@@ -58,7 +59,17 @@ export class LedgerGraph {
     this.attempts = new Map();
   }
 
-  attach(edge) {
+  // The entire restored graph is private until one bottom-up pass succeeds.
+  static restore(root, states, edges, witnesses) {
+    const graph = new LedgerGraph(root);
+    graph.states = states;
+    for (const edge of edges) graph.#publish(edge, {restoring: true});
+    graph.#propagate(new Set(states.keys()), states, graph.edges, game => game, witnesses);
+    return graph;
+  }
+
+  guardEdge(edge) {
+    ChanceLedger.assertOwned(edge);
     const {parentStateKey: key, row, col} = edge;
     const parent = this.states.get(key);
     if (!parent?.rows.includes(row) || !parent.cols.includes(col)) throw new Error('Invalid partition parent');
@@ -67,14 +78,56 @@ export class LedgerGraph {
     for (const ancestor of ancestors) {
       for (const parentKey of this.#parents.get(ancestor) ?? []) ancestors.add(parentKey);
     }
-    edge = withoutBackEdges(edge, ancestors);
-    for (const child of edge.childKeys) {
-      if (!this.states.has(child)) throw new Error('Missing checkpoint child');
-    }
-    if (!this.edges.has(key)) this.edges.set(key, new Map());
-    const cells = this.edges.get(key);
+    return deferChildren(edge, ancestors);
+  }
+
+  attach(edge, additions) {
+    return this.#publish(edge, {additions});
+  }
+
+  refineEdge(edge, additions) {
+    return this.#publish(edge, {refining: true, additions});
+  }
+
+  #publish(candidate, {refining = false, restoring = false, additions = new Map()}) {
+    const edge = this.guardEdge(candidate);
+    const {parentStateKey: key, row, col} = edge;
+    const cells = this.edges.get(key) ?? new Map();
     const id = row + ',' + col;
-    if (cells.has(id)) throw new Error('Duplicate cell partition');
+    const previous = cells.get(id);
+    if (refining) {
+      if (!previous) throw new Error('Missing partition to refine');
+      previous.verifyRefinement(edge);
+    } else if (previous) throw new Error('Duplicate cell partition');
+    const staged = new Map();
+    for (const child of edge.childKeys) {
+      if (this.states.has(child)) continue;
+      const game = additions.get(child);
+      if (game?.key !== child) throw new Error('Missing checkpoint child');
+      staged.set(child, game);
+    }
+    if (!restoring) {
+      // Recompute on private copies first. A contradiction may surface
+      // several levels above the proposed edge through a shared child.
+      const states = new Map([...this.states, ...staged]);
+      const edges = new Map(this.edges);
+      edges.set(key, new Map(cells).set(id, edge));
+      const updates = new Map();
+      const writable = game => {
+        const copy = Object.create(game);
+        copy.L = game.L.map(row => [...row]);
+        copy.U = game.U.map(row => [...row]);
+        updates.set(game, copy);
+        states.set(game.key, copy);
+        return copy;
+      };
+      this.#propagate(new Set([key, ...staged.keys()]), states, edges, writable);
+      for (const [game, copy] of updates) Object.assign(game, copy);
+    }
+    // Publish only after every check. Refinement retains every previous
+    // dependency, so the reverse index only ever needs insertions.
+    for (const [child, game] of staged) this.states.set(child, game);
+    this.edges.set(key, cells);
     cells.set(id, edge);
     for (const child of edge.childKeys) {
       if (!this.#parents.has(child)) this.#parents.set(child, new Set());
@@ -86,20 +139,28 @@ export class LedgerGraph {
   // Shared children may have several incoming residuals. No threshold is
   // attached to a state or used to derive its certificate.
   recompute(dirty = new Set(this.states.keys())) {
+    this.#propagate(dirty, this.states, this.edges, game => game);
+  }
+
+  #propagate(dirty, states, edges, writable, witnesses) {
     const done = new Set(), active = new Set(), updated = new Set();
     const visit = key => {
       if (done.has(key)) return;
       if (active.has(key)) throw new Error('Cyclic checkpoint dependency');
       active.add(key);
-      const game = this.states.get(key);
+      let game;
       let changed = dirty.has(key);
-      for (const edge of this.edges.get(key)?.values() ?? []) {
+      for (const edge of edges.get(key)?.values() ?? []) {
         for (const child of edge.childKeys) visit(child);
         if (dirty.has(key) || edge.childKeys.some(child => updated.has(child))) {
-          changed = game.derive(edge, edge.bounds(this.states)) || changed;
+          game ??= writable(states.get(key));
+          changed = game.derive(edge, edge.bounds(states)) || changed;
         }
       }
       if (changed) {
+        game ??= writable(states.get(key));
+        const saved = witnesses?.get(key);
+        if (saved) game.verify(saved, true);
         game.solveFull();
         updated.add(key);
       }
@@ -107,6 +168,7 @@ export class LedgerGraph {
       done.add(key);
     };
     visit(this.root.key);
+    for (const key of dirty) if (!done.has(key)) visit(key);
   }
 }
 
@@ -161,20 +223,20 @@ export class CheckpointStore {
     const records = manifest.states.map(record);
     const buffers = records.map(r => Buffer.from(r.state, 'base64'));
     const identities = canonicalizeBatch(p.ctxBuf, buffers);
-    const states = new Map();
+    const states = new Map(), witnesses = new Map();
     records.forEach((r, i) => {
       const game = createState(p, buffers[i], identities[i]);
       if (states.has(game.key) || game.canonicalHash !== r.canonicalHash) throw new Error('Invalid checkpoint identity');
-      game.merge(r, true);
+      const {x, y, ...direct} = r;
+      game.merge(direct);
+      witnesses.set(game.key, {x, y});
       states.set(game.key, game);
     });
     const root = states.get(manifest.root);
     if (root?.fingerprint !== p.fingerprint) throw new Error('Checkpoint root mismatch');
-    const graph = new LedgerGraph(root);
-    graph.states = states;
+    const edges = manifest.edges.map(id => new ChanceLedger(record(id)));
+    const graph = LedgerGraph.restore(root, states, edges, witnesses);
     graph.attempts = new Map(manifest.attempts);
-    for (const id of manifest.edges) graph.attach(new ChanceLedger(record(id)));
-    graph.recompute();
     return graph;
   }
 }

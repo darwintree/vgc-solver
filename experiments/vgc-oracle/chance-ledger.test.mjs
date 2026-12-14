@@ -25,6 +25,18 @@ test('subnormal branches are unknown even when labelled terminal', () => {
   assert.equal(edge.outcomes[1].probability, Number.MIN_VALUE);
 });
 
+test('refinement preserves the number and mass of subnormal leaves per conditional', () => {
+  const nested = (...counts) => chance([{probability: 1, forced: {remainingMass: 0, outcomes: [
+    {probability: 1, terminal: 0},
+    ...counts.map(n => ({probability: n * Number.MIN_VALUE, unresolved: true})),
+  ]}}]);
+  const before = nested(2), split = nested(1, 1);
+  assert.ok(split.bounds()[1] > before.bounds()[1]);
+  assert.throws(() => before.refine(split), /mass/);
+  assert.throws(() => before.refine(nested(1)), /mass/);
+  assert.ok(before.verifyRefinement(nested(2)));
+});
+
 test('raw and normalized evaluations are enclosed for both signs and either mass error', () => {
   for (const terminal of [-1, 1]) for (const delta of [2 ** -32, -(2 ** -32)]) {
     const outcomes = [{probability: 0.5, terminal}, {probability: 0.5 + delta, terminal: 0}];
@@ -84,4 +96,46 @@ test('only own outcome variants contribute evidence and dependencies', () => {
   }
   const leaf = Object.assign(Object.create({forced: {}, childKey: 'other'}), {probability: 1, terminal: 0});
   assert.deepEqual(chance([leaf]).bounds(), [0, 0]);
+});
+
+test('conditional mass and attainable movement leave unresolved reserves adverse on either side', () => {
+  const edge = chance([{probability: 0.25, terminal: -1}, {probability: 0.25, childKey: 'k'},
+    {probability: 0.5, forced: {remainingMass: 0, outcomes: [
+      {probability: 0.5, childKey: 'k'}, {probability: 0.5, unresolved: true},
+    ]}}]);
+  const states = new Map([['k', child(-0.5, 0.25)]]);
+  assert.deepEqual([edge.materializedMass, edge.terminalMass, edge.unresolvedMass], [0.5, 0.25, 0.25]);
+  assert.equal(edge.weightedContribution(states, 'lower'), -0.75);
+  assert.equal(edge.weightedContribution(states, 'upper'), 0.125);
+  for (const side of ['lower', 'upper']) assert.equal(edge.attainableImprovement(states, side), 0.375);
+  const tiny = chance([{probability: 1, terminal: 0}, {probability: 2 ** -600, forced: {
+    remainingMass: 2 ** -600, outcomes: [{probability: 1, terminal: 1}],
+  }}]);
+  assert.equal(tiny.unresolvedMass, Number.MIN_VALUE);
+});
+
+test('refinement conserves native reserves, terminal utilities and each conditional child mass', () => {
+  const first = {probability: 0.25, childKey: 'a'}, draw = {probability: 0.25, terminal: 0};
+  const pending = {probability: 0.25, unresolved: true};
+  const before = chance([first, draw, pending], 0.25);
+  const after = chance([first, draw, {probability: 0.125, childKey: 'b'},
+    {probability: 0.125, unresolved: true}], 0.25);
+  assert.equal(before.verifyRefinement(after), true);
+  assert.equal(before.refine(after), after);
+  assert.equal(before.unresolvedMass, 0.5);
+  assert.equal(after.unresolvedMass, 0.375);
+  for (const change of [{parentStateKey: 'other'}, {row: 1}, {col: 1}]) {
+    assert.throws(() => before.refine(new ChanceLedger({...after.toJSON(), ...change})), /cell/);
+  }
+  for (const replacement of [
+    chance([first, draw, {...pending, probability: 0.25 - 2 ** -34}], 0.25),
+    chance([first, draw, pending, {probability: 0.25, childKey: 'b'}]),
+    chance([first, {...draw, terminal: -1}, pending], 0.25),
+    chance([{...first, childKey: 'b'}, draw, pending], 0.25),
+    chance([{...first, probability: 0.125}, draw, {probability: 0.375, childKey: 'b'}], 0.25),
+  ]) assert.throws(() => before.refine(replacement));
+  const nested = (a, b) => chance([a, b].map(o => ({probability: 0.5, forced: {
+    remainingMass: 0, outcomes: [{...o, probability: 1}],
+  }})));
+  assert.throws(() => nested(first, pending).refine(nested(pending, first)));
 });

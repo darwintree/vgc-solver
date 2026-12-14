@@ -10,7 +10,9 @@ const usage = `node experiments/vgc-oracle/run.mjs --cases id_rN[,id_rN...]
   --support-cols N  --support-rows N  --side upper|both  --lower-share 0.2
   recursive: --side upper|lower  --import-w10 path  --checkpoint directory
   --bootstrap-ms N  --dwell-ms N  (recursive defaults 2500, 5000 and --slice-ms 350)
-  --max-depth N  --max-outcomes N  --focus-pairs N|row,col[;row,col...]  --support-rows i[,i...]
+  --max-depth N  --max-outcomes N  --max-widen-outcomes N
+  --explore-share 0.2  --challenger-cols i[,i...]
+  --focus-pairs N|row,col[;row,col...]  --support-rows i[,i...]
   --targets 0,-0.2,-0.4,-0.6,-0.8,-0.96
   --slice-ms N  --budget-ms N  --checkpoints ms[,ms...]  --json path
 Wall time includes batch setup and retirement. RSS is the largest individual
@@ -19,6 +21,7 @@ process peak in MiB. WR width is in percentage points, counting draws as half.`;
 export function parseOptions(args) {
   const fields = ['cases', 'mode', 'threads', 'tolerance', 'max-nodes', 'batch-mib', 'enable-prior',
     'support-cols', 'support-rows', 'side', 'import-w10', 'checkpoint', 'max-depth', 'max-outcomes', 'focus-pairs',
+    'max-widen-outcomes', 'explore-share', 'challenger-cols',
     'bootstrap-ms', 'dwell-ms', 'slice-ms', 'budget-ms', 'checkpoints', 'targets', 'lower-share', 'json'];
   const {values} = parseArgs({args, options: {
     ...Object.fromEntries(fields.map(key => [key, {type: 'string'}])),
@@ -46,9 +49,14 @@ export function parseOptions(args) {
       if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) invalid(flag);
       return Number(v);
     });
-    if (values['support-rows'] !== undefined) {
-      options.supportRows = indices(values['support-rows'], 'support-rows');
-      if (new Set(options.supportRows).size !== options.supportRows.length) invalid('support-rows');
+    for (const [flag, key] of [['support-rows', 'supportRows'], ['challenger-cols', 'challengerCols']]) {
+      if (values[flag] === undefined) continue;
+      options[key] = indices(values[flag], flag);
+      if (new Set(options[key]).size !== options[key].length) invalid(flag);
+    }
+    if (values['explore-share'] !== undefined) {
+      options.exploreShare = Number(values['explore-share']);
+      if (!values['explore-share'].trim() || !(options.exploreShare >= 0 && options.exploreShare <= 1)) invalid('explore-share');
     }
     if (values['focus-pairs']?.includes(',')) {
       options.pairs = values['focus-pairs'].split(';').map(v => indices(v, 'focus-pairs'));
@@ -56,13 +64,14 @@ export function parseOptions(args) {
       options.focusPairs = options.pairs.length;
     }
   } else {
-    for (const key of ['import-w10', 'checkpoint', 'max-depth', 'max-outcomes', 'focus-pairs', 'bootstrap-ms', 'dwell-ms']) {
+    for (const key of ['import-w10', 'checkpoint', 'max-depth', 'max-outcomes', 'max-widen-outcomes',
+      'explore-share', 'challenger-cols', 'focus-pairs', 'bootstrap-ms', 'dwell-ms']) {
       if (values[key] !== undefined) invalid(key);
     }
   }
   for (const [flag, key] of Object.entries({
     threads: 'threads', 'max-nodes': 'maxNodes', 'batch-mib': 'batchMiB', 'support-cols': 'supportCols',
-    ...(recursive ? {'max-depth': 'maxDepth', 'max-outcomes': 'maxOutcomes',
+    ...(recursive ? {'max-depth': 'maxDepth', 'max-outcomes': 'maxOutcomes', 'max-widen-outcomes': 'maxWidenOutcomes',
       'bootstrap-ms': 'bootstrapMs', 'dwell-ms': 'dwellMs',
       ...(!options.pairs && {'focus-pairs': 'focusPairs'})} : {'support-rows': 'supportRows'}),
     'slice-ms': 'sliceMs', 'budget-ms': 'budgetMs',

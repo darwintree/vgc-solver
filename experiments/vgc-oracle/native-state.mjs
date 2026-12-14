@@ -10,6 +10,7 @@ import {
 } from '../../dist/src/native/index.js';
 import {formatSideAction} from '../../dist/src/engine/adapter.js';
 import {prepareNativeBattle} from '../../dist/src/native/solve-battle.js';
+import {minNormal, visitMasses} from './mass.mjs';
 import {StateLedger, stateKey} from './ledger.mjs';
 
 const inspector = fileURLToPath(new URL('../../native/vgc-core/target/release/examples/inspect_partition', import.meta.url));
@@ -99,44 +100,75 @@ export function createState(prepared, stateBuf = prepared.stateBuf, identity) {
   }
 }
 
+function outcomeField(outcome, key) {
+  if (!outcome || !Object.hasOwn(outcome, key)) throw new Error('Invalid native outcome field: ' + key);
+  return outcome[key];
+}
+
 // A forced replacement is itself a conditional distribution. Keep each factor
 // intact, including its own unknown mass, even if a path product underflows.
-export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity) {
+export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity, retainedKeys = []) {
   const {ctx, ctxBuf, ctxFingerprint} = prepared;
   if (parent.ctxFingerprint !== ctxFingerprint || !parent.rows.includes(row) || !parent.cols.includes(col)) {
     throw new Error('Invalid parent or action pair');
   }
   const leaves = [];
-  function step(buf, a, b, mass, depth) {
+  function step(buf, a, b, depth) {
     const result = stepBattleNative(ctxBuf, buf, a, b);
-    const outcomes = result.outcomes.map(({prob: probability, terminal, stateBuf}) => {
-      if (probability < 2 ** -1022) return {probability, unresolved: true};
+    if (!result || !Object.hasOwn(result, 'outcomes') || !Array.isArray(result.outcomes) ||
+        !Object.hasOwn(result, 'remainingMass')) throw new Error('Invalid native step result');
+    const outcomes = Array.from(result.outcomes, outcome => {
+      const probability = outcomeField(outcome, 'prob');
+      const terminal = outcomeField(outcome, 'terminal');
+      const stateBuf = outcomeField(outcome, 'stateBuf');
+      if (!Number.isFinite(probability) || probability <= 0 || ![null, -1, 0, 1].includes(terminal) ||
+          !Buffer.isBuffer(stateBuf) || !stateBuf.length) throw new Error('Invalid native outcome payload');
+      if (probability < minNormal) return {probability, unresolved: true};
       if (terminal !== null) return {probability, terminal};
-      const weight = mass * probability;
       if (depth < 8 && decodePersistentState(ctx, stateBuf).phase.kind === 'switch') {
         const left = legalActionsNative(ctxBuf, stateBuf, 0);
         const right = legalActionsNative(ctxBuf, stateBuf, 1);
         if (left.length === 1 && right.length === 1) {
-          return {probability, forced: step(stateBuf, encodeSideAction(left[0]), encodeSideAction(right[0]), weight, depth + 1)};
+          return {probability, forced: step(stateBuf, encodeSideAction(left[0]), encodeSideAction(right[0]), depth + 1)};
         }
       }
       const leaf = {probability, unresolved: true};
-      leaves.push({leaf, stateBuf, weight});
+      leaves.push({leaf, stateBuf});
       return leaf;
     });
     return {outcomes, remainingMass: result.remainingMass};
   }
   const partition = step(parent.stateBuf, Buffer.from(parent.actions1[row], 'hex'),
-    Buffer.from(parent.actions2[col], 'hex'), 1, 0);
-  const selected = leaves.sort((a, b) => b.weight - a.weight).slice(0, maxOutcomes);
-  const identities = canonicalizeBatch(ctxBuf, selected.map(o => o.stateBuf));
-  const children = new Map();
-  selected.forEach(({leaf, stateBuf}, i) => {
+    Buffer.from(parent.actions2[col], 'hex'), 0);
+  const identities = canonicalizeBatch(ctxBuf, leaves.map(o => o.stateBuf));
+  const groups = new Map(), byLeaf = new Map();
+  leaves.forEach(({leaf, stateBuf}, i) => {
     const identity = identities[i];
     const key = stateKey(ctxFingerprint, identity.canonicalHex);
+    if (!groups.has(key)) groups.set(key, {key, stateBuf, identity, mass: 0n});
+    const group = groups.get(key);
+    if (Buffer.compare(stateBuf, group.stateBuf) < 0) group.stateBuf = stateBuf;
+    byLeaf.set(leaf, group);
+  });
+  visitMasses(partition, (leaf, mass) => {
+    const group = byLeaf.get(leaf);
+    if (group) group.mass += mass;
+  });
+  // Old checkpoints may have selected individual paths, so reserve those
+  // keys first. Mark every matching path, preserving its conditional weight.
+  const retained = new Set(retainedKeys);
+  for (const key of retained) if (!groups.has(key)) throw new Error('Missing retained successor');
+  const ranked = Array.from(groups.values()).sort((a, b) =>
+    Number(retained.has(b.key)) - Number(retained.has(a.key)) ||
+    (a.mass === b.mass ? (a.key < b.key ? -1 : 1) : a.mass > b.mass ? -1 : 1));
+  const children = new Map();
+  for (const {key, stateBuf, identity} of ranked.slice(0, Math.max(maxOutcomes, retained.size))) {
+    children.set(key, {stateBuf: Buffer.from(stateBuf), identity});
+  }
+  for (const [leaf, {key}] of byLeaf) {
+    if (!children.has(key)) continue;
     delete leaf.unresolved;
     leaf.childKey = key;
-    if (!children.has(key)) children.set(key, {stateBuf, identity});
-  });
+  }
   return {partition, children};
 }

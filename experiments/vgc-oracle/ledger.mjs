@@ -138,8 +138,8 @@ export class RootLedger {
     return intersectOwned(this, L, U);
   }
 
-  verify({x, y}) {
-    verifyOwned(this, snapshotWitness(x, this.rows.length), snapshotWitness(y, this.cols.length));
+  verify({x, y}, seed = false) {
+    verifyOwned(this, snapshotWitness(x, this.rows.length), snapshotWitness(y, this.cols.length), seed);
   }
 
   solve(matrix) {

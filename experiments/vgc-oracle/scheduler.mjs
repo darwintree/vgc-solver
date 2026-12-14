@@ -1,4 +1,4 @@
-import {verifyWeights} from '../../dist/src/analysis/certificate-math.js';
+import {difference, verifyWeights} from '../../dist/src/analysis/certificate-math.js';
 
 export const defaultTargets = [0, -0.2, -0.4, -0.6, -0.8, -0.96];
 
@@ -259,7 +259,10 @@ export function residualTargets(side, target, endpoint, terms) {
     // If this child cannot cover the deficit, share it by available capacity.
     const change = deficit <= t.capacity ? deficit / t.weight :
       (t.upper - t.lower) * Math.min(1, deficit / total);
-    const threshold = Math.max(t.lower, Math.min(t.upper, start - sign * change));
+    let threshold = Math.max(t.lower, Math.min(t.upper, start - sign * change));
+    // Cancellation in the mixture can make the deficit smaller than one
+    // ulp of this cell. Round one binary64 unit toward the open endpoint.
+    if (threshold === start) threshold = difference(start, sign * Number.MIN_VALUE, sign < 0);
     return {...t, threshold, deficit};
   });
 }
@@ -295,7 +298,7 @@ export function campaignTasks(game, side, target, attempts, seeds = []) {
   }
   const active = tasks(witness);
   const useIncumbent = upper || (game.certifiedLower > -1 && (visits > 0 || !seeds.length));
-  if (active.length && visits % 4 !== 3 && useIncumbent) return active;
+  if (active.length && (upper || visits % 4 !== 3) && useIncumbent) return active;
 
   const binding = upper ? ranked(own, j => -Math.max(...game.U.map(row => row[j]))) :
     ranked(own, i => game.U[i].reduce((sum, u, j) => sum + u * game.y[j], 0));
@@ -312,4 +315,71 @@ export function campaignTasks(game, side, target, attempts, seeds = []) {
   // Every pure candidate can be refuted while a mixed witness remains viable.
   if (active.length) return active;
   return tasks(game.optimisticWitness(side));
+}
+
+// A zero-weight column can improve the incumbent only if it can help
+// against the rows currently attaining the upper ceiling.
+export function challengerTask(game, target, attempts, columns = game.cols) {
+  const mix = verifyWeights(game.y, game.cols.length);
+  const ceilings = game.U.map(row => mix.expectation(row, true));
+  const ceiling = Math.max(...ceilings);
+  const binding = game.rows.filter(i => ceilings[i] >= ceiling - 1e-12);
+  let best;
+  for (const col of columns) {
+    if (game.y[col] > 0) continue;
+    let potential = 0, candidate;
+    for (const row of binding) {
+      const l = game.L[row][col], u = game.U[row][col];
+      // Reward demonstrated reductions as well as remaining headroom.
+      potential += ceiling - l + ceiling - u;
+      if (l >= ceiling || l === u) continue;
+      const score = (Math.min(ceiling, u) - l) / (1 + (attempts[row + ',' + col] ?? 0));
+      const threshold = Math.max(l, Math.min(target, (l + u) / 2));
+      if (!candidate || score > candidate.score) candidate = {row, col, threshold, score};
+    }
+    if (!candidate) continue;
+    candidate.score *= 1 + potential / (4 * binding.length);
+    if (!best || candidate.score > best.score) best = candidate;
+  }
+  return best;
+}
+
+export function uncoveredColumns(game, rows) {
+  return game.cols.filter(j => rows.every(i => game.L[i][j] <= -1 + 1e-12));
+}
+
+// While any column still pins every supported mixture to -1, a better
+// bound in another column cannot lift the floor. Return only sweep tasks.
+export function lowerTasks(game, target, attempts, rows = game.rows) {
+  const uncovered = uncoveredColumns(game, rows);
+  const tasks = [];
+  const seen = (i, j) => attempts[i + ',' + j] ?? 0;
+  if (uncovered.length) {
+    for (const col of uncovered) {
+      const bestUpper = Math.max(...rows.map(i => game.U[i][col]));
+      if (bestUpper <= -1 + 1e-12) continue;
+      const threshold = Math.min(-0.98, target, bestUpper);
+      for (const row of rows) {
+        const u = game.U[row][col];
+        if (u < threshold || u <= game.L[row][col]) continue;
+        const score = (1 + u - threshold) / (1 + seen(row, col));
+        tasks.push({row, col, threshold, score, sweep: true});
+      }
+    }
+    return tasks.sort((a, b) => b.score - a.score);
+  }
+
+  const {x, floors} = game.lowerSupport(rows);
+  game.verify({x});
+  const floor = Math.min(...floors);
+  for (const col of game.cols) {
+    if (floors[col] > floor + 1e-12) continue;
+    const terms = rows.map(row => ({row, col, weight: x[row], lower: game.L[row][col], upper: game.U[row][col]}));
+    for (const t of residualTargets('lower', target, floors[col], terms)) {
+      tasks.push({...t, score: Math.min(t.capacity, t.deficit) / (1 + seen(t.row, col))});
+    }
+  }
+  // A binding column may already be exact on this support. Seek a
+  // different witness, still checked against every legal column.
+  return tasks.length ? tasks.sort((a, b) => b.score - a.score) : campaignTasks(game, 'lower', target, attempts, rows);
 }

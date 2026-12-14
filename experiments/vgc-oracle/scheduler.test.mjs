@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {trivialPriorityKO} from '../../dist/src/cases.js';
 import {OneVsOneSolver} from '../../dist/src/solver.js';
 import {RootLedger} from './ledger.mjs';
-import {campaignTasks, residualTargets, Scheduler} from './scheduler.mjs';
+import {campaignTasks, challengerTask, lowerTasks, residualTargets, Scheduler, uncoveredColumns} from './scheduler.mjs';
 import {defaults, MiB, peakRssBytes, runCase} from './worker.mjs';
 import {parseOptions} from './run.mjs';
 
@@ -183,6 +183,21 @@ test('residual allocation shares an unattainable individual deficit across the o
   }
 });
 
+test('sub-ulp residuals request strict movement on both sides of a mixed milestone', () => {
+  const U = [[0.46, -0.5], [-0.5, 0.46]];
+  const L = U.map(row => row.map(v => -v));
+  const unknown = [[-1, -1], [-1, -1]];
+  const upper = setup(unknown, U).g, lower = setup(L, [[1, 1], [1, 1]]).g;
+  upper.solveFull();
+  lower.solveFull();
+  assert.ok(upper.certifiedUpper > -0.02 && lower.certifiedLower < 0.02);
+  const down = campaignTasks(upper, 'upper', -0.02, {});
+  const up = lowerTasks(lower, 0.02, {});
+  assert.ok(down.length && up.length);
+  for (const {row, col, threshold} of down) assert.ok(threshold < U[row][col] && threshold >= -1);
+  for (const {row, col, threshold} of up) assert.ok(threshold > L[row][col] && threshold <= 1);
+});
+
 test('lower seeds cover every opposing column and grow when a row is blocked', () => {
   const {g} = setup([[-1, -1, -1], [-1, -1, -1]], [[1, 1, 1], [1, 1, 1]]);
   const tasks = campaignTasks(g, 'lower', -0.4, {}, [1]);
@@ -210,4 +225,32 @@ test('adaptive escalation selects a viable mixture across all replies', () => {
   }
   g.intersect([[0.25, 0.1], [-1, -1]], g.U);
   assert.equal(scheduler.next(), null);
+});
+
+test('challengers follow the binding row, incumbent support, eligibility and probe history', () => {
+  const {g} = setup([[-1, -1, 0], [-1, 0, -1]], [[0.75, 1, 1], [0.5, 1, 1]]);
+  g.verify({y: [1, 0, 0]});
+  const pick = (attempts, columns) => challengerTask(g, -0.2, attempts, columns);
+  assert.equal(pick({}).col, 1);
+  assert.equal(pick({'0,1': 5}).col, 2);
+  assert.equal(pick({}, [0, 2]).col, 2);
+  g.intersect(g.L, [[0, 1, 1], [0.5, 1, 1]]);
+  const {row, col} = pick({});
+  assert.deepEqual([row, col], [1, 2]);
+});
+
+test('lower sweep covers only missing replies, falls back on refutation, then lifts the LP floor', () => {
+  const {g} = setup([[0.5, -1, -1], [0.5, -1, -1], [-1, 0, 0]], [[1, 1, 1], [1, 1, 1], [1, 1, 1]]);
+  const rows = [0, 1];
+  const next = () => lowerTasks(g, -0.5, {}, rows);
+  assert.deepEqual(uncoveredColumns(g, rows), [1, 2]);
+  assert.ok(next().every(t => t.col !== 0 && t.threshold === -0.98 && t.sweep));
+  g.intersect(g.L, [[1, -0.99, 1], [1, 1, -1], [1, 1, 1]]);
+  assert.deepEqual(next().map(t => [t.row, t.col]), [[1, 1], [0, 2]]);
+  g.intersect([[0.5, -1, -0.75], [0.5, -0.5, -1], [-1, 0, 0]], g.U);
+  assert.deepEqual(uncoveredColumns(g, rows), []);
+  const tasks = next();
+  assert.ok(g.certifiedLower > -1);
+  assert.ok(tasks.length && tasks.every(t => t.col === 1 || t.col === 2));
+  assert.deepEqual(g.audit().anomalies, []);
 });

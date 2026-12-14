@@ -174,7 +174,7 @@ test('each pinned child bootstraps and dwells on one session while the upper wit
   }
 });
 
-test('Turn 5 w10 continuation probes a witnessed Turn 6 cell before Turn 7 and resumes in upper mode', t => {
+test('Turn 5 w10 lower coverage and concrete Turn 6 and 7 states resume in upper mode', t => {
   const dir = tmp(t), file = join(dir, 'w10.json'), id = '2700441321_r4';
   const replay = loadReplayCase(id), p = prepare(replay), root = createState(p);
   const {fingerprint, p1Labels, p2Labels, L, U, y, certifiedLower, certifiedUpper} = root;
@@ -184,25 +184,17 @@ test('Turn 5 w10 continuation probes a witnessed Turn 6 cell before Turn 7 and r
     '--threads', '1', '--max-depth', '2', '--max-outcomes', '1', '--focus-pairs', '1', '--checkpoint', dir];
   const {options} = parseOptions([...args, '--import-w10', file, '--side', 'lower',
     '--support-rows', '0,1', '--targets', '0.99']);
-  const attach = LedgerGraph.prototype.attach;
-  t.mock.method(LedgerGraph.prototype, 'attach', function(edge) {
-    if (edge.parentStateKey !== this.root.key) {
-      const parent = this.states.get(edge.parentStateKey);
-      assert.ok(parent.certifiedLower > -0.999);
-      assert.ok(this.attempts.get(parent.key).direct.lower[edge.row + ',' + edge.col]);
-    }
-    return attach.call(this, edge);
-  });
-  const {graph, report} = runRecursive(id, options);
+  // Exercise the sweep separately from expansion. The number of native
+  // probes needed to cover all 80 columns depends on the search budget.
+  const {graph, report} = runRecursive(id, {...options, maxDepth: 0, budgetMs: 250});
   assert.equal(report.rootTurn, 5);
-  assert.equal(report.deepest, 2);
   assert.ok(report.goals > 0);
-  assert.ok(report.bootstraps > 0);
-  assert.ok(report.childAdvances > report.childSessions);
+  assert.deepEqual(report.uncoveredCols, root.cols.filter(j =>
+    Math.max(graph.root.L[0][j], graph.root.L[1][j]) <= -1 + 1e-12));
   let parent = graph.root;
   for (const turn of [6, 7]) {
-    const [edge] = graph.edges.get(parent.key).values();
-    const [key] = edge.children(graph.states).weights.keys();
+    const edge = decompose(graph, p, parent, 0, 0, 1);
+    const [key] = edge.childKeys;
     const child = graph.states.get(key);
     const state = decodePersistentState(p.ctx, child.stateBuf);
     assert.equal(state.phase.kind, 'turn', String(turn));
@@ -211,7 +203,7 @@ test('Turn 5 w10 continuation probes a witnessed Turn 6 cell before Turn 7 and r
     assert.ok(direct.outcomes.some(o => o.stateBuf.equals(child.stateBuf)));
     parent = child;
   }
-  t.mock.restoreAll();
+  new CheckpointStore(dir).save(graph);
   const upper = parseOptions([...args, '--side', 'upper']);
   const resumed = runRecursive(id, {...upper.options, budgetMs: 350});
   assert.equal(resumed.report.resumed, true);
