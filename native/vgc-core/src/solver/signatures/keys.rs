@@ -328,11 +328,12 @@ impl MonotoneAnalyzer {
                 let mode_num = match mode {
                     AxisMonoMode::Unconditional => 0u8,
                     AxisMonoMode::NoDrainOpp => 1u8,
+                    AxisMonoMode::NoAllAdjSelf => 3u8,
                     _ => 2u8,
                 };
                 let bit = 1u16 << (s * 6 + i);
                 mask_hp_bits |= bit;
-                mode_tag = mode_tag * 4 + (mode_num as u32 + 1);
+                mode_tag = mode_tag * 5 + (mode_num as u32 + 1);
                 vec.push(if s == 0 { p.hp as i16 } else { -(p.hp as i16) });
                 sides.push(s as u8);
                 bits.push(bit);

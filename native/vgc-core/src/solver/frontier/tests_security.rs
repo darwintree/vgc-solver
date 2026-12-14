@@ -100,17 +100,23 @@ fn large_matrix_virtual_loss_prefers_idle_refutation_and_diversifies_busy_cells(
 
         let empty = FxHashSet::default();
         let target = if lower { (0, 1) } else { (1, 0) };
-        let idle = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
+        let idle = axis
+            .response(&arena, &cfg, Some(&conc), 0, cfg.scheduler_width, &empty)
+            .unwrap();
         assert_eq!((idle.i, idle.j), target);
 
         {
             let _busy = conc.enter_in_flight(target.0, target.1);
-            let diverted = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
+            let diverted = axis
+                .response(&arena, &cfg, Some(&conc), 0, cfg.scheduler_width, &empty)
+                .unwrap();
             assert_ne!((diverted.i, diverted.j), target);
         }
 
         assert!(conc.try_claim_expand(target.0, target.1));
-        let diverted_expand = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
+        let diverted_expand = axis
+            .response(&arena, &cfg, Some(&conc), 0, cfg.scheduler_width, &empty)
+            .unwrap();
         assert_ne!((diverted_expand.i, diverted_expand.j), target);
     }
 }
@@ -303,4 +309,86 @@ fn prior_guided_wide_root_requires_warmup_before_blocker_hijack() {
     refresh_axis_stats(&mut matrix);
     let odd_after = Axis::new(&matrix, bound, true, None);
     assert_eq!(odd_after.select(0.04, Some(1)), 5);
+}
+
+#[test]
+fn near_closed_one_sided_root_focuses_15_of_16_turns_on_proven_side() {
+    for lower_proven in [true, false] {
+        let mut matrix = NodeMatrix::new(6, 6);
+        let mut bound = BoundSnapshot::default_unbounded();
+        if lower_proven {
+            for j in 0..6 {
+                matrix.lower_matrix[j] = 0.90;
+                matrix.upper_matrix[j] = 0.99;
+            }
+            bound.lower = 0.90;
+        } else {
+            for i in 0..6 {
+                matrix.upper_matrix[i * 6] = -0.90;
+                matrix.lower_matrix[i * 6] = -0.99;
+            }
+            bound.upper = -0.90;
+        }
+        refresh_axis_stats(&mut matrix);
+        let cfg = FrontierConfig {
+            scheduler_width: 0.04,
+            ..FrontierConfig::default()
+        };
+        let mut scratch = FrontierScratch::new();
+        let mut toward_proven = 0usize;
+        for _ in 0..16 {
+            scratch.begin_turn();
+            if choose_direction(&cfg, &matrix, bound, &mut scratch) == lower_proven {
+                toward_proven += 1;
+            }
+        }
+        assert_eq!(toward_proven, 15);
+    }
+}
+
+#[test]
+fn capped_virtual_loss_spreads_near_tied_binding_replies_without_spilling_past_close_line() {
+    let arena = ChunkedArena::new();
+    let mut matrix = NodeMatrix::new(6, 6);
+    // Row 0 proving lower toward +1.0 with tol=0.04 (close_line = 0.96).
+    // Col 0 = 0.940 (worst), Col 1 = 0.941 (near-tied binding), Col 2 = 0.980 (already closed).
+    matrix.lower_matrix[0] = 0.940;
+    matrix.lower_matrix[1] = 0.941;
+    for j in 2..6 {
+        matrix.lower_matrix[j] = 0.980;
+    }
+    refresh_axis_stats(&mut matrix);
+    let mut bound = BoundSnapshot::default_unbounded();
+    bound.lower = 0.940;
+    let conc = CellConcurrency::new(6, 6);
+    let axis = Axis::new(&matrix, bound, true, None);
+    let cfg = FrontierConfig {
+        virtual_loss: true,
+        scheduler_width: 0.04,
+        worker_id: 0,
+        ..FrontierConfig::default()
+    };
+    let empty = FxHashSet::default();
+
+    // Idle: picks worst reply (0, 0).
+    let idle = axis
+        .response(&arena, &cfg, Some(&conc), 0, cfg.scheduler_width, &empty)
+        .unwrap();
+    assert_eq!((idle.i, idle.j), (0, 0));
+
+    // With 1 worker in flight on (0, 0), eff_endpoint becomes 0.942 > 0.941 -> spreads to (0, 1).
+    let _g0 = conc.enter_in_flight(0, 0);
+    let spread = axis
+        .response(&arena, &cfg, Some(&conc), 0, cfg.scheduler_width, &empty)
+        .unwrap();
+    assert_eq!((spread.i, spread.j), (0, 1));
+
+    // Even with multiple workers on both (0, 0) and (0, 1), never spills onto already-closed col 2 (0.980).
+    let _g0b = conc.enter_in_flight(0, 0);
+    let _g1 = conc.enter_in_flight(0, 1);
+    let _g1b = conc.enter_in_flight(0, 1);
+    let bounded = axis
+        .response(&arena, &cfg, Some(&conc), 0, cfg.scheduler_width, &empty)
+        .unwrap();
+    assert!(bounded.j <= 1, "must stay on unclosed replies, got col {}", bounded.j);
 }

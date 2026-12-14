@@ -20,7 +20,8 @@ mod tests_support;
 
 use crate::context::StaticContext;
 use crate::solver::arena::{
-    CellEquivClass, ChunkedArena, NodeMatrix, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
+    faint_req_violated, CellEquivClass, ChunkedArena, NodeMatrix, SearchNode, DEFAULT_LOWER,
+    DEFAULT_UPPER, EPSILON,
 };
 use crate::state::PersistentState;
 
@@ -170,7 +171,7 @@ pub(crate) fn upper_stats(
     // written. We still combine the freshly valid witness with any cached one.
     let req_faint = outcome.upper_req_no_faint_mask;
     let valid = value < DEFAULT_UPPER - EPSILON
-        && (req_faint == 0 || (faint & req_faint) == 0)
+        && !faint_req_violated(false, faint, req_faint)
         && (!outcome.upper_req_no_drain || !drain);
     let mut best: Option<SideStats> = if valid {
         Some(SideStats {
@@ -232,7 +233,7 @@ pub(crate) fn lower_stats(
     }
     let req_faint = outcome.lower_req_no_faint_mask;
     let valid = value > DEFAULT_LOWER + EPSILON
-        && (req_faint == 0 || (faint & req_faint) == 0)
+        && !faint_req_violated(true, faint, req_faint)
         && (!outcome.lower_req_no_drain || !drain);
     let mut best: Option<SideStats> = if valid {
         Some(SideStats {
@@ -295,9 +296,6 @@ pub fn try_protect_contraction(
     }
 }
 
-pub(crate) fn action_flag(flags: Option<&Vec<(bool, bool)>>, idx: usize) -> (bool, bool) {
-    flags
-        .and_then(|f| f.get(idx))
-        .copied()
-        .unwrap_or((false, false))
+pub(crate) fn action_flag(flags: Option<&Vec<(bool, u16)>>, idx: usize) -> (bool, u16) {
+    flags.and_then(|f| f.get(idx)).copied().unwrap_or((false, 0))
 }

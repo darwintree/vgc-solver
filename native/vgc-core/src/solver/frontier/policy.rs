@@ -132,6 +132,10 @@ pub(crate) fn choose_direction(
             }
         }
         let optimistic = r_opt.get(inc).copied().unwrap_or(DEFAULT_UPPER);
+        let close_target = root_bound.upper - config.scheduler_width.max(FRONTIER_TIE_EPSILON);
+        if is_large && root_bound.width() <= 0.25 && optimistic >= close_target {
+            return scratch.proof_turn & 15 != 0;
+        }
         if optimistic < root_bound.upper - EPSILON {
             if is_large
                 && optimistic - root_bound.lower
@@ -180,6 +184,10 @@ pub(crate) fn choose_direction(
             }
         }
         let optimistic = c_opt.get(inc).copied().unwrap_or(DEFAULT_LOWER);
+        let close_target = root_bound.lower + config.scheduler_width.max(FRONTIER_TIE_EPSILON);
+        if is_large && root_bound.width() <= 0.25 && optimistic <= close_target {
+            return scratch.proof_turn & 15 == 0;
+        }
         if optimistic > root_bound.lower + EPSILON {
             if is_large
                 && root_bound.upper - optimistic

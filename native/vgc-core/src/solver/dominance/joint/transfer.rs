@@ -2,7 +2,7 @@
 //!
 //! These are pure functions over a joint group's static axis metadata.
 
-use crate::solver::arena::EPSILON;
+use crate::solver::arena::{ALL_ADJ_P1_BIT, ALL_ADJ_P2_BIT, EPSILON};
 
 use super::{JointGroupView, JointWitness};
 use crate::solver::dominance::pp::pp_vectors_compatible;
@@ -23,13 +23,20 @@ pub fn joint_transfer_lower_mask(
         if tv > wv {
             let mode = group.modes[c];
             if group.sides[c] == 0 {
-                // P1 HP increased: conditional modes need a never-fainted P1 mon.
-                if mode != 0 && (w.faint_mask & group.bits[c]) != 0 {
+                // P1 HP increased: conditional modes need a never-fainted P1 mon
+                // (or no AllAdjacent move used for NoAllAdjSelf mode == 3).
+                if mode == 3 {
+                    if (w.faint_mask & group.bits[c]) != 0 && (w.faint_mask & ALL_ADJ_P1_BIT) != 0
+                    {
+                        return None;
+                    }
+                } else if mode != 0 && (w.faint_mask & group.bits[c]) != 0 {
                     return None;
                 }
             } else {
-                // P2 HP decreased: survive-self forbids it, no-drain-opp needs !usedDrain.
-                if mode == 2 {
+                // P2 HP decreased: survive-self / no-all-adj-self forbids it,
+                // no-drain-opp needs !usedDrain.
+                if mode == 2 || mode == 3 {
                     return None;
                 }
                 if mode == 1 && w.used_drain {
@@ -62,13 +69,20 @@ pub fn joint_transfer_upper_mask(
         if tv < wv {
             let mode = group.modes[c];
             if group.sides[c] == 1 {
-                // P2 HP increased: conditional modes need a never-fainted P2 mon.
-                if mode != 0 && (w.faint_mask & group.bits[c]) != 0 {
+                // P2 HP increased: conditional modes need a never-fainted P2 mon
+                // (or no AllAdjacent move used for NoAllAdjSelf mode == 3).
+                if mode == 3 {
+                    if (w.faint_mask & group.bits[c]) != 0 && (w.faint_mask & ALL_ADJ_P2_BIT) != 0
+                    {
+                        return None;
+                    }
+                } else if mode != 0 && (w.faint_mask & group.bits[c]) != 0 {
                     return None;
                 }
             } else {
-                // P1 HP decreased: survive-self forbids it, no-drain-opp needs !usedDrain.
-                if mode == 2 {
+                // P1 HP decreased: survive-self / no-all-adj-self forbids it,
+                // no-drain-opp needs !usedDrain.
+                if mode == 2 || mode == 3 {
                     return None;
                 }
                 if mode == 1 && w.used_drain {
@@ -108,11 +122,16 @@ pub(crate) fn joint_lower_witness_dominates_eps(
         if ev < cv {
             let mode = group.modes[k];
             if group.sides[k] == 0 {
-                if mode != 0 && (e.faint_mask & group.bits[k]) != 0 {
+                if mode == 3 {
+                    if (e.faint_mask & group.bits[k]) != 0 && (e.faint_mask & ALL_ADJ_P1_BIT) != 0
+                    {
+                        return false;
+                    }
+                } else if mode != 0 && (e.faint_mask & group.bits[k]) != 0 {
                     return false;
                 }
             } else {
-                if mode == 2 {
+                if mode == 2 || mode == 3 {
                     return false;
                 }
                 if mode == 1 && e.used_drain {
@@ -157,11 +176,16 @@ pub(crate) fn joint_upper_witness_dominates_eps(
         if ev > cv {
             let mode = group.modes[k];
             if group.sides[k] == 1 {
-                if mode != 0 && (e.faint_mask & group.bits[k]) != 0 {
+                if mode == 3 {
+                    if (e.faint_mask & group.bits[k]) != 0 && (e.faint_mask & ALL_ADJ_P2_BIT) != 0
+                    {
+                        return false;
+                    }
+                } else if mode != 0 && (e.faint_mask & group.bits[k]) != 0 {
                     return false;
                 }
             } else {
-                if mode == 2 {
+                if mode == 2 || mode == 3 {
                     return false;
                 }
                 if mode == 1 && e.used_drain {

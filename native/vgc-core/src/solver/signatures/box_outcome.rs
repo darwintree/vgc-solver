@@ -38,9 +38,17 @@ impl ViolationInfo {
         let v_lo = matches!(side, ViolatedSide::Lower | ViolatedSide::Both);
         let v_hi = matches!(side, ViolatedSide::Upper | ViolatedSide::Both);
         Self {
-            lo_faint: if v_lo { b.lower_req_no_faint_mask } else { 0 },
+            lo_faint: if v_lo {
+                (b.lower_req_no_faint_mask & 0x003F) | ((b.lower_req_no_faint_mask >> 6) & 0x003F)
+            } else {
+                0
+            },
             lo_drain: v_lo && b.lower_req_no_drain,
-            hi_faint: if v_hi { b.upper_req_no_faint_mask } else { 0 },
+            hi_faint: if v_hi {
+                (b.upper_req_no_faint_mask & 0x0FC0) | ((b.upper_req_no_faint_mask & 0x003F) << 6)
+            } else {
+                0
+            },
             hi_drain: v_hi && b.upper_req_no_drain,
         }
     }
@@ -282,6 +290,23 @@ pub(crate) fn make_box_or_singleton(
                         can_upper = false;
                     } else {
                         upper_req_no_faint_mask |= 1u16 << (6 + a.poke_idx);
+                    }
+                }
+            }
+            AxisMonoMode::NoAllAdjSelf => {
+                if a.side == 0 {
+                    if a.no_lower_cond {
+                        can_lower = false;
+                    } else {
+                        lower_req_no_faint_mask |= 1u16 << (6 + a.poke_idx);
+                    }
+                    can_upper = false;
+                } else {
+                    can_lower = false;
+                    if a.no_upper_cond {
+                        can_upper = false;
+                    } else {
+                        upper_req_no_faint_mask |= 1u16 << a.poke_idx;
                     }
                 }
             }

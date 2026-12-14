@@ -57,7 +57,7 @@ pub(crate) fn contract_lower(
     info: &ProtectContractionInfo,
     actions1: &[SideAction],
     actions2: &[SideAction],
-    flags1: Option<&Vec<(bool, bool)>>,
+    flags1: Option<&Vec<(bool, u16)>>,
 ) -> bool {
     let start = node.bound.read();
     let node_lower = start.lower;
@@ -101,8 +101,7 @@ pub(crate) fn contract_lower(
         if !info.is_opponent_action_eligible(ctx, &node.state, action1) {
             continue;
         }
-        let (flag_drain, flag_tw) = action_flag(flags1, i);
-        let mut row_faint = if flag_tw { TW_P1_BIT } else { 0 };
+        let (flag_drain, mut row_faint) = action_flag(flags1, i);
         let mut row_drain = flag_drain;
         let mut non_stall_min = DEFAULT_UPPER;
         let mut max_proof_depth: u16 = 1;

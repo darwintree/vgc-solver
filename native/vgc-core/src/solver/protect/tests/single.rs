@@ -56,7 +56,7 @@ fn single_slot_upper_contraction_matches_geometric_closed_form() {
     let _ = node.protect_info.set(Some(info));
     let _ = node.actions1.set(vec![action(0, 0), action(0, 1)]);
     let _ = node.actions2.set(vec![action(0, 0)]);
-    let _ = node.action_flags2.set(vec![(false, false)]);
+    let _ = node.action_flags2.set(vec![(false, 0)]);
 
     assert!(try_protect_contraction(&ctx, &arena, &node, &matrix));
     let snap = node.bound.read();
@@ -115,7 +115,7 @@ fn single_slot_lower_contraction_mirrors_upper() {
     let _ = node.protect_info.set(Some(info));
     let _ = node.actions1.set(vec![action(0, 0)]);
     let _ = node.actions2.set(vec![action(0, 0), action(0, 1)]);
-    let _ = node.action_flags1.set(vec![(false, false)]);
+    let _ = node.action_flags1.set(vec![(false, 0)]);
 
     assert!(try_protect_contraction(&ctx, &arena, &node, &matrix));
     let snap = node.bound.read();

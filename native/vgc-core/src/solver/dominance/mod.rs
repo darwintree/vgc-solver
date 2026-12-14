@@ -118,8 +118,15 @@ impl Default for Bounds {
 
 /// Faint-mask / drain cleanliness test used by every query path.
 #[inline]
-pub(crate) fn clean(faint_mask: u16, used_drain: bool, req_faint: u16, req_drain: bool) -> bool {
-    (req_faint == 0 || (faint_mask & req_faint) == 0) && (!req_drain || !used_drain)
+pub(crate) fn clean(
+    is_lower: bool,
+    faint_mask: u16,
+    used_drain: bool,
+    req_faint: u16,
+    req_drain: bool,
+) -> bool {
+    !crate::solver::arena::faint_req_violated(is_lower, faint_mask, req_faint)
+        && (!req_drain || !used_drain)
 }
 
 /// True when (lo, hi) is strictly tighter than (prev_lo, prev_hi).

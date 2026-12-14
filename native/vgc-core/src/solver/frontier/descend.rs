@@ -227,10 +227,19 @@ pub(super) fn plan_node(
         scratch.mono_corner_turn = turn.wrapping_add(1);
         let at_upper = bound.upper >= DEFAULT_UPPER - EPSILON;
         let at_lower = bound.lower <= DEFAULT_LOWER + EPSILON;
+        let near_closed = bound.width() <= 0.25;
         if at_upper && !at_lower {
-            turn & 3 != 0
+            if near_closed {
+                turn & 15 != 0
+            } else {
+                turn & 3 != 0
+            }
         } else if at_lower && !at_upper {
-            turn & 3 == 0
+            if near_closed {
+                turn & 15 == 0
+            } else {
+                turn & 3 == 0
+            }
         } else {
             turn & 1 == 0
         }

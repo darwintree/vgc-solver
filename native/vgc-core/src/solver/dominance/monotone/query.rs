@@ -35,6 +35,7 @@ pub(super) fn query_1d(
         let peer = arena.get(group.nodes[lo - 1].id).bound.read();
         if peer.lower > bounds.lower
             && clean(
+                true,
                 peer.lower_faint_mask,
                 peer.lower_used_drain,
                 lo_faint,
@@ -49,6 +50,7 @@ pub(super) fn query_1d(
         if group.nodes[lo].coord == target
             && peer.lower > bounds.lower
             && clean(
+                true,
                 peer.lower_faint_mask,
                 peer.lower_used_drain,
                 lo_faint,
@@ -59,6 +61,7 @@ pub(super) fn query_1d(
         }
         if peer.upper < bounds.upper
             && clean(
+                false,
                 peer.upper_faint_mask,
                 peer.upper_used_drain,
                 hi_faint,
@@ -76,7 +79,7 @@ pub(super) fn query_2d(group: &MonotoneGroup, h1: i16, h2: i16, bounds: &mut Bou
         if f.h1 <= h1
             && f.h2 >= h2
             && f.val > bounds.lower
-            && clean(f.faint_mask, f.used_drain, lo_faint, lo_drain)
+            && clean(true, f.faint_mask, f.used_drain, lo_faint, lo_drain)
         {
             bounds.lower = f.val;
             bounds.lower_depth = f.depth;
@@ -88,7 +91,7 @@ pub(super) fn query_2d(group: &MonotoneGroup, h1: i16, h2: i16, bounds: &mut Bou
         if f.h1 >= h1
             && f.h2 <= h2
             && f.val < bounds.upper
-            && clean(f.faint_mask, f.used_drain, hi_faint, hi_drain)
+            && clean(false, f.faint_mask, f.used_drain, hi_faint, hi_drain)
         {
             bounds.upper = f.val;
             bounds.upper_depth = f.depth;
@@ -103,7 +106,7 @@ pub(super) fn query_nd(group: &MonotoneGroup, vec: &[i16], bounds: &mut Bounds, 
     for f in &group.lower_frontier_nd {
         if f.val > bounds.lower
             && vec_dominates(vec, &f.vec)
-            && clean(f.faint_mask, f.used_drain, lo_faint, lo_drain)
+            && clean(true, f.faint_mask, f.used_drain, lo_faint, lo_drain)
         {
             bounds.lower = f.val;
             bounds.lower_depth = f.depth;
@@ -114,7 +117,7 @@ pub(super) fn query_nd(group: &MonotoneGroup, vec: &[i16], bounds: &mut Bounds, 
     for f in &group.upper_frontier_nd {
         if f.val < bounds.upper
             && vec_dominates(&f.vec, vec)
-            && clean(f.faint_mask, f.used_drain, hi_faint, hi_drain)
+            && clean(false, f.faint_mask, f.used_drain, hi_faint, hi_drain)
         {
             bounds.upper = f.val;
             bounds.upper_depth = f.depth;

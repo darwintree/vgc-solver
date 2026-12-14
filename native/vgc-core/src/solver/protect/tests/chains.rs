@@ -89,7 +89,7 @@ fn two_slot_asymmetric_streaks_contract_with_chain_value() {
         both(action(0, 1), action(1, 1)),
     ]);
     let _ = node.actions2.set(vec![both(action(0, 0), action(1, 0))]);
-    let _ = node.action_flags2.set(vec![(false, false)]);
+    let _ = node.action_flags2.set(vec![(false, 0)]);
 
     assert!(try_protect_contraction(&ctx, &arena, &node, &matrix));
     let snap = node.bound.read();
@@ -163,7 +163,7 @@ fn equal_tailwind_guard_blocks_dirty_witness_and_allows_clean() {
     let _ = node.protect_info.set(Some(info.clone()));
     let _ = node.actions1.set(vec![action(0, 0), action(0, 1)]);
     let _ = node.actions2.set(vec![action(0, 0)]);
-    let _ = node.action_flags2.set(vec![(false, false)]);
+    let _ = node.action_flags2.set(vec![(false, 0)]);
     let dirty_matrix = build(dirty);
     assert!(!try_protect_contraction(&ctx, &arena, &node, &dirty_matrix));
     assert_eq!(node.bound.read().upper, DEFAULT_UPPER);
@@ -215,7 +215,7 @@ fn insufficient_pp_prevents_any_contraction() {
     let _ = node.protect_info.set(Some(info));
     let _ = node.actions1.set(vec![action(0, 0), action(0, 1)]);
     let _ = node.actions2.set(vec![action(0, 0)]);
-    let _ = node.action_flags2.set(vec![(false, false)]);
+    let _ = node.action_flags2.set(vec![(false, 0)]);
 
     assert!(!try_protect_contraction(&ctx, &arena, &node, &matrix));
     assert_eq!(node.bound.read().upper, DEFAULT_UPPER);
@@ -334,7 +334,7 @@ fn two_slot_symmetric_side1_contracts_lower_bound() {
         action(0, 0),
         action(1, 0),
     ]);
-    let _ = node.action_flags1.set(vec![(false, false)]);
+    let _ = node.action_flags1.set(vec![(false, 0)]);
 
     assert!(try_protect_contraction(&ctx, &arena, &node, &matrix));
     let snap = node.bound.read();

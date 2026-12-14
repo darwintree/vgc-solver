@@ -1,7 +1,8 @@
 //! Probability-weighted cell bounds and their provenance.
 
 use crate::solver::arena::{
-    BoundedOutcome, CellEquivClass, ChunkedArena, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
+    faint_req_violated, BoundedOutcome, CellEquivClass, ChunkedArena, DEFAULT_LOWER, DEFAULT_UPPER,
+    EPSILON,
 };
 
 use super::{clamp_bound, tightened, LOWER, UPPER};
@@ -44,7 +45,7 @@ pub(crate) fn box_side(
     if let Some((value, depth, faint, drain)) = raw {
         let req_faint = [o.lower_req_no_faint_mask, o.upper_req_no_faint_mask][k];
         let req_drain = [o.lower_req_no_drain, o.upper_req_no_drain][k];
-        let valid = (req_faint == 0 || faint & req_faint == 0) && (!req_drain || !drain);
+        let valid = !faint_req_violated(k == LOWER, faint, req_faint) && (!req_drain || !drain);
         let stored = [o.valid_box_lower, o.valid_box_upper][k];
         let better = if k == LOWER {
             value > stored.unwrap_or(DEFAULT_LOWER) + EPSILON

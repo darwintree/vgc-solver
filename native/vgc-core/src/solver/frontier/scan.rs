@@ -3,8 +3,8 @@
 use rustc_hash::FxHashSet;
 
 use crate::solver::arena::{
-    BoundedOutcome, CellConcurrency, ChunkedArena, NodeId, NodeMatrix, CELL_EXPANDING,
-    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
+    faint_req_violated, BoundedOutcome, CellConcurrency, ChunkedArena, NodeId, NodeMatrix,
+    CELL_EXPANDING, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
 };
 
 use super::FrontierConfig;
@@ -53,8 +53,7 @@ pub(crate) fn box_live_gap(arena: &ChunkedArena, outcome: &BoundedOutcome) -> f6
     };
     let lo_bad = has_lo
         && lo_val > DEFAULT_LOWER + EPSILON
-        && ((outcome.lower_req_no_faint_mask != 0
-            && lo_faint & outcome.lower_req_no_faint_mask != 0)
+        && (faint_req_violated(true, lo_faint, outcome.lower_req_no_faint_mask)
             || (outcome.lower_req_no_drain && lo_drain));
 
     let has_hi = outcome.upper_child.is_some() || outcome.lazy_upper_snapshot.is_some();
@@ -72,8 +71,7 @@ pub(crate) fn box_live_gap(arena: &ChunkedArena, outcome: &BoundedOutcome) -> f6
     };
     let hi_bad = has_hi
         && hi_val < DEFAULT_UPPER - EPSILON
-        && ((outcome.upper_req_no_faint_mask != 0
-            && hi_faint & outcome.upper_req_no_faint_mask != 0)
+        && (faint_req_violated(false, hi_faint, outcome.upper_req_no_faint_mask)
             || (outcome.upper_req_no_drain && hi_drain));
 
     let lo = if has_lo && !lo_bad {

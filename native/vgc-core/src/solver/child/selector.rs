@@ -1,8 +1,8 @@
 //! Concrete / monotone-box child selection mirroring `selectCellChild`.
 
 use crate::solver::arena::{
-    BoundedOutcome, ChunkedArena, NodeId, NodeMatrix, SearchNode, DEFAULT_LOWER, DEFAULT_UPPER,
-    EPSILON,
+    faint_req_violated, BoundedOutcome, ChunkedArena, NodeId, NodeMatrix, SearchNode,
+    DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
 };
 
 use super::groups;
@@ -50,13 +50,13 @@ pub(crate) fn realized_upper(outcome: &BoundedOutcome, arena: &ChunkedArena) -> 
 
 pub(crate) fn lower_violated(outcome: &BoundedOutcome, val: f64, faint: u16, drain: bool) -> bool {
     val > DEFAULT_LOWER + EPSILON
-        && ((outcome.lower_req_no_faint_mask != 0 && faint & outcome.lower_req_no_faint_mask != 0)
+        && (faint_req_violated(true, faint, outcome.lower_req_no_faint_mask)
             || (outcome.lower_req_no_drain && drain))
 }
 
 pub(crate) fn upper_violated(outcome: &BoundedOutcome, val: f64, faint: u16, drain: bool) -> bool {
     val < DEFAULT_UPPER - EPSILON
-        && ((outcome.upper_req_no_faint_mask != 0 && faint & outcome.upper_req_no_faint_mask != 0)
+        && (faint_req_violated(false, faint, outcome.upper_req_no_faint_mask)
             || (outcome.upper_req_no_drain && drain))
 }
 

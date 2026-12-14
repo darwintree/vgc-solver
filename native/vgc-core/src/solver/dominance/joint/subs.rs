@@ -492,7 +492,11 @@ impl CornerWatchList {
             let h = &mut self.hot[i];
             if !side.improves(cand.val, h.eff, EPSILON)
                 || (h.req_drain && cand.used_drain)
-                || (h.req_faint != 0 && (cand.faint_mask & h.req_faint) != 0)
+                || crate::solver::arena::faint_req_violated(
+                    side == Side::Lower,
+                    cand.faint_mask,
+                    h.req_faint,
+                )
                 || (dims >= 1 && if side == Side::Lower { h.v0 < cv0 } else { h.v0 > cv0 })
                 || (dims >= 2 && if side == Side::Lower { h.v1 < cv1 } else { h.v1 > cv1 })
             {

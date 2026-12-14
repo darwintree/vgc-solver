@@ -22,7 +22,9 @@ fn axis_violated(a: &MultiHpAxis, viol: ViolationInfo) -> (bool, bool) {
     let v_lo = !a.no_lower_cond
         && match a.mode {
             AxisMonoMode::NoDrainOpp if a.side == 1 => viol.lo_drain,
-            AxisMonoMode::NoDrainOpp | AxisMonoMode::SurviveSelf if a.side == 0 => {
+            AxisMonoMode::NoDrainOpp | AxisMonoMode::SurviveSelf | AxisMonoMode::NoAllAdjSelf
+                if a.side == 0 =>
+            {
                 (viol.lo_faint & (1u16 << a.poke_idx)) != 0
             }
             _ => false,
@@ -30,7 +32,9 @@ fn axis_violated(a: &MultiHpAxis, viol: ViolationInfo) -> (bool, bool) {
     let v_hi = !a.no_upper_cond
         && match a.mode {
             AxisMonoMode::NoDrainOpp if a.side == 0 => viol.hi_drain,
-            AxisMonoMode::NoDrainOpp | AxisMonoMode::SurviveSelf if a.side == 1 => {
+            AxisMonoMode::NoDrainOpp | AxisMonoMode::SurviveSelf | AxisMonoMode::NoAllAdjSelf
+                if a.side == 1 =>
+            {
                 (viol.hi_faint & (1u16 << (6 + a.poke_idx))) != 0
             }
             _ => false,
@@ -157,12 +161,14 @@ impl MonotoneBoxData {
                 let blocks_lower = (!self.can_lower
                     && (a.mode == AxisMonoMode::Opaque
                         || a.no_lower_cond
-                        || (a.mode == AxisMonoMode::SurviveSelf && a.side == 1)))
+                        || (matches!(a.mode, AxisMonoMode::SurviveSelf | AxisMonoMode::NoAllAdjSelf)
+                            && a.side == 1)))
                     || a_v_lo;
                 let blocks_upper = (!self.can_upper
                     && (a.mode == AxisMonoMode::Opaque
                         || a.no_upper_cond
-                        || (a.mode == AxisMonoMode::SurviveSelf && a.side == 0)))
+                        || (matches!(a.mode, AxisMonoMode::SurviveSelf | AxisMonoMode::NoAllAdjSelf)
+                            && a.side == 0)))
                     || a_v_hi;
                 if blocks_lower {
                     blocking_lo.push(i);

@@ -238,3 +238,124 @@ fn per_axis_violation_split_preserves_unviolated_sibling_and_bisects_without_dow
         .iter()
         .all(|p| matches!(p, SolverTransitionOutcome::Concrete { .. })));
 }
+
+#[test]
+fn no_all_adj_self_classification_and_exact_provenance_gating() {
+    use crate::context::MoveTargetType;
+    use crate::solver::arena::{
+        faint_req_violated, faint_req_violation_bits, ALL_ADJ_P1_BIT, ALL_ADJ_P2_BIT,
+    };
+
+    let tackle = mv(
+        b"tackle",
+        TypeId::Normal,
+        MoveCategory::Physical,
+        MoveSpecialKind::Standard,
+    );
+    let mut eq = mv(
+        b"earthquake",
+        TypeId::Ground,
+        MoveCategory::Physical,
+        MoveSpecialKind::Standard,
+    );
+    eq.target = MoveTargetType::AllAdjacent;
+
+    // 2v2 with no bench: ally has Earthquake -> partner classified as NoAllAdjSelf.
+    let p1 = vec![
+        poke(empty_ability(), empty_item(), vec![tackle.clone()]),
+        poke(empty_ability(), empty_item(), vec![eq.clone(), tackle.clone()]),
+    ];
+    let p2 = vec![
+        poke(empty_ability(), empty_item(), vec![tackle.clone()]),
+        poke(empty_ability(), empty_item(), vec![eq, tackle]),
+    ];
+    let ctx = make_ctx(GameType::Doubles, p1, p2);
+    let st = make_state(&ctx);
+    let a = MonotoneAnalyzer::new(&ctx);
+
+    assert_eq!(
+        a.classify_poke_hp(&ctx, &st, 0, 0, 100),
+        AxisMonoMode::NoAllAdjSelf
+    );
+    assert_eq!(
+        a.classify_poke_hp(&ctx, &st, 1, 0, 100),
+        AxisMonoMode::NoAllAdjSelf
+    );
+    // The Earthquake user's own ally does NOT have Earthquake -> Unconditional.
+    assert_eq!(
+        a.classify_poke_hp(&ctx, &st, 0, 1, 100),
+        AxisMonoMode::Unconditional
+    );
+
+    let parent = Arc::new(st.clone());
+    let mk_entries = |n: u16| -> SmallVec<[HpEntry; 16]> {
+        (0..n)
+            .map(|i| HpEntry {
+                hp: 50 + i,
+                prob: 1.0 / n as f64,
+            })
+            .collect()
+    };
+    let SolverTransitionOutcome::MonotoneBox(b0) = make_box_or_singleton(
+        &ctx,
+        0,
+        &parent,
+        1.0,
+        vec![MultiHpAxis {
+            side: 0,
+            poke_idx: 0,
+            entries: mk_entries(4),
+            mode: AxisMonoMode::NoAllAdjSelf,
+            no_lower_cond: false,
+            no_upper_cond: false,
+        }],
+    ) else {
+        panic!("box expected");
+    };
+    assert!(b0.can_lower && !b0.can_upper);
+    // Faint without AllAdjacent is allowed; AllAdjacent without faint is allowed; both violates.
+    assert!(!faint_req_violated(true, 1u16 << 0, b0.lower_req_no_faint_mask));
+    assert!(!faint_req_violated(true, ALL_ADJ_P1_BIT, b0.lower_req_no_faint_mask));
+    assert!(faint_req_violated(
+        true,
+        (1u16 << 0) | ALL_ADJ_P1_BIT,
+        b0.lower_req_no_faint_mask
+    ));
+    assert_eq!(
+        faint_req_violation_bits(true, (1u16 << 0) | ALL_ADJ_P1_BIT, b0.lower_req_no_faint_mask),
+        1u16 << 0
+    );
+
+    let SolverTransitionOutcome::MonotoneBox(b1) = make_box_or_singleton(
+        &ctx,
+        0,
+        &parent,
+        1.0,
+        vec![MultiHpAxis {
+            side: 1,
+            poke_idx: 0,
+            entries: mk_entries(4),
+            mode: AxisMonoMode::NoAllAdjSelf,
+            no_lower_cond: false,
+            no_upper_cond: false,
+        }],
+    ) else {
+        panic!("box expected");
+    };
+    assert!(!b1.can_lower && b1.can_upper);
+    assert!(!faint_req_violated(false, 1u16 << 6, b1.upper_req_no_faint_mask));
+    assert!(!faint_req_violated(false, ALL_ADJ_P2_BIT, b1.upper_req_no_faint_mask));
+    assert!(faint_req_violated(
+        false,
+        (1u16 << 6) | ALL_ADJ_P2_BIT,
+        b1.upper_req_no_faint_mask
+    ));
+    assert_eq!(
+        faint_req_violation_bits(
+            false,
+            (1u16 << 6) | ALL_ADJ_P2_BIT,
+            b1.upper_req_no_faint_mask
+        ),
+        1u16 << 6
+    );
+}

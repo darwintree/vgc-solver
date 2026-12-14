@@ -279,6 +279,7 @@ impl PpShardStore {
                 && peer.lower_depth > 0
                 && peer.lower_depth <= MAX_PP_PROP_DEPTH
                 && clean(
+                    true,
                     peer.lower_faint_mask,
                     peer.lower_used_drain,
                     lo_faint,
@@ -295,6 +296,7 @@ impl PpShardStore {
                 && peer.upper_depth > 0
                 && peer.upper_depth <= MAX_PP_PROP_DEPTH
                 && clean(
+                    false,
                     peer.upper_faint_mask,
                     peer.upper_used_drain,
                     hi_faint,

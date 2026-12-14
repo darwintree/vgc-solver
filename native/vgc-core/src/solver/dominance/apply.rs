@@ -68,13 +68,13 @@ fn apply_upper(
 }
 
 fn lower_clean(outcome: &BoundedOutcome, mask: u16, drain: bool) -> bool {
-    let req = outcome.lower_req_no_faint_mask;
-    (req == 0 || (mask & req) == 0) && (!outcome.lower_req_no_drain || !drain)
+    !crate::solver::arena::faint_req_violated(true, mask, outcome.lower_req_no_faint_mask)
+        && (!outcome.lower_req_no_drain || !drain)
 }
 
 fn upper_clean(outcome: &BoundedOutcome, mask: u16, drain: bool) -> bool {
-    let req = outcome.upper_req_no_faint_mask;
-    (req == 0 || (mask & req) == 0) && (!outcome.upper_req_no_drain || !drain)
+    !crate::solver::arena::faint_req_violated(false, mask, outcome.upper_req_no_faint_mask)
+        && (!outcome.upper_req_no_drain || !drain)
 }
 
 fn find_outcome_mut(

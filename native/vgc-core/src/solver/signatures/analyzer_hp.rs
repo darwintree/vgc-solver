@@ -337,6 +337,7 @@ impl MonotoneAnalyzer {
             && my_info.has_fairy_aura
             && self.any_other_alive_can_deal_fairy_damage(state, s, poke_idx);
         let mut blocked_non_drain = alive_bench > 0 || fairy_aura_blocks;
+        let mut blocked_by_ally_all_adjacent = false;
         if my_alive > 1 {
             for (j, q) in side.pokemon.iter().enumerate() {
                 if j == poke_idx || q.fainted {
@@ -352,8 +353,11 @@ impl MonotoneAnalyzer {
                     if af.has_unsafe_target {
                         return AxisMonoMode::Opaque;
                     }
-                    if af.has_all_adjacent_damage || af.has_move_ko_bonus {
+                    if af.has_move_ko_bonus {
                         blocked_non_drain = true;
+                    }
+                    if af.has_all_adjacent_damage {
+                        blocked_by_ally_all_adjacent = true;
                     }
                 }
             }
@@ -434,10 +438,12 @@ impl MonotoneAnalyzer {
             }
         }
 
-        if !blocked_non_drain && !blocked_by_foe_drain {
+        if !blocked_non_drain && !blocked_by_foe_drain && !blocked_by_ally_all_adjacent {
             AxisMonoMode::Unconditional
-        } else if !blocked_non_drain {
+        } else if !blocked_non_drain && !blocked_by_ally_all_adjacent {
             AxisMonoMode::NoDrainOpp
+        } else if !blocked_non_drain && !blocked_by_foe_drain {
+            AxisMonoMode::NoAllAdjSelf
         } else {
             AxisMonoMode::SurviveSelf
         }

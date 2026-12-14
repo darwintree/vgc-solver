@@ -5,7 +5,9 @@
 //! state `s` in `B`, every sub-box `B_r` partitioning `B` inherits that bound
 //! and provenance soundly (Lemma L3).
 
-use crate::solver::arena::{BoundedOutcome, ChunkedArena, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON};
+use crate::solver::arena::{
+    faint_req_violated, BoundedOutcome, ChunkedArena, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON,
+};
 
 pub(super) type ValidBound = (f64, u16, u16, bool);
 
@@ -56,7 +58,7 @@ pub(super) fn validated_box_bound(
                 val < DEFAULT_UPPER - EPSILON,
             )
         };
-        let valid = (req_faint == 0 || faint & req_faint == 0) && (!req_drain || !drain);
+        let valid = !faint_req_violated(lower, faint, req_faint) && (!req_drain || !drain);
         if valid && tightened {
             let better = match best {
                 None => true,

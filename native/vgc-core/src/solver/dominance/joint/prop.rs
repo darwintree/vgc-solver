@@ -103,7 +103,8 @@ impl Side {
 
 #[inline]
 pub(crate) fn clean_req(w: &JointLazyWatcher, mask: u16, drain: bool) -> bool {
-    (w.req_no_faint_mask == 0 || (mask & w.req_no_faint_mask) == 0) && (!w.req_no_drain || !drain)
+    !crate::solver::arena::faint_req_violated(w.kind == 1, mask, w.req_no_faint_mask)
+        && (!w.req_no_drain || !drain)
 }
 
 #[inline]

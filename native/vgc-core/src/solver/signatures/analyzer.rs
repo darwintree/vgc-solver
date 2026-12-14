@@ -5,9 +5,10 @@ use smallvec::SmallVec;
 
 use crate::context::{
     ability_flag, fnv1a_id, move_flag, AbilitySpec, ItemArchetype, MoveCategory, MoveSpecialKind,
-    StaticContext, StaticPokemonData, TerrainId, TypeId,
+    MoveTargetType, StaticContext, StaticPokemonData, TerrainId, TypeId,
 };
 use crate::engine::speed::get_move_for_action;
+use crate::solver::arena::{ALL_ADJ_P1_BIT, ALL_ADJ_P2_BIT, TW_P1_BIT, TW_P2_BIT};
 use crate::state::{BattlePhase, PersistentState, SideAction, SlotAction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,7 @@ pub enum AxisMonoMode {
     Unconditional,
     NoDrainOpp,
     SurviveSelf,
+    NoAllAdjSelf,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -481,15 +483,21 @@ impl MonotoneAnalyzer {
         self.classify_poke_hp(ctx, state, side_idx, poke_idx, hp) == AxisMonoMode::Unconditional
     }
 
-    /// Mirrors `formatSideAction` drain/tailwind detection.
+    /// Mirrors `formatSideAction` drain/tailwind detection plus `AllAdjacent` provenance.
     pub fn action_flags(
         ctx: &StaticContext,
         state: &PersistentState,
         side_idx: usize,
         action: &SideAction,
-    ) -> (bool, bool) {
+    ) -> (bool, u16) {
         let mut has_drain = false;
-        let mut has_tailwind = false;
+        let mut bits = 0u16;
+        let tw_bit = if side_idx == 0 { TW_P1_BIT } else { TW_P2_BIT };
+        let all_adj_bit = if side_idx == 0 {
+            ALL_ADJ_P1_BIT
+        } else {
+            ALL_ADJ_P2_BIT
+        };
         for act in action {
             if let SlotAction::Move {
                 slot, move_index, ..
@@ -508,29 +516,26 @@ impl MonotoneAnalyzer {
                 }
                 let mv = get_move_for_action(ctx, side_idx, poke_idx as usize, *move_index);
                 let sk = mv.special_kind;
-                if mv.opt_flags & (1 << 0) != 0
-                    || matches!(
-                        sk,
-                        MoveSpecialKind::SleepTalk
-                            | MoveSpecialKind::Copycat
-                            | MoveSpecialKind::Instruct
-                            | MoveSpecialKind::Transform
-                    )
-                {
-                    has_drain = true;
-                }
-                if matches!(
+                let dynamic = matches!(
                     sk,
-                    MoveSpecialKind::Tailwind
-                        | MoveSpecialKind::SleepTalk
+                    MoveSpecialKind::SleepTalk
                         | MoveSpecialKind::Copycat
                         | MoveSpecialKind::Instruct
                         | MoveSpecialKind::Transform
-                ) {
-                    has_tailwind = true;
+                );
+                if mv.opt_flags & (1 << 0) != 0 || dynamic {
+                    has_drain = true;
+                }
+                if sk == MoveSpecialKind::Tailwind || dynamic {
+                    bits |= tw_bit;
+                }
+                if (mv.target == MoveTargetType::AllAdjacent && mv.category != MoveCategory::Status)
+                    || dynamic
+                {
+                    bits |= all_adj_bit;
                 }
             }
         }
-        (has_drain, has_tailwind)
+        (has_drain, bits)
     }
 }

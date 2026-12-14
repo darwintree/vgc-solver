@@ -280,10 +280,12 @@ impl<'a> Axis<'a> {
         config: &FrontierConfig,
         conc: Option<&CellConcurrency>,
         axis: usize,
+        width: f64,
         path: &FxHashSet<NodeId>,
     ) -> Option<Candidate> {
         let matrix = self.matrix;
         let eps = if self.large { 1e-7 } else { TIE };
+        let close_line = self.target - width.max(TIE);
         let mut best: Option<Candidate> = None;
         let mut best_endpoint = f64::INFINITY;
         let mut best_round = u32::MAX;
@@ -297,6 +299,26 @@ impl<'a> Axis<'a> {
             // Endpoint and nonzero gap are cheap O(1) filters. Check the full
             // ranking before walking outcome boxes in `can_expand_cell`.
             if gap <= 1e-9 || endpoint - best_endpoint > eps {
+                continue;
+            }
+            let in_flight = if self.large && config.virtual_loss {
+                conc.map_or(0, |c| {
+                    u32::from(c.get_in_flight(i, j))
+                        + u32::from(c.load_state(i, j) == CELL_EXPANDING) * 2
+                })
+            } else {
+                0
+            };
+            let eff_endpoint = if in_flight > 0
+                && endpoint > DEFAULT_LOWER + EPSILON
+                && endpoint < close_line - eps
+            {
+                let spread = (0.002 * in_flight as f64).min(0.01);
+                (endpoint + spread).min(close_line - eps)
+            } else {
+                endpoint
+            };
+            if eff_endpoint - best_endpoint > eps {
                 continue;
             }
             let round = if self.large
@@ -332,8 +354,8 @@ impl<'a> Axis<'a> {
                 gap
             };
             let better = best.is_none_or(|prev| {
-                if (endpoint - best_endpoint).abs() > eps {
-                    return endpoint < best_endpoint;
+                if (eff_endpoint - best_endpoint).abs() > eps {
+                    return eff_endpoint < best_endpoint;
                 }
                 if round != best_round {
                     return round < best_round;
@@ -382,7 +404,7 @@ impl<'a> Axis<'a> {
             });
             if better && can_expand_cell(arena, matrix, i, j, path) {
                 best = Some(Candidate { i, j, score, gap });
-                best_endpoint = endpoint;
+                best_endpoint = eff_endpoint;
                 best_round = round;
                 best_eff_gap = eff_gap;
                 best_danger = danger;
@@ -447,7 +469,14 @@ pub(crate) fn choose(
     );
     let opt = axis.signed(axis.optimistic[a]);
     let chosen = if opt > axis.signed(axis.floor[a]) + TIE {
-        axis.response(arena, config, conc, a, &scratch.child_scratch.path)
+        axis.response(
+            arena,
+            config,
+            conc,
+            a,
+            config.scheduler_width,
+            &scratch.child_scratch.path,
+        )
     } else {
         None
     };

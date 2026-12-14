@@ -147,11 +147,11 @@ pub fn initialize_node(solver: &SharedSolver, node_id: NodeId) {
         "bounded solver requires at least one legal action per player"
     );
 
-    let flags1: Vec<(bool, bool)> = actions1
+    let flags1: Vec<(bool, u16)> = actions1
         .iter()
         .map(|action| MonotoneAnalyzer::action_flags(&solver.ctx, &node.state, 0, action))
         .collect();
-    let flags2: Vec<(bool, bool)> = actions2
+    let flags2: Vec<(bool, u16)> = actions2
         .iter()
         .map(|action| MonotoneAnalyzer::action_flags(&solver.ctx, &node.state, 1, action))
         .collect();
@@ -609,13 +609,21 @@ fn violation_info(solver: &SharedSolver, outcome: &BoundedOutcome) -> ViolationI
     let mut info = ViolationInfo::default();
     if let Some((value, faint, drain)) = corner_state(arena, outcome, true) {
         if value > DEFAULT_LOWER + EPSILON {
-            info.lo_faint = faint & outcome.lower_req_no_faint_mask;
+            info.lo_faint = crate::solver::arena::faint_req_violation_bits(
+                true,
+                faint,
+                outcome.lower_req_no_faint_mask,
+            );
             info.lo_drain = outcome.lower_req_no_drain && drain;
         }
     }
     if let Some((value, faint, drain)) = corner_state(arena, outcome, false) {
         if value < DEFAULT_UPPER - EPSILON {
-            info.hi_faint = faint & outcome.upper_req_no_faint_mask;
+            info.hi_faint = crate::solver::arena::faint_req_violation_bits(
+                false,
+                faint,
+                outcome.upper_req_no_faint_mask,
+            );
             info.hi_drain = outcome.upper_req_no_drain && drain;
         }
     }

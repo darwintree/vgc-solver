@@ -491,7 +491,7 @@ impl JointShardStore {
                 break;
             }
             if let Some(mask) = joint_transfer_lower_mask(w, &sig.vec, &sig.pp, &group.view) {
-                if !crate::solver::dominance::clean(mask, w.used_drain, lo_faint, lo_drain) {
+                if !crate::solver::dominance::clean(true, mask, w.used_drain, lo_faint, lo_drain) {
                     continue;
                 }
                 bounds.lower = w.val.min(bounds.upper);
@@ -505,7 +505,7 @@ impl JointShardStore {
                 break;
             }
             if let Some(mask) = joint_transfer_upper_mask(w, &sig.vec, &sig.pp, &group.view) {
-                if !crate::solver::dominance::clean(mask, w.used_drain, hi_faint, hi_drain) {
+                if !crate::solver::dominance::clean(false, mask, w.used_drain, hi_faint, hi_drain) {
                     continue;
                 }
                 bounds.upper = w.val.max(bounds.lower);

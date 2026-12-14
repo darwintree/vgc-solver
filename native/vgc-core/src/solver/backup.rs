@@ -20,7 +20,6 @@ use smallvec::SmallVec;
 use crate::solver::arena::{
     BoundSnapshot, CellGroupId, NodeId, NodeMatrix, ParentLink, SearchNode, SparseSupport,
     DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON, PROBABILITY_SUM_TOLERANCE,
-    TW_P1_BIT, TW_P2_BIT,
 };
 use crate::solver::dominance::PropagationOutput;
 use crate::solver::matrix::{solve_matrix_fast, FastSolveHints, MatrixScratch, MatrixSolution};
@@ -382,14 +381,11 @@ fn solve_side(
 
     // Security value and provenance over the opponent support, one pass.
     let flags = [node.action_flags1.get(), node.action_flags2.get()][k];
-    let tailwind_bit = [TW_P1_BIT, TW_P2_BIT][k];
     let (mut depth, mut faint, mut drain) = (0u16, 0u16, false);
     for &support in &scratch.sup_idx {
-        if let Some(&(has_drain, has_tailwind)) = flags.and_then(|f| f.get(support)) {
+        if let Some(&(has_drain, action_bits)) = flags.and_then(|f| f.get(support)) {
             drain |= has_drain;
-            if has_tailwind {
-                faint |= tailwind_bit;
-            }
+            faint |= action_bits;
         }
     }
     let mut security = [f64::INFINITY, f64::NEG_INFINITY][k];
