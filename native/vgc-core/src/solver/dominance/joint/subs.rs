@@ -4,6 +4,8 @@
 //! corner watchers into independent mutex-protected lists with atomic
 //! lock-free pre-checks (`len`, `min_lower`/`max_upper`) and O(1) swap-remove.
 
+mod sweep;
+
 use super::filters::{CornerAtomics, SubAtomics};
 use crate::solver::pp_domain::PpVector;
 
@@ -326,6 +328,21 @@ impl ConcreteWatchList {
         meta.store(self.cold.len(), self.min_lower, self.max_upper);
     }
 
+    fn rebuild(&mut self, meta: &SubAtomics) {
+        let (mut min_l, mut max_u) = (DEFAULT_UPPER, DEFAULT_LOWER);
+        self.max_vec.fill(i16::MIN);
+        self.min_vec.fill(i16::MAX);
+        for (h, w) in self.hot.iter().zip(self.cold.iter()) {
+            min_l = min_l.min(h.lower);
+            max_u = max_u.max(h.upper);
+            extend_max(&mut self.max_vec, &w.vec);
+            extend_min(&mut self.min_vec, &w.vec);
+        }
+        self.min_lower = min_l;
+        self.max_upper = max_u;
+        meta.store(self.cold.len(), self.min_lower, self.max_upper);
+    }
+
     pub(crate) fn notify(
         &mut self,
         side: Side,
@@ -418,18 +435,7 @@ impl ConcreteWatchList {
             i += 1;
         }
         if removed > 0 {
-            let (mut min_l, mut max_u) = (DEFAULT_UPPER, DEFAULT_LOWER);
-            self.max_vec.fill(i16::MIN);
-            self.min_vec.fill(i16::MAX);
-            for (h, w) in self.hot.iter().zip(self.cold.iter()) {
-                min_l = min_l.min(h.lower);
-                max_u = max_u.max(h.upper);
-                extend_max(&mut self.max_vec, &w.vec);
-                extend_min(&mut self.min_vec, &w.vec);
-            }
-            self.min_lower = min_l;
-            self.max_upper = max_u;
-            meta.store(self.cold.len(), self.min_lower, self.max_upper);
+            self.rebuild(meta);
         } else if changed {
             if side == Side::Lower {
                 self.min_lower = self.hot.iter().fold(DEFAULT_UPPER, |m, h| m.min(h.lower));
@@ -530,6 +536,20 @@ impl CornerWatchList {
         meta.store(self.cold.len(), self.ext);
     }
 
+    fn rebuild_env(&mut self) {
+        if self.side == Side::Lower {
+            self.env.fill(i16::MIN);
+            for w in &self.cold {
+                extend_max(&mut self.env, &w.vec);
+            }
+        } else {
+            self.env.fill(i16::MAX);
+            for w in &self.cold {
+                extend_min(&mut self.env, &w.vec);
+            }
+        }
+    }
+
     pub(crate) fn notify(
         &mut self,
         cand: &JointWitness,
@@ -621,17 +641,7 @@ impl CornerWatchList {
         }
         self.ext = next_ext;
         if removed > 0 {
-            if side == Side::Lower {
-                self.env.fill(i16::MIN);
-                for w in &self.cold {
-                    extend_max(&mut self.env, &w.vec);
-                }
-            } else {
-                self.env.fill(i16::MAX);
-                for w in &self.cold {
-                    extend_min(&mut self.env, &w.vec);
-                }
-            }
+            self.rebuild_env();
         }
         meta.store(self.cold.len(), self.ext);
         removed

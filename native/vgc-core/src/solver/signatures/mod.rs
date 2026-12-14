@@ -3,6 +3,7 @@
 
 pub mod analyzer;
 pub(crate) mod analyzer_hp;
+mod axis;
 pub(crate) mod box_format;
 pub mod box_outcome;
 mod box_split;
@@ -10,12 +11,15 @@ pub mod keys;
 pub(crate) mod pp;
 pub mod protect_info;
 pub(crate) mod protect_methods;
+mod tail;
 pub(crate) mod terrain_inert;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_box_split;
+#[cfg(test)]
+mod tests_storage;
 #[cfg(test)]
 mod tests_support;
 

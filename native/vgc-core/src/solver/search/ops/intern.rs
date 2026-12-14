@@ -9,7 +9,7 @@ use crate::solver::search::SharedSolver;
 use crate::solver::signatures::{JointMonoPpSignature, MonotoneBoxData, SolverTransitionOutcome};
 use crate::state::PersistentState;
 
-use super::intern_state;
+use super::{intern_canonical, intern_state};
 
 /// A lazy outcome that must be subscribed to dominance wakeups.
 pub(super) struct LazyWatch {
@@ -28,6 +28,7 @@ impl LazyWatch {
     /// Registers the watcher. Must run after the parent matrix lock is dropped.
     pub(super) fn register(self, solver: &SharedSolver, parent: NodeId, group_id: CellGroupId) {
         solver.dominance.register_lazy_watchers(
+            &solver.arena,
             self.state,
             self.joint_sig.as_ref(),
             parent,
@@ -94,10 +95,9 @@ fn resolve_corner(
     watches: &mut Vec<LazyWatch>,
     scratch: &mut BackupScratch,
 ) {
-    let Some(mut state) = state else {
+    let Some(state) = state else {
         return;
     };
-    state.canonicalize_in_place(&solver.ctx);
     let req = if is_lower {
         (req_faint, req_drain, 0, false)
     } else {
@@ -114,7 +114,7 @@ fn resolve_corner(
         return;
     }
     if crate::engine::terminal_utility(&state).is_some() {
-        if let Some(id) = intern_state(solver, state, scratch) {
+        if let Some(id) = intern_canonical(solver, state, scratch) {
             if is_lower {
                 outcome.child = Some(id);
             } else {
@@ -123,13 +123,10 @@ fn resolve_corner(
         }
         return;
     }
-    let state = Arc::new(state);
     if is_lower {
         outcome.write_lazy_lower(&query);
-        outcome.lazy_lower_snapshot = Some(state.clone());
     } else {
         outcome.write_lazy_upper(&query);
-        outcome.lazy_upper_snapshot = Some(state.clone());
     }
     let relevant = if is_lower {
         query.lower < DEFAULT_UPPER - 1e-9
@@ -140,7 +137,7 @@ fn resolve_corner(
         watches.push(LazyWatch {
             local_idx,
             outcome_uid: 0,
-            state,
+            state: Arc::new(state),
             joint_sig: query.joint_sig,
             kind: if is_lower { 1 } else { 2 },
             req_faint,
@@ -164,8 +161,8 @@ fn box_outcome(
     let lo_req = (data.lower_req_no_faint_mask, data.lower_req_no_drain);
     let hi_req = (data.upper_req_no_faint_mask, data.upper_req_no_drain);
     let has_cond = lo_req != (0, false) || hi_req != (0, false);
-    let lower_state = data.lower_state();
-    let upper_state = data.upper_state();
+    let lower_state = data.canonical_corner(&solver.ctx, true);
+    let upper_state = data.canonical_corner(&solver.ctx, false);
     let mut outcome = BoundedOutcome::monotone_box(data);
 
     if use_lazy {
@@ -183,8 +180,9 @@ fn box_outcome(
             );
         }
     } else {
-        outcome.child = lower_state.and_then(|state| intern_state(solver, state, scratch));
-        outcome.upper_child = upper_state.and_then(|state| intern_state(solver, state, scratch));
+        outcome.child = lower_state.and_then(|state| intern_canonical(solver, state, scratch));
+        outcome.upper_child =
+            upper_state.and_then(|state| intern_canonical(solver, state, scratch));
     }
     match outcome.child {
         Some(child) if !has_cond && outcome.child == outcome.upper_child => {

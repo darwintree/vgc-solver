@@ -28,10 +28,16 @@ fn state(tag: u16) -> PersistentState {
 fn node_with_matrix(arena: &ChunkedArena, m: usize, n: usize, tag: u16) -> NodeId {
     let id = arena.alloc(state(tag), None).expect("alloc");
     let node = arena.get(id);
-    let _ = node.actions1.set((0..m).map(|_| SideAction::new()).collect());
-    let _ = node.actions2.set((0..n).map(|_| SideAction::new()).collect());
+    let _ = node
+        .actions1
+        .set((0..m).map(|_| SideAction::new()).collect());
+    let _ = node
+        .actions2
+        .set((0..n).map(|_| SideAction::new()).collect());
     node.publish_initialized();
-    let _ = node.matrix.set(std::sync::RwLock::new(NodeMatrix::new(m, n)));
+    let _ = node
+        .matrix
+        .set(std::sync::RwLock::new(NodeMatrix::new(m, n)));
     id
 }
 
@@ -106,6 +112,7 @@ fn small_pure_descendant_under_mixed_auto_root_uses_security_with_root_direction
     let cfg = FrontierConfig {
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
+        min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
         selection_policy: SelectionPolicy::Auto,
         root_is_large_matrix: false,
         virtual_loss: false,
@@ -147,22 +154,15 @@ fn joint_split_emits_directional_target_for_one_sided_survive_self_box() {
         base_state: Arc::new(state(50)),
         parent_fainted_mask: 0,
         axes: vec![
-            MultiHpAxis {
-                side: 0,
-                poke_idx: 0,
-                entries: entries.clone(),
-                mode: AxisMonoMode::SurviveSelf,
-                no_lower_cond: false,
-                no_upper_cond: false,
-            },
-            MultiHpAxis {
-                side: 1,
-                poke_idx: 0,
-                entries,
-                mode: AxisMonoMode::SurviveSelf,
-                no_lower_cond: false,
-                no_upper_cond: false,
-            },
+            MultiHpAxis::new(
+                0,
+                0,
+                entries.clone(),
+                AxisMonoMode::SurviveSelf,
+                false,
+                false,
+            ),
+            MultiHpAxis::new(1, 0, entries, AxisMonoMode::SurviveSelf, false, false),
         ],
         can_lower: false,
         can_upper: false,
@@ -174,7 +174,8 @@ fn joint_split_emits_directional_target_for_one_sided_survive_self_box() {
             for j in 0..2 {
                 set_cell(&mut m, i, j, if i == j { 0.5 } else { 0.8 }, 1.0);
                 let gid = m.get_or_create_group(i, j).0;
-                m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::monotone_box(opaque_box.clone())]);
+                m.group_mut(gid).outcomes =
+                    Some(vec![BoundedOutcome::monotone_box(opaque_box.clone())]);
             }
         }
         policy::refresh_axis_stats(&mut m);
@@ -193,6 +194,7 @@ fn joint_split_emits_directional_target_for_one_sided_survive_self_box() {
     let cfg = FrontierConfig {
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
+        min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
         selection_policy: SelectionPolicy::Joint,
         root_is_large_matrix: false,
         virtual_loss: false,
@@ -272,14 +274,14 @@ fn find_any_frontier_descends_unresolved_box_corner_before_splitting() {
         upper_req_no_drain: false,
         base_state: Arc::new(state(80)),
         parent_fainted_mask: 0,
-        axes: vec![MultiHpAxis {
-            side: 0,
-            poke_idx: 0,
+        axes: vec![MultiHpAxis::new(
+            0,
+            0,
             entries,
-            mode: AxisMonoMode::Unconditional,
-            no_lower_cond: false,
-            no_upper_cond: false,
-        }],
+            AxisMonoMode::Unconditional,
+            false,
+            false,
+        )],
         can_lower: true,
         can_upper: true,
         tail: None,
@@ -295,7 +297,7 @@ fn find_any_frontier_descends_unresolved_box_corner_before_splitting() {
     }
     let mut path = Vec::new();
     assert_eq!(
-        descend::find_any_frontier(&arena, root, &mut path),
+        descend::find_any_frontier(&arena, root, FrontierConfig::default().min_gap, &mut path),
         Some(FrontierAction::Initialize { node: corner })
     );
 }

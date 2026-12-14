@@ -20,9 +20,22 @@ fn parent_with(outcomes: Vec<BoundedOutcome>) -> (ChunkedArena, NodeId, u32) {
 #[test]
 fn exact_watcher_per_state_cap_and_take() {
     let index = crate::solver::dominance::DominanceIndex::new();
+    let arena = ChunkedArena::new();
     let snap = state(50, [16, 16, 16, 16]);
     for _ in 0..200 {
-        index.register_lazy_watchers(snap.clone(), None, NodeId(0), 0, 0, 0, 0, false, -1.0, 1.0);
+        index.register_lazy_watchers(
+            &arena,
+            snap.clone(),
+            None,
+            NodeId(0),
+            0,
+            0,
+            0,
+            0,
+            false,
+            -1.0,
+            1.0,
+        );
     }
     let mut wakes = Vec::new();
     index.on_node_interned(&snap, NodeId(7), &mut wakes);
@@ -44,11 +57,26 @@ fn apply_exact_wakes_attaches_child_and_parent_link() {
         m.groups[gid as usize].outcomes = Some(vec![lazy]);
     }
     let index = crate::solver::dominance::DominanceIndex::new();
-    index.register_lazy_watchers(snapshot, None, NodeId(0), gid, 0, 0, 0, false, -1.0, 1.0);
+    index.register_lazy_watchers(
+        &arena,
+        snapshot,
+        None,
+        NodeId(0),
+        gid,
+        0,
+        0,
+        0,
+        false,
+        -1.0,
+        1.0,
+    );
     let mut wakes = Vec::new();
     index.on_node_interned(&arena.get(NodeId(1)).state, NodeId(1), &mut wakes);
     let mut dirty = Vec::new();
-    assert_eq!(apply_exact_wakes(&arena, &wakes, &mut dirty), 1);
+    assert_eq!(
+        apply_exact_wakes(&test_ctx(), &arena, &wakes, &mut dirty),
+        1
+    );
     let lock = arena.get(parent).matrix.get().unwrap();
     let m = lock.read().unwrap();
     let outcome = &m.groups[gid as usize].outcomes.as_ref().unwrap()[0];
@@ -97,13 +125,31 @@ fn event(kind: u8) -> LazyWakeEvent {
     }
 }
 
+pub(in crate::solver::dominance) fn lazy_box() -> BoundedOutcome {
+    use crate::solver::signatures::{
+        box_outcome::make_box_or_singleton, AxisMonoMode, MultiHpAxis, SolverTransitionOutcome,
+    };
+    use crate::state::HpEntry;
+    let entries = [80, 90]
+        .into_iter()
+        .map(|hp| HpEntry { hp, prob: 0.5 })
+        .collect();
+    let axis = MultiHpAxis::new(0, 0, entries, AxisMonoMode::Unconditional, false, false);
+    let SolverTransitionOutcome::MonotoneBox(data) =
+        make_box_or_singleton(&test_ctx(), 0, &state(90, [16; 4]).into(), 0.5, vec![axis])
+    else {
+        unreachable!()
+    };
+    let mut outcome = BoundedOutcome::monotone_box(data);
+    outcome.lazy_lower = Some(-1.0);
+    outcome.lazy_upper = Some(1.0);
+    outcome
+}
+
 #[test]
 fn lazy_kind1_respects_no_faint_request() {
     let (arena, parent, gid) = parent_with(vec![]);
-    let snapshot = state(90, [16, 16, 16, 16]);
-    let mut bo = BoundedOutcome::concrete_lazy(0.5, snapshot, 0);
-    bo.lazy_snapshot = None;
-    bo.lazy_lower_snapshot = Some(std::sync::Arc::new(state(90, [16, 16, 16, 16])));
+    let mut bo = lazy_box();
     bo.lower_req_no_faint_mask = 0b001;
     bo.lazy_lower = Some(0.0);
     {
@@ -125,9 +171,7 @@ fn lazy_kind1_respects_no_faint_request() {
 #[test]
 fn lazy_kind1_respects_no_drain_request() {
     let (arena, parent, gid) = parent_with(vec![]);
-    let mut bo = BoundedOutcome::concrete_lazy(0.5, state(90, [16, 16, 16, 16]), 0);
-    bo.lazy_snapshot = None;
-    bo.lazy_lower_snapshot = Some(std::sync::Arc::new(state(90, [16, 16, 16, 16])));
+    let mut bo = lazy_box();
     bo.lower_req_no_drain = true;
     bo.lazy_lower = Some(0.0);
     {
@@ -147,9 +191,7 @@ fn lazy_kind1_respects_no_drain_request() {
 #[test]
 fn apply_exact_wakes_for_kind2_sets_upper_child() {
     let (arena, parent, gid) = parent_with(vec![]);
-    let mut bo = BoundedOutcome::concrete_lazy(0.5, state(90, [16, 16, 16, 16]), 0);
-    bo.lazy_snapshot = None;
-    bo.lazy_upper_snapshot = Some(std::sync::Arc::new(state(90, [16, 16, 16, 16])));
+    let bo = lazy_box();
     {
         let lock = arena.get(parent).matrix.get().unwrap();
         let mut m = lock.write().unwrap();
@@ -157,6 +199,7 @@ fn apply_exact_wakes_for_kind2_sets_upper_child() {
     }
     let index = crate::solver::dominance::DominanceIndex::new();
     index.register_lazy_watchers(
+        &arena,
         state(90, [16, 16, 16, 16]),
         None,
         NodeId(0),
@@ -171,12 +214,15 @@ fn apply_exact_wakes_for_kind2_sets_upper_child() {
     let mut wakes = Vec::new();
     index.on_node_interned(&arena.get(NodeId(1)).state, NodeId(1), &mut wakes);
     let mut dirty = Vec::new();
-    assert_eq!(apply_exact_wakes(&arena, &wakes, &mut dirty), 1);
+    assert_eq!(
+        apply_exact_wakes(&test_ctx(), &arena, &wakes, &mut dirty),
+        1
+    );
     let lock = arena.get(parent).matrix.get().unwrap();
     let m = lock.read().unwrap();
     let outcome = &m.groups[gid as usize].outcomes.as_ref().unwrap()[0];
     assert_eq!(outcome.upper_child, Some(NodeId(1)));
-    assert!(outcome.lazy_upper_snapshot.is_none());
+    assert!(outcome.has_corner(false));
 }
 
 #[test]
@@ -237,4 +283,60 @@ fn apply_lazy_wakes_coalesces_multiple_events_per_parent() {
         m1.groups[0].outcomes.as_ref().unwrap()[0].lazy_upper,
         Some(-0.2)
     );
+}
+
+#[test]
+fn concurrent_corner_attachments_preserve_valid_provenance_and_link_once() {
+    use crate::solver::dominance::ExactWakeEvent;
+    use crate::solver::pp_domain::PpDomainId;
+    let mut outcome = lazy_box();
+    outcome.uid = 42;
+    outcome.lazy_upper = Some(0.375);
+    outcome.lazy_upper_depth = 5;
+    outcome.lazy_upper_used_drain = true;
+    outcome.lazy_upper_faint_mask = 2;
+    outcome.lazy_upper_pp_domain = PpDomainId::UNIVERSAL;
+    let (arena, parent, group_id) = parent_with(vec![outcome]);
+    let ctx = test_ctx();
+    let wake = ExactWakeEvent {
+        parent,
+        group_id,
+        outcome_idx: 42,
+        kind: 2,
+        target: NodeId(1),
+    };
+    let batch = [
+        ExactWakeEvent { kind: 1, ..wake },
+        ExactWakeEvent {
+            outcome_idx: 41,
+            ..wake
+        },
+        wake,
+    ];
+    let barrier = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    apply_exact_wakes(&ctx, &arena, &batch, &mut vec![])
+                })
+            })
+            .collect();
+        assert_eq!(
+            handles.into_iter().map(|h| h.join().unwrap()).sum::<u64>(),
+            1
+        );
+    });
+    let matrix = arena.get(parent).matrix.get().unwrap().read().unwrap();
+    let o = matrix.outcome(group_id, 0).unwrap();
+    assert_eq!(o.upper_child, Some(wake.target));
+    assert!(o.has_lazy_corner(true));
+    assert_eq!(o.valid_box_upper, Some(0.375));
+    assert_eq!(o.valid_box_upper_depth, 5);
+    assert_eq!(o.valid_box_upper_pp_domain, PpDomainId::UNIVERSAL);
+    assert_eq!(o.valid_box_upper_faint_mask, 2);
+    assert!(o.valid_box_upper_used_drain);
+    drop(matrix);
+    assert_eq!(arena.get(wake.target).snapshot_parents().len(), 1);
 }

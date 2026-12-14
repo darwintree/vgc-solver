@@ -297,14 +297,7 @@ fn box_format_and_split_defer_underflowed_hp_mass() {
     // so only the underflowed mass prevents an exact certificate.
     let mut ended = root.clone();
     ended.phase = BattlePhase::Ended { winner: 0 };
-    let axis = MultiHpAxis {
-        side: 0,
-        poke_idx: 0,
-        entries,
-        mode: AxisMonoMode::Opaque,
-        no_lower_cond: false,
-        no_upper_cond: false,
-    };
+    let axis = MultiHpAxis::new(0, 0, entries, AxisMonoMode::Opaque, false, false);
     let SolverTransitionOutcome::MonotoneBox(data) =
         make_box_or_singleton(&ctx, 0, &ended.into(), 0.25, vec![axis])
     else {

@@ -1,12 +1,11 @@
 //! HP-distribution chunking and step-outcome formatting.
 
-use smallvec::SmallVec;
 use std::sync::Arc;
 
 use crate::context::StaticContext;
 use crate::engine::branch::{expand_state_hp_dists, probability_product};
 use crate::engine::{terminal_utility, StepOutcome};
-use crate::state::{BattlePhase, HpEntry, PersistentState};
+use crate::state::{BattlePhase, PersistentState};
 
 use super::analyzer::{AxisMonoMode, MonotoneAnalyzer};
 use super::box_outcome::{
@@ -16,73 +15,60 @@ use super::box_outcome::{
 
 pub(crate) fn lazy_tail_bucket(
     tail: Vec<SolverTransitionOutcome>,
-    probability: f64,
-    base_state: Arc<PersistentState>,
-) -> SolverTransitionOutcome {
-    SolverTransitionOutcome::MonotoneBox(Arc::new(MonotoneBoxData {
-        prob: probability,
-        faint_mask: 0,
-        lower_req_no_faint_mask: 0,
-        lower_req_no_drain: false,
-        upper_req_no_faint_mask: 0,
-        upper_req_no_drain: false,
-        base_state,
-        parent_fainted_mask: 0,
-        axes: Vec::new(),
-        can_lower: false,
-        can_upper: false,
-        tail: Some(super::box_outcome::Tail {
-            outcomes: tail.into(),
-            start: 0,
-        }),
-    }))
+) -> Result<SolverTransitionOutcome, Vec<SolverTransitionOutcome>> {
+    let probability = tail.iter().map(SolverTransitionOutcome::prob).sum();
+    let tail = super::tail::Tail::try_new(tail)?;
+    let base_state = tail.data.items[0].base.clone();
+    Ok(SolverTransitionOutcome::MonotoneBox(Arc::new(
+        MonotoneBoxData {
+            prob: probability,
+            faint_mask: 0,
+            lower_req_no_faint_mask: 0,
+            lower_req_no_drain: false,
+            upper_req_no_faint_mask: 0,
+            upper_req_no_drain: false,
+            base_state,
+            parent_fainted_mask: 0,
+            axes: Vec::new(),
+            can_lower: false,
+            can_upper: false,
+            tail: Some(tail),
+        },
+    )))
 }
 
-#[derive(Debug, Clone)]
 struct HpAxisChunk {
-    entries: SmallVec<[HpEntry; 16]>,
+    axis: MultiHpAxis,
     sum: f64,
-    mode: AxisMonoMode,
 }
 
-fn partition_monotone_axis(
-    ctx: &StaticContext,
-    analyzer: &MonotoneAnalyzer,
-    state: &PersistentState,
-    side: u8,
-    poke_idx: u8,
-    dist: &[HpEntry],
-) -> Vec<HpAxisChunk> {
-    let mut chunks: Vec<HpAxisChunk> = Vec::new();
-    let mut cur: Option<HpAxisChunk> = None;
-    let mut prev_hp: Option<u16> = None;
-    for e in dist {
-        let mode = analyzer.classify_poke_hp(ctx, state, side as usize, poke_idx as usize, e.hp);
-        let split = match &cur {
-            None => false,
-            Some(c) => {
-                mode != c.mode
-                    || (mode != AxisMonoMode::Opaque
-                        && prev_hp.is_some_and(|p| e.hp.saturating_sub(p) > 6))
-            }
-        };
-        if split {
-            if let Some(c) = cur.take() {
-                chunks.push(c);
-            }
+fn partition_monotone_axis(axis: MultiHpAxis, modes: Option<&[AxisMonoMode]>) -> Vec<HpAxisChunk> {
+    let Some(modes) = modes else {
+        return vec![HpAxisChunk { axis, sum: 1.0 }];
+    };
+    let mut chunks = Vec::new();
+    let dist = axis.entries();
+    let mut start = 0;
+    let mut sum = 0.0;
+    let mut mode = AxisMonoMode::Opaque;
+    for (i, e) in dist.iter().enumerate() {
+        let next = modes[i];
+        if i > 0
+            && (mode != next
+                || (mode != AxisMonoMode::Opaque && e.hp.saturating_sub(dist[i - 1].hp) > 6))
+        {
+            let mut chunk = axis.subrange(start, i - start);
+            chunk.mode = mode;
+            chunks.push(HpAxisChunk { axis: chunk, sum });
+            start = i;
+            sum = 0.0;
         }
-        let c = cur.get_or_insert_with(|| HpAxisChunk {
-            entries: SmallVec::new(),
-            sum: 0.0,
-            mode,
-        });
-        c.entries.push(*e);
-        c.sum += e.prob;
-        prev_hp = Some(e.hp);
+        mode = next;
+        sum += e.prob;
     }
-    if let Some(c) = cur {
-        chunks.push(c);
-    }
+    let mut chunk = axis.subrange(start, dist.len() - start);
+    chunk.mode = mode;
+    chunks.push(HpAxisChunk { axis: chunk, sum });
     chunks
 }
 
@@ -91,7 +77,6 @@ fn emit_combos(
     ctx: &StaticContext,
     parent_fainted: u16,
     base: &Arc<PersistentState>,
-    metas: &[(u8, u8)],
     chunks: &[Vec<HpAxisChunk>],
     depth: usize,
     prob: f64,
@@ -112,19 +97,11 @@ fn emit_combos(
         return;
     }
     for ch in &chunks[depth] {
-        chosen.push(MultiHpAxis {
-            side: metas[depth].0,
-            poke_idx: metas[depth].1,
-            entries: ch.entries.clone(),
-            mode: ch.mode,
-            no_lower_cond: false,
-            no_upper_cond: false,
-        });
+        chosen.push(ch.axis.clone());
         emit_combos(
             ctx,
             parent_fainted,
             base,
-            metas,
             chunks,
             depth + 1,
             probability_product(prob, ch.sum),
@@ -182,7 +159,7 @@ pub fn format_step_outcomes_owned(
         return bucket_small_tail(out);
     }
 
-    for o in step_outcomes {
+    for mut o in step_outcomes {
         if let Some(utility) = terminal_utility(&o.state) {
             let faint_mask = compute_faint_mask(parent_state, &o.state);
             out.push(SolverTransitionOutcome::Terminal {
@@ -194,7 +171,6 @@ pub fn format_step_outcomes_owned(
         }
 
         let mut metas: Vec<(u8, u8)> = Vec::new();
-        let mut dists: Vec<SmallVec<[HpEntry; 16]>> = Vec::new();
         let mut has_zero_or_neg = false;
         let mut raw_product: u64 = 1;
         for s in 0..2 {
@@ -203,7 +179,6 @@ pub fn format_step_outcomes_owned(
                 if let Some(dist) = &p.hp_dist {
                     if dist.len() > 1 {
                         metas.push((s as u8, idx as u8));
-                        dists.push(dist.iter().copied().collect());
                         raw_product = raw_product.saturating_mul(dist.len() as u64);
                         if !has_zero_or_neg && dist.iter().any(|e| e.hp == 0) {
                             has_zero_or_neg = true;
@@ -219,54 +194,73 @@ pub fn format_step_outcomes_owned(
             continue;
         }
 
-        if !matches!(o.state.phase, BattlePhase::Turn) || has_zero_or_neg {
-            if raw_product <= 16 {
-                for (st, p) in expand_state_hp_dists(o.state, o.prob) {
-                    let faint_mask = compute_faint_mask(parent_state, &st);
-                    out.push(terminal_or_concrete(ctx, p, st, faint_mask));
-                }
-            } else {
-                let axes: Vec<MultiHpAxis> = metas
-                    .iter()
-                    .zip(dists.iter())
-                    .map(|((side, idx), dist)| MultiHpAxis {
-                        side: *side,
-                        poke_idx: *idx,
-                        entries: dist.clone(),
-                        mode: AxisMonoMode::Opaque,
-                        no_lower_cond: false,
-                        no_upper_cond: false,
-                    })
-                    .collect();
-                out.push(make_box_or_singleton(
-                    ctx,
-                    parent_fainted,
-                    &Arc::new(o.state),
-                    o.prob,
-                    axes,
-                ));
+        let opaque = !matches!(o.state.phase, BattlePhase::Turn) || has_zero_or_neg;
+        if opaque && raw_product <= 16 {
+            for (st, p) in expand_state_hp_dists(o.state, o.prob) {
+                let faint_mask = compute_faint_mask(parent_state, &st);
+                out.push(terminal_or_concrete(ctx, p, st, faint_mask));
             }
+            continue;
+        }
+
+        // Classification reads other Pokémon's HP distributions (e.g. recoil
+        // thresholds). Compute every mode before detaching any distribution.
+        let classifications: Vec<Vec<_>> = if !opaque && analyzer.any_axis_allowed {
+            metas
+                .iter()
+                .map(|&(side, idx)| {
+                    let dist = o.state.sides[side as usize].pokemon[idx as usize]
+                        .hp_dist
+                        .as_ref()
+                        .unwrap();
+                    dist.iter()
+                        .map(|e| {
+                            analyzer.classify_poke_hp(
+                                ctx,
+                                &o.state,
+                                side as usize,
+                                idx as usize,
+                                e.hp,
+                            )
+                        })
+                        .collect()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let axes: Vec<_> = metas
+            .into_iter()
+            .map(|(side, idx)| {
+                let dist = o.state.sides[side as usize].pokemon[idx as usize]
+                    .hp_dist
+                    .take()
+                    .unwrap();
+                MultiHpAxis::new(side, idx, *dist, AxisMonoMode::Opaque, false, false)
+            })
+            .collect();
+        if opaque {
+            out.push(make_box_or_singleton(
+                ctx,
+                parent_fainted,
+                &Arc::new(o.state),
+                o.prob,
+                axes,
+            ));
             continue;
         }
 
         let mut chunk_lists: Vec<Vec<HpAxisChunk>> = Vec::new();
         let mut total_chunk_product: u64 = 1;
         let mut opaque_eager_product: u64 = 1;
-        for (meta, dist) in metas.iter().zip(dists.iter()) {
-            let chunks = if analyzer.any_axis_allowed {
-                partition_monotone_axis(ctx, analyzer, &o.state, meta.0, meta.1, dist)
-            } else {
-                vec![HpAxisChunk {
-                    entries: dist.clone(),
-                    sum: 1.0,
-                    mode: AxisMonoMode::Opaque,
-                }]
-            };
+        for (i, axis) in axes.into_iter().enumerate() {
+            let chunks = partition_monotone_axis(axis, classifications.get(i).map(Vec::as_slice));
             total_chunk_product = total_chunk_product.saturating_mul(chunks.len() as u64);
             let mut max_opaque = 1u64;
             for c in &chunks {
-                if c.mode == AxisMonoMode::Opaque && c.entries.len() as u64 > max_opaque {
-                    max_opaque = c.entries.len() as u64;
+                if c.axis.mode == AxisMonoMode::Opaque && c.axis.entries().len() as u64 > max_opaque
+                {
+                    max_opaque = c.axis.entries().len() as u64;
                 }
             }
             opaque_eager_product = opaque_eager_product.saturating_mul(max_opaque);
@@ -281,14 +275,13 @@ pub fn format_step_outcomes_owned(
                 .map(|chs| {
                     let mut flat = Vec::new();
                     for ch in chs {
-                        if ch.mode != AxisMonoMode::Opaque || ch.entries.len() <= 1 {
+                        if ch.axis.mode != AxisMonoMode::Opaque || ch.axis.entries().len() <= 1 {
                             flat.push(ch);
                         } else {
-                            for e in ch.entries {
+                            for (i, e) in ch.axis.entries().iter().enumerate() {
                                 flat.push(HpAxisChunk {
-                                    entries: SmallVec::from_slice(&[e]),
+                                    axis: ch.axis.singleton(i),
                                     sum: e.prob,
-                                    mode: AxisMonoMode::Opaque,
                                 });
                             }
                         }
@@ -305,7 +298,6 @@ pub fn format_step_outcomes_owned(
             ctx,
             parent_fainted,
             &Arc::new(o.state),
-            &metas,
             &final_chunks,
             0,
             o.prob,
@@ -350,13 +342,10 @@ fn bucket_small_tail(outcomes: Vec<SolverTransitionOutcome>) -> Vec<SolverTransi
     }
     non_term.sort_by(|a, b| b.prob().total_cmp(&a.prob()));
     let tail = non_term.split_off(split_at);
-    let tail_prob = tail.iter().map(SolverTransitionOutcome::prob).sum();
-    let base_state = match &tail[0] {
-        SolverTransitionOutcome::Concrete { state, .. } => state.clone(),
-        SolverTransitionOutcome::MonotoneBox(b) => b.base_state.clone(),
-        SolverTransitionOutcome::Terminal { .. } => unreachable!(),
-    };
     kept.extend(non_term);
-    kept.push(lazy_tail_bucket(tail, tail_prob, base_state));
+    match lazy_tail_bucket(tail) {
+        Ok(bucket) => kept.push(bucket),
+        Err(items) => kept.extend(items),
+    }
     kept
 }

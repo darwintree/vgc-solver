@@ -1,9 +1,9 @@
 //! Dominance index unit and concurrency tests.
 
-mod exact;
+pub(super) mod exact;
 mod joint;
 mod monotone;
 mod pp;
 mod query;
 mod stress;
-mod support;
+pub(super) mod support;

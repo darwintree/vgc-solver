@@ -108,7 +108,7 @@ fn lazy_outcome_is_materialized_with_kind_zero() {
 fn lazy_lower_box_corner_materializes_kind_one() {
     let (arena, _) = arena_with_child(0.4, 0);
     let mut outcome = box_outcome(0.9);
-    outcome.lazy_lower_snapshot = Some(std::sync::Arc::new(state(3)));
+    outcome.lazy_lower = Some(-1.0);
     match select(&arena, vec![outcome], true, true) {
         ChildSelection::MaterializeLazy { kind, .. } => assert_eq!(kind, KIND_LOWER_SNAPSHOT),
         other => panic!("unexpected {other:?}"),
@@ -119,7 +119,7 @@ fn lazy_lower_box_corner_materializes_kind_one() {
 fn lazy_upper_box_corner_materializes_kind_two() {
     let (arena, _) = arena_with_child(0.4, 0);
     let mut outcome = box_outcome(0.9);
-    outcome.lazy_upper_snapshot = Some(std::sync::Arc::new(state(3)));
+    outcome.lazy_upper = Some(1.0);
     match select(&arena, vec![outcome], false, false) {
         ChildSelection::MaterializeLazy { kind, .. } => assert_eq!(kind, KIND_UPPER_SNAPSHOT),
         other => panic!("unexpected {other:?}"),
@@ -275,7 +275,6 @@ fn valid_box_lower_fallback_restores_cached_corner() {
     // but a previously cached valid lower corner must still be used.
     let (arena, _) = arena_with_child(0.4, 0);
     let mut outcome = box_outcome(0.9);
-    outcome.lazy_lower_snapshot = Some(std::sync::Arc::new(state(3)));
     outcome.lazy_lower = Some(DEFAULT_LOWER);
     outcome.lazy_lower_faint_mask = 0b1;
     outcome.lower_req_no_faint_mask = 0b1;
@@ -409,7 +408,16 @@ fn reserve_proof_ordering_favors_net_knockouts_and_keeps_raw_mass() {
     ]);
     let mut scratch = ChildSelectScratch::new();
     for (bias, lower, expected) in [(false, true, 0), (true, true, 2), (true, false, 1)] {
-        let choice = select_for_proof(&arena, &node, &matrix, gid, lower, bias, &mut scratch);
+        let choice = select_for_proof(
+            &arena,
+            &node,
+            &matrix,
+            gid,
+            lower,
+            bias,
+            GAP_EPS,
+            &mut scratch,
+        );
         assert_eq!(
             choice,
             ChildSelection::MaterializeLazy {
@@ -423,8 +431,6 @@ fn reserve_proof_ordering_favors_net_knockouts_and_keeps_raw_mass() {
 
 #[test]
 fn capped_box_corner_probes_wider_opposite_corner_when_margin_is_large() {
-    use std::sync::Arc;
-
     let arena = ChunkedArena::new();
     let lo_id = arena.alloc(state(10), None).expect("alloc");
     arena.get(lo_id).bound.update_lower(-0.50, 1, 0, false);
@@ -432,8 +438,7 @@ fn capped_box_corner_probes_wider_opposite_corner_when_margin_is_large() {
 
     let mut b = box_outcome(0.5);
     b.child = Some(lo_id);
-    b.lazy_lower_snapshot = None;
-    b.lazy_upper_snapshot = Some(Arc::new(state(20)));
+    b.lazy_upper = Some(1.0);
     assert!(matches!(
         select(&arena, vec![b], true, true),
         ChildSelection::MaterializeLazy {
@@ -449,8 +454,7 @@ fn capped_box_corner_probes_wider_opposite_corner_when_margin_is_large() {
     arena.get(tight_lo).bound.update_upper(0.96, 1, 0, false);
     let mut b2 = box_outcome(0.5);
     b2.child = Some(tight_lo);
-    b2.lazy_lower_snapshot = None;
-    b2.lazy_upper_snapshot = Some(Arc::new(state(21)));
+    b2.lazy_upper = Some(1.0);
     assert!(matches!(
         select(&arena, vec![b2], true, true),
         ChildSelection::Child { node_id, .. } if node_id == tight_lo
@@ -462,8 +466,7 @@ fn capped_box_corner_probes_wider_opposite_corner_when_margin_is_large() {
     arena.get(hi_id).bound.update_upper(0.50, 1, 0, false);
     let mut b3 = box_outcome(0.5);
     b3.upper_child = Some(hi_id);
-    b3.lazy_upper_snapshot = None;
-    b3.lazy_lower_snapshot = Some(Arc::new(state(40)));
+    b3.lazy_lower = Some(-1.0);
     assert!(matches!(
         select(&arena, vec![b3], false, false),
         ChildSelection::MaterializeLazy {

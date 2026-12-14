@@ -34,11 +34,17 @@ pub enum SelectionPolicy {
 /// Scheduling precision is independent of the caller's convergence target.
 pub const DEFAULT_SCHEDULER_WIDTH: f64 = 0.04;
 
+/// A scheduling cutoff must not hide a gap larger than the requested tolerance.
+pub(crate) fn min_gap(tolerance: f64) -> f64 {
+    (tolerance * 0.25).clamp(0.0, crate::solver::child::GAP_EPS)
+}
+
 /// Static configuration for one frontier pass.
 #[derive(Debug, Clone, Copy)]
 pub struct FrontierConfig {
     pub max_nodes: usize,
     pub scheduler_width: f64,
+    pub min_gap: f64,
     pub selection_policy: SelectionPolicy,
     pub root_is_large_matrix: bool,
     pub virtual_loss: bool,
@@ -50,6 +56,7 @@ impl Default for FrontierConfig {
         Self {
             max_nodes: usize::MAX,
             scheduler_width: DEFAULT_SCHEDULER_WIDTH,
+            min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
             selection_policy: SelectionPolicy::Auto,
             root_is_large_matrix: false,
             virtual_loss: false,
@@ -181,7 +188,7 @@ fn traverse(
         if cur.terminal.is_some() {
             return None;
         }
-        if cur_id != root_id && cur.bound.read().width() <= 1e-9 {
+        if cur_id != root_id && cur.bound.read().width() <= config.min_gap {
             if let Some(&(parent, pi, pj)) = path_out.last() {
                 return Some(FrontierAction::RefreshCell {
                     node: parent,
@@ -222,10 +229,10 @@ pub(crate) enum Next {
 pub fn find_any_frontier(
     arena: &ChunkedArena,
     root_id: NodeId,
-    _config: &FrontierConfig,
+    config: &FrontierConfig,
     _scratch: &mut FrontierScratch,
 ) -> Option<FrontierAction> {
-    descend::find_any_frontier(arena, root_id, &mut Vec::new())
+    descend::find_any_frontier(arena, root_id, config.min_gap, &mut Vec::new())
 }
 
 pub(crate) use descend::find_any_frontier as scan_with_path;

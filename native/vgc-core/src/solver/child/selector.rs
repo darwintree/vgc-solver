@@ -7,7 +7,7 @@ use crate::solver::arena::{
 
 use super::groups;
 use super::scratch::{ChildSelectScratch, GroupEntry, GroupMember};
-use super::{ChildSelection, FULL_SPREAD, GAP_EPS, KIND_SNAPSHOT};
+use super::{ChildSelection, FULL_SPREAD, KIND_SNAPSHOT};
 
 const TARGET_LOWER_BITS: u16 = 0x0fc0;
 const TARGET_UPPER_BITS: u16 = 0x003f;
@@ -17,6 +17,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) node: &'a SearchNode,
     pub(crate) large: bool,
     pub(crate) prefer_lower: bool,
+    pub(crate) min_gap: f64,
     prefer_knockouts: bool,
 }
 
@@ -60,17 +61,9 @@ pub(crate) fn upper_violated(outcome: &BoundedOutcome, val: f64, faint: u16, dra
             || (outcome.upper_req_no_drain && drain))
 }
 
-pub(crate) fn has_lower(outcome: &BoundedOutcome) -> bool {
-    outcome.child.is_some() || outcome.lazy_lower_snapshot.is_some()
-}
-
-pub(crate) fn has_upper(outcome: &BoundedOutcome) -> bool {
-    outcome.upper_child.is_some() || outcome.lazy_upper_snapshot.is_some()
-}
-
 fn corner_lo(outcome: &BoundedOutcome, arena: &ChunkedArena) -> f64 {
     let (val, faint, drain) = realized_lower(outcome, arena);
-    let base = if has_lower(outcome) && !lower_violated(outcome, val, faint, drain) {
+    let base = if outcome.has_corner(true) && !lower_violated(outcome, val, faint, drain) {
         val
     } else {
         DEFAULT_LOWER
@@ -80,7 +73,7 @@ fn corner_lo(outcome: &BoundedOutcome, arena: &ChunkedArena) -> f64 {
 
 fn corner_hi(outcome: &BoundedOutcome, arena: &ChunkedArena) -> f64 {
     let (val, faint, drain) = realized_upper(outcome, arena);
-    let base = if has_upper(outcome) && !upper_violated(outcome, val, faint, drain) {
+    let base = if outcome.has_corner(false) && !upper_violated(outcome, val, faint, drain) {
         val
     } else {
         DEFAULT_UPPER
@@ -148,7 +141,7 @@ pub(crate) fn corner_gap(
         let (val, faint, drain) = realized_lower(outcome, ctx.arena);
         (
             outcome.child,
-            outcome.lazy_lower_snapshot.is_some(),
+            outcome.has_lazy_corner(true),
             lower_violated(outcome, val, faint, drain),
             val,
         )
@@ -156,7 +149,7 @@ pub(crate) fn corner_gap(
         let (val, faint, drain) = realized_upper(outcome, ctx.arena);
         (
             outcome.upper_child,
-            outcome.lazy_upper_snapshot.is_some(),
+            outcome.has_lazy_corner(false),
             upper_violated(outcome, val, faint, drain),
             val,
         )
@@ -185,14 +178,14 @@ fn descendable(ctx: &Ctx<'_>, limit_reached: bool, outcome: &BoundedOutcome, low
         let (val, faint, drain) = realized_lower(outcome, ctx.arena);
         (
             outcome.child,
-            outcome.lazy_lower_snapshot.is_some() && !limit_reached,
+            outcome.has_lazy_corner(true) && !limit_reached,
             lower_violated(outcome, val, faint, drain),
         )
     } else {
         let (val, faint, drain) = realized_upper(outcome, ctx.arena);
         (
             outcome.upper_child,
-            outcome.lazy_upper_snapshot.is_some() && !limit_reached,
+            outcome.has_lazy_corner(false) && !limit_reached,
             upper_violated(outcome, val, faint, drain),
         )
     };
@@ -200,7 +193,7 @@ fn descendable(ctx: &Ctx<'_>, limit_reached: bool, outcome: &BoundedOutcome, low
         return false;
     }
     match node {
-        Some(id) => child_gap(ctx.arena, id) > GAP_EPS,
+        Some(id) => child_gap(ctx.arena, id) > ctx.min_gap,
         None => lazy,
     }
 }
@@ -214,6 +207,7 @@ pub(crate) fn select(
     outcomes: &[BoundedOutcome],
     prefer_lower: bool,
     prefer_knockouts: bool,
+    min_gap: f64,
     scratch: &mut ChildSelectScratch,
 ) -> ChildSelection {
     let ctx = Ctx {
@@ -227,6 +221,7 @@ pub(crate) fn select(
                 .iter()
                 .all(|side| side.pokemon.iter().filter(|p| !p.fainted).nth(2).is_some()),
         prefer_lower,
+        min_gap,
     };
     let limit_reached = scratch.limit_reached;
     scratch.groups.clear();
@@ -251,7 +246,7 @@ pub(crate) fn select(
             let lo = corner_lo(outcome, arena);
             let hi = corner_hi(outcome, arena);
             let box_gap = hi - lo;
-            if box_gap <= GAP_EPS {
+            if box_gap <= min_gap {
                 continue;
             }
             let raw = outcome.probability * box_gap;
@@ -266,10 +261,12 @@ pub(crate) fn select(
             let hi_can = descendable(&ctx, limit_reached, outcome, false);
             let (lo_val, lo_faint, lo_drain) = realized_lower(outcome, arena);
             let (hi_val, hi_faint, hi_drain) = realized_upper(outcome, arena);
-            let lo_bad = has_lower(outcome) && lower_violated(outcome, lo_val, lo_faint, lo_drain);
-            let hi_bad = has_upper(outcome) && upper_violated(outcome, hi_val, hi_faint, hi_drain);
-            let lo_ok = has_lower(outcome) && !lo_bad;
-            let hi_ok = has_upper(outcome) && !hi_bad;
+            let lo_bad =
+                outcome.has_corner(true) && lower_violated(outcome, lo_val, lo_faint, lo_drain);
+            let hi_bad =
+                outcome.has_corner(false) && upper_violated(outcome, hi_val, hi_faint, hi_drain);
+            let lo_ok = outcome.has_corner(true) && !lo_bad;
+            let hi_ok = outcome.has_corner(false) && !hi_bad;
             let has_wanted = if prefer_lower { lo_ok } else { hi_ok };
             if has_wanted || (limit_reached && (lo_ok || hi_ok)) {
                 if score > best_corner_score + EPSILON {
@@ -294,7 +291,7 @@ pub(crate) fn select(
         if outcome.child.is_none() && outcome.lazy_snapshot.is_some() {
             let gap = outcome.lazy_upper.unwrap_or(DEFAULT_UPPER)
                 - outcome.lazy_lower.unwrap_or(DEFAULT_LOWER);
-            if gap <= GAP_EPS {
+            if gap <= min_gap {
                 continue;
             }
             let raw = outcome.probability * gap;
@@ -316,7 +313,7 @@ pub(crate) fn select(
             continue;
         };
         let gap = child_gap(arena, child);
-        if gap <= GAP_EPS {
+        if gap <= min_gap {
             continue;
         }
         let raw = outcome.probability * gap;

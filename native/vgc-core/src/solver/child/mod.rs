@@ -67,9 +67,19 @@ pub fn select_cell_child(
         (false, true) => false,
         _ => prefer_monotone,
     };
-    select_for_proof(arena, node, matrix, group_id, prefer_lower, false, scratch)
+    select_for_proof(
+        arena,
+        node,
+        matrix,
+        group_id,
+        prefer_lower,
+        false,
+        GAP_EPS,
+        scratch,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn select_for_proof(
     arena: &ChunkedArena,
     node: &SearchNode,
@@ -77,6 +87,7 @@ pub(crate) fn select_for_proof(
     group_id: CellGroupId,
     prefer_lower: bool,
     prefer_knockouts: bool,
+    min_gap: f64,
     scratch: &mut ChildSelectScratch,
 ) -> ChildSelection {
     let group = matrix.group(group_id);
@@ -92,6 +103,7 @@ pub(crate) fn select_for_proof(
         outcomes,
         prefer_lower,
         prefer_knockouts,
+        min_gap,
         scratch,
     )
 }

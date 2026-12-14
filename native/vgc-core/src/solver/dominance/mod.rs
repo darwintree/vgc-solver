@@ -469,6 +469,7 @@ impl DominanceIndex {
     #[allow(clippy::too_many_arguments)]
     pub fn register_lazy_watchers(
         &self,
+        arena: &ChunkedArena,
         snapshot: impl Into<std::sync::Arc<PersistentState>>,
         joint_sig: Option<&JointMonoPpSignature>,
         parent: NodeId,
@@ -485,6 +486,7 @@ impl DominanceIndex {
         if let Some(sig) = joint_sig {
             if !sig.vec.is_empty() && !sig.pp.is_empty() {
                 self.joint.register_lazy_watcher(
+                    arena,
                     sig,
                     parent,
                     group_id,

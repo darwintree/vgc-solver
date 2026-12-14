@@ -1,12 +1,13 @@
 //! Monotone HP-box transitions mirroring `makeMultiBoxOrSingleton` and
 //! `formatStepOutcomes` in `src/engine/adapter.ts`.
 
-use smallvec::SmallVec;
+pub use super::axis::MultiHpAxis;
+use super::tail::Tail;
 use std::sync::Arc;
 
 use crate::context::StaticContext;
 use crate::engine::terminal_utility;
-use crate::state::{HpEntry, PersistentState};
+use crate::state::PersistentState;
 
 use super::analyzer::AxisMonoMode;
 
@@ -63,16 +64,6 @@ pub enum SplitTarget {
 }
 
 #[derive(Debug, Clone)]
-pub struct MultiHpAxis {
-    pub side: u8,
-    pub poke_idx: u8,
-    pub entries: SmallVec<[HpEntry; 16]>,
-    pub mode: AxisMonoMode,
-    pub no_lower_cond: bool,
-    pub no_upper_cond: bool,
-}
-
-#[derive(Debug, Clone)]
 pub struct MonotoneBoxData {
     pub prob: f64,
     pub faint_mask: u16,
@@ -87,28 +78,6 @@ pub struct MonotoneBoxData {
     pub can_upper: bool,
     #[doc(hidden)]
     pub tail: Option<Tail>,
-}
-
-/// A cursor over immutable outcomes. A speculative split copies at most four
-/// handles and keeps the original available until publication succeeds.
-#[derive(Debug, Clone)]
-pub struct Tail {
-    pub(super) outcomes: Arc<[SolverTransitionOutcome]>,
-    pub(super) start: usize,
-}
-
-impl Tail {
-    /// Even the consumed prefix is retained by this cursor.
-    pub(crate) fn backing_slice(&self) -> &Arc<[SolverTransitionOutcome]> {
-        &self.outcomes
-    }
-}
-
-impl std::ops::Deref for Tail {
-    type Target = [SolverTransitionOutcome];
-    fn deref(&self) -> &Self::Target {
-        &self.outcomes[self.start..]
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -191,14 +160,15 @@ fn materialize_hp_vector(
 ) -> PersistentState {
     let mut st = base_state.clone();
     for a in axes {
-        if a.entries.is_empty() {
+        let entries = a.entries();
+        if entries.is_empty() {
             continue;
         }
         let hp = match pick_max {
-            None => a.entries[0].hp,
-            Some(true) if a.side == 0 => a.entries[a.entries.len() - 1].hp,
-            Some(false) if a.side == 1 => a.entries[a.entries.len() - 1].hp,
-            Some(_) => a.entries[0].hp,
+            None => entries[0].hp,
+            Some(true) if a.side == 0 => entries[entries.len() - 1].hp,
+            Some(false) if a.side == 1 => entries[entries.len() - 1].hp,
+            Some(_) => entries[0].hp,
         };
         let p = &mut st.sides[a.side as usize].pokemon[a.poke_idx as usize];
         p.hp = hp;
@@ -271,21 +241,21 @@ pub(crate) fn make_box_or_singleton(
     let mut upper_req_no_drain = false;
 
     for a in &axes {
-        if a.entries.len() <= 1 {
+        if a.entries().len() <= 1 {
             continue;
         }
         any_varying = true;
         match a.mode {
             AxisMonoMode::Unconditional => {}
             AxisMonoMode::NoDrainOpp => {
-                if a.no_lower_cond {
+                if a.no_lower_cond() {
                     can_lower = false;
                 } else if a.side == 1 {
                     lower_req_no_drain = true;
                 } else {
                     lower_req_no_faint_mask |= 1u16 << a.poke_idx;
                 }
-                if a.no_upper_cond {
+                if a.no_upper_cond() {
                     can_upper = false;
                 } else if a.side == 1 {
                     upper_req_no_faint_mask |= 1u16 << (6 + a.poke_idx);
@@ -295,7 +265,7 @@ pub(crate) fn make_box_or_singleton(
             }
             AxisMonoMode::SurviveSelf => {
                 if a.side == 0 {
-                    if a.no_lower_cond {
+                    if a.no_lower_cond() {
                         can_lower = false;
                     } else {
                         lower_req_no_faint_mask |= 1u16 << a.poke_idx;
@@ -303,7 +273,7 @@ pub(crate) fn make_box_or_singleton(
                     can_upper = false;
                 } else {
                     can_lower = false;
-                    if a.no_upper_cond {
+                    if a.no_upper_cond() {
                         can_upper = false;
                     } else {
                         upper_req_no_faint_mask |= 1u16 << (6 + a.poke_idx);
@@ -312,7 +282,7 @@ pub(crate) fn make_box_or_singleton(
             }
             AxisMonoMode::NoAllAdjSelf => {
                 if a.side == 0 {
-                    if a.no_lower_cond {
+                    if a.no_lower_cond() {
                         can_lower = false;
                     } else {
                         lower_req_no_faint_mask |= 1u16 << (6 + a.poke_idx);
@@ -320,7 +290,7 @@ pub(crate) fn make_box_or_singleton(
                     can_upper = false;
                 } else {
                     can_lower = false;
-                    if a.no_upper_cond {
+                    if a.no_upper_cond() {
                         can_upper = false;
                     } else {
                         upper_req_no_faint_mask |= 1u16 << a.poke_idx;
@@ -366,6 +336,20 @@ pub(crate) fn make_box_or_singleton(
 }
 
 impl MonotoneBoxData {
+    pub(crate) fn canonical_corner(
+        &self,
+        ctx: &StaticContext,
+        is_lower: bool,
+    ) -> Option<PersistentState> {
+        let mut state = if is_lower {
+            self.lower_state()
+        } else {
+            self.upper_state()
+        }?;
+        state.canonicalize_in_place(ctx);
+        Some(state)
+    }
+
     // Deferred boxes in a tail do not need corner states until selected.
     pub fn lower_state(&self) -> Option<PersistentState> {
         self.can_lower

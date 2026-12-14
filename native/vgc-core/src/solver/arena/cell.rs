@@ -36,8 +36,6 @@ pub struct BoundedOutcome {
     pub upper_req_no_faint_mask: u16,
     pub upper_req_no_drain: bool,
     pub lazy_snapshot: Option<Arc<PersistentState>>,
-    pub lazy_lower_snapshot: Option<Arc<PersistentState>>,
-    pub lazy_upper_snapshot: Option<Arc<PersistentState>>,
     pub lazy_lower: Option<f64>,
     pub lazy_upper: Option<f64>,
     pub lazy_lower_pp_domain: PpDomainId,
@@ -61,6 +59,25 @@ pub struct BoundedOutcome {
 }
 
 impl BoundedOutcome {
+    /// Permission to query a corner does not imply it was resolved.
+    pub fn has_lazy_corner(&self, is_lower: bool) -> bool {
+        self.box_data.is_some()
+            && if is_lower {
+                self.child.is_none() && self.lazy_lower.is_some()
+            } else {
+                self.upper_child.is_none() && self.lazy_upper.is_some()
+            }
+    }
+
+    pub fn has_corner(&self, is_lower: bool) -> bool {
+        let child = if is_lower {
+            self.child
+        } else {
+            self.upper_child
+        };
+        self.box_data.is_some() && (child.is_some() || self.has_lazy_corner(is_lower))
+    }
+
     fn base(probability: f64, faint_mask: u16) -> Self {
         Self {
             uid: 0,
@@ -76,8 +93,6 @@ impl BoundedOutcome {
             upper_req_no_faint_mask: 0,
             upper_req_no_drain: false,
             lazy_snapshot: None,
-            lazy_lower_snapshot: None,
-            lazy_upper_snapshot: None,
             lazy_lower: None,
             lazy_upper: None,
             lazy_lower_pp_domain: PpDomainId::SOURCE_ONLY,

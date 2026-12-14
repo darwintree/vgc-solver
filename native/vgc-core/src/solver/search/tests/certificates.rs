@@ -86,8 +86,7 @@ fn partially_allocated_split_preserves_the_whole_box() {
             faint_mask: 0,
         }
     });
-    let SolverTransitionOutcome::MonotoneBox(data) =
-        lazy_tail_bucket(pieces.into(), 1.0, root.into())
+    let SolverTransitionOutcome::MonotoneBox(data) = lazy_tail_bucket(pieces.into()).unwrap()
     else {
         unreachable!()
     };

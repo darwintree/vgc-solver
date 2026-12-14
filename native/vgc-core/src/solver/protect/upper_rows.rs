@@ -6,7 +6,7 @@ use crate::solver::pp_domain::Requirements;
 use crate::solver::signatures::ProtectContractionInfo;
 
 use super::markov::streak_success_prob;
-use super::{upper_state, upper_stats, CellView};
+use super::{outcome_state, upper_stats, CellView};
 
 pub(crate) enum RowScan {
     Single(SingleRow),
@@ -80,14 +80,14 @@ pub(crate) fn single_row(
             }
             continue;
         }
-        let Some(snap) = upper_state(arena, outcome) else {
+        let Some(snap) = outcome_state(ctx, arena, outcome, false) else {
             if outcome.box_data.is_some() {
                 tail_prob += outcome.probability;
                 continue;
             }
             return infeasible_single();
         };
-        let Some(insp) = info.inspect_outcome(ctx, snap) else {
+        let Some(insp) = info.inspect_outcome(ctx, &snap) else {
             return infeasible_single();
         };
         if !insp.valid {
@@ -107,7 +107,7 @@ pub(crate) fn single_row(
                 depth = depth.max(st.depth.saturating_add(1));
                 faint |= outcome.faint_mask | st.faint_mask;
                 drain |= st.used_drain;
-                proof.child(&arena.domains, st.domain, Some(snap));
+                proof.child(&arena.domains, st.domain, Some(&snap));
             }
         } else {
             return infeasible_single();
@@ -193,14 +193,14 @@ pub(crate) fn double_row(
             }
             continue;
         }
-        let Some(snap) = upper_state(arena, outcome) else {
+        let Some(snap) = outcome_state(ctx, arena, outcome, false) else {
             if outcome.box_data.is_some() {
                 tail_prob += outcome.probability;
                 continue;
             }
             return infeasible_double();
         };
-        let Some(insp) = info.inspect_outcome(ctx, snap) else {
+        let Some(insp) = info.inspect_outcome(ctx, &snap) else {
             return infeasible_double();
         };
         if !insp.valid {
@@ -226,7 +226,7 @@ pub(crate) fn double_row(
             depth = depth.max(st.depth.saturating_add(1));
             faint |= outcome.faint_mask | st.faint_mask;
             drain |= st.used_drain;
-            proof.child(&arena.domains, st.domain, Some(snap));
+            proof.child(&arena.domains, st.domain, Some(&snap));
         }
     }
     if both_succ_prob > p_both0 + 1e-7

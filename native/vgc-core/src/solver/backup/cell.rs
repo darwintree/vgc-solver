@@ -36,11 +36,7 @@ pub(crate) fn box_side(arena: &ChunkedArena, o: &mut BoundedOutcome, k: usize) -
                 [o.lazy_lower_used_drain, o.lazy_upper_used_drain][k],
                 [o.lazy_lower_pp_domain, o.lazy_upper_pp_domain][k],
             );
-            [
-                o.lazy_lower_snapshot.is_some(),
-                o.lazy_upper_snapshot.is_some(),
-            ][k]
-                .then_some(lazy)
+            o.has_lazy_corner(k == LOWER).then_some(lazy)
         }
     };
     if let Some((value, depth, faint, drain, domain)) = raw {

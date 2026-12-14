@@ -15,7 +15,7 @@ pub use lazy::materialize_lazy;
 
 use std::sync::atomic::Ordering;
 
-use inherit::{apply_inherited_bounds, validated_box_bound};
+use inherit::{apply_inherited_bounds, corner_state_full, validated_box_bound};
 use intern::{intern_outcome, LazyWatch};
 
 use smallvec::SmallVec;
@@ -44,6 +44,14 @@ pub fn intern_state(
 ) -> Option<NodeId> {
     let mut canonical = state;
     canonical.canonicalize_in_place(&solver.ctx);
+    intern_canonical(solver, canonical, scratch)
+}
+
+fn intern_canonical(
+    solver: &SharedSolver,
+    canonical: PersistentState,
+    scratch: &mut BackupScratch,
+) -> Option<NodeId> {
     let terminal = crate::engine::terminal_utility(&canonical);
     let Some((node_id, created)) =
         solver
@@ -516,6 +524,13 @@ pub fn split_outcome(
             } else {
                 return false;
             };
+            if !outcomes[idx]
+                .box_data
+                .as_ref()
+                .is_some_and(|b| std::sync::Arc::ptr_eq(b, &data))
+            {
+                return false;
+            }
             // Check the whole group under the publication lock so small errors
             // from successive or concurrent splits cannot accumulate.
             let total = group.remaining_probability
@@ -572,51 +587,10 @@ pub fn mark_cell_dirty(solver: &SharedSolver, node_id: NodeId, i: usize, j: usiz
     true
 }
 
-/// Bounds of a box corner: (value, faint_mask, used_drain), if present.
-fn corner_state(
-    arena: &crate::solver::arena::ChunkedArena,
-    outcome: &BoundedOutcome,
-    lower: bool,
-) -> Option<(f64, u16, bool)> {
-    let child = if lower {
-        outcome.child
-    } else {
-        outcome.upper_child
-    };
-    if let Some(id) = child {
-        let s = arena.get(id).bound.read();
-        return Some(if lower {
-            (s.lower, s.lower_faint_mask, s.lower_used_drain)
-        } else {
-            (s.upper, s.upper_faint_mask, s.upper_used_drain)
-        });
-    }
-    let lazy_present = if lower {
-        outcome.lazy_lower_snapshot.is_some()
-    } else {
-        outcome.lazy_upper_snapshot.is_some()
-    };
-    lazy_present.then(|| {
-        if lower {
-            (
-                outcome.lazy_lower.unwrap_or(DEFAULT_LOWER),
-                outcome.lazy_lower_faint_mask,
-                outcome.lazy_lower_used_drain,
-            )
-        } else {
-            (
-                outcome.lazy_upper.unwrap_or(DEFAULT_UPPER),
-                outcome.lazy_upper_faint_mask,
-                outcome.lazy_upper_used_drain,
-            )
-        }
-    })
-}
-
 fn violation_info(solver: &SharedSolver, outcome: &BoundedOutcome) -> ViolationInfo {
     let arena = &solver.arena;
     let mut info = ViolationInfo::default();
-    if let Some((value, faint, drain)) = corner_state(arena, outcome, true) {
+    if let Some((value, _, faint, drain, _)) = corner_state_full(arena, outcome, true) {
         if value > DEFAULT_LOWER + EPSILON {
             info.lo_faint = crate::solver::arena::faint_req_violation_bits(
                 true,
@@ -626,7 +600,7 @@ fn violation_info(solver: &SharedSolver, outcome: &BoundedOutcome) -> ViolationI
             info.lo_drain = outcome.lower_req_no_drain && drain;
         }
     }
-    if let Some((value, faint, drain)) = corner_state(arena, outcome, false) {
+    if let Some((value, _, faint, drain, _)) = corner_state_full(arena, outcome, false) {
         if value < DEFAULT_UPPER - EPSILON {
             info.hi_faint = crate::solver::arena::faint_req_violation_bits(
                 false,

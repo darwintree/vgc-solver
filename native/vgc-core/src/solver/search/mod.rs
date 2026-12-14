@@ -18,7 +18,7 @@ use crate::context::StaticContext;
 use crate::solver::arena::BoundSnapshot;
 use crate::solver::arena::{ChunkedArena, NodeId, PpTemplateCache, ShardedTT};
 use crate::solver::backup::{backup_from, BackupScratch};
-use crate::solver::dominance::DominanceIndex;
+use crate::solver::dominance::{apply_exact_wakes, DominanceIndex, ExactWakeEvent};
 use crate::solver::frontier::{
     find_any_frontier, select_frontier, FrontierAction, FrontierConfig, FrontierScratch,
     SelectionPolicy,
@@ -282,10 +282,10 @@ impl SharedSolver {
     /// Applies interned-child wakeups without holding any matrix lock.
     pub fn apply_interned_wakes(
         &self,
-        wakes: &[crate::solver::dominance::ExactWakeEvent],
+        wakes: &[ExactWakeEvent],
         scratch: &mut BackupScratch,
     ) -> u64 {
-        crate::solver::dominance::apply_exact_wakes(&self.arena, wakes, &mut scratch.dirty_parents)
+        apply_exact_wakes(&self.ctx, &self.arena, wakes, &mut scratch.dirty_parents)
     }
 
     /// Read-only lazy bounds lookup with the four guard conditions.
@@ -456,6 +456,7 @@ fn distribution(candidate: Option<Vec<f64>>, size: usize) -> Vec<f64> {
 pub(crate) fn frontier_config(solver: &SharedSolver) -> FrontierConfig {
     FrontierConfig {
         max_nodes: solver.options.max_nodes,
+        min_gap: crate::solver::frontier::min_gap(solver.options.tolerance),
         selection_policy: solver.options.selection_policy,
         root_is_large_matrix: solver.root_is_large_matrix.load(Ordering::Relaxed),
         ..FrontierConfig::default()

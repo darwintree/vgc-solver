@@ -25,6 +25,28 @@ fn seed(solver: &SharedSolver, witness: NodeId, both: bool) -> PpDomainId {
     id
 }
 
+fn lazy_hp_box(
+    solver: &SharedSolver,
+    base: crate::state::PersistentState,
+    probability: f64,
+) -> BoundedOutcome {
+    use crate::solver::signatures::{
+        box_outcome::make_box_or_singleton, AxisMonoMode, MultiHpAxis, SolverTransitionOutcome,
+    };
+    let hp = base.sides[0].pokemon[0].hp;
+    let entries = [hp - 1, hp]
+        .into_iter()
+        .map(|hp| crate::state::HpEntry { hp, prob: 0.5 })
+        .collect();
+    let axis = MultiHpAxis::new(0, 0, entries, AxisMonoMode::Unconditional, false, false);
+    let SolverTransitionOutcome::MonotoneBox(data) =
+        make_box_or_singleton(&solver.ctx, 0, &base.into(), probability, vec![axis])
+    else {
+        unreachable!()
+    };
+    BoundedOutcome::monotone_box(data)
+}
+
 #[test]
 fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
     let ctx = damage_position();
@@ -40,13 +62,18 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
     };
     let witness = ops::intern_state(&solver, snapshot(12), &mut scratch).unwrap();
     let id = seed(&solver, witness, true);
+    // Seed the PP group for the other HP endpoint as well.
+    let mut lower = snapshot(12);
+    lower.sides[0].pokemon[0].hp -= 1;
+    let lower = ops::intern_state(&solver, lower, &mut scratch).unwrap();
+    seed(&solver, lower, false);
     let lock = solver.arena.get(parent).matrix.get().unwrap();
     let gid = {
         let mut m = lock.write().unwrap();
         let gid = m.get_or_create_group(0, 0).0;
-        let mut corners = BoundedOutcome::concrete_lazy(0.5, snapshot(14), 0);
-        corners.lazy_lower_snapshot = corners.lazy_snapshot.take();
-        corners.lazy_upper_snapshot = Some(snapshot(15).into());
+        let mut corners = lazy_hp_box(&solver, snapshot(14), 0.5);
+        corners.lazy_lower = Some(-1.0);
+        corners.lazy_upper = Some(1.0);
         m.group_mut(gid).outcomes = Some(vec![
             BoundedOutcome::concrete_lazy(0.25, snapshot(13), 0),
             corners,
@@ -62,7 +89,7 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
         0,
         &mut scratch
     ));
-    assert_eq!(solver.arena.len(), 2);
+    assert_eq!(solver.arena.len(), 3);
     {
         let m = lock.read().unwrap();
         let o = m.outcome(gid, 0).unwrap();
@@ -86,7 +113,7 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
     ));
     let child = lock.read().unwrap().outcome(gid, 0).unwrap().child.unwrap();
     assert!(solver.arena.get(child).is_initialized());
-    assert_eq!(solver.arena.len(), 3);
+    assert_eq!(solver.arena.len(), 4);
 }
 
 #[test]
@@ -122,6 +149,7 @@ fn registration_backs_up_both_lazy_wakes_and_improved_peers() {
     };
     solver.link_child(parent, direct, peer);
     solver.dominance.register_lazy_watchers(
+        &solver.arena,
         lazy,
         Some(&sig),
         parent,
@@ -249,4 +277,77 @@ fn repeated_child_domain_intersects_live_depletion_and_ko_separately() {
     assert!(pool.matches(id, &q));
     q[8] -= 1;
     assert!(!pool.matches(id, &q));
+}
+
+#[test]
+fn strict_frontier_requeries_an_unsubscribed_leaf_below_one_nanounit() {
+    for kind in [0, 1] {
+        check_strict_frontier(kind);
+    }
+}
+
+fn check_strict_frontier(kind: u8) {
+    use crate::solver::frontier::{
+        find_any_frontier, select_frontier, FrontierAction, FrontierScratch,
+    };
+    use crate::solver::search::frontier_config;
+    let ctx = damage_position();
+    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 1e-10));
+    let mut scratch = BackupScratch::new();
+    let id = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
+    ops::initialize_node(&solver, id);
+    let mut child = root.clone();
+    child.sides[0].pokemon[0].hp -= 1;
+    let target = ops::intern_state(&solver, child.clone(), &mut scratch).unwrap();
+    solver
+        .arena
+        .get(target)
+        .bound
+        .update_lower(1.0, 1, 0, false);
+    let mut lazy = if kind == 0 {
+        BoundedOutcome::concrete_lazy(1.0, child, 0)
+    } else {
+        lazy_hp_box(&solver, root, 1.0)
+    };
+    lazy.lazy_lower = Some(1.0 - 5e-10);
+    lazy.lazy_upper = Some(1.0);
+    let node = solver.arena.get(id);
+    let gid = {
+        let mut m = node.matrix.get().unwrap().write().unwrap();
+        let gid = m.get_or_create_group(0, 0).0;
+        m.group_mut(gid).outcomes = Some(vec![lazy]);
+        m.mark_group_dirty(gid);
+        gid
+    };
+    crate::solver::backup::backup_from(&solver, &[id], &mut scratch, false);
+    let width = solver.root_bound().width();
+    assert!(width > solver.options.tolerance && width < 1e-9, "{width}");
+    let mut cfg = frontier_config(&solver);
+    cfg.selection_policy = crate::solver::frontier::SelectionPolicy::Joint;
+    let mut frontier = FrontierScratch::new();
+    frontier.mono_corner_turn = 1;
+    let expected = Some(FrontierAction::MaterializeLazy {
+        node: id,
+        group_id: gid,
+        outcome_idx: 0,
+        kind,
+    });
+    assert_eq!(
+        find_any_frontier(&solver.arena, id, &cfg, &mut frontier),
+        expected
+    );
+    assert_eq!(
+        select_frontier(&solver.arena, id, &cfg, &mut frontier),
+        expected
+    );
+    assert!(ops::materialize_lazy(
+        &solver,
+        id,
+        gid,
+        0,
+        kind,
+        &mut scratch
+    ));
+    crate::solver::backup::backup_from(&solver, &[id], &mut scratch, true);
+    assert!(solver.is_converged());
 }

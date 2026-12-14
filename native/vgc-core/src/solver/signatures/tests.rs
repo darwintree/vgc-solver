@@ -221,13 +221,8 @@ fn boxes_split_preserve_probability_and_conditions() {
             prob: 0.3,
         })
         .collect();
-    let axis = |side, mode, no_lower_cond, no_upper_cond| MultiHpAxis {
-        side,
-        poke_idx: 0,
-        entries: entries.clone(),
-        mode,
-        no_lower_cond,
-        no_upper_cond,
+    let axis = |side, mode, no_lower_cond, no_upper_cond| {
+        MultiHpAxis::new(side, 0, entries.clone(), mode, no_lower_cond, no_upper_cond)
     };
     let lower_box = |side, mode| match make_box_or_singleton(
         &ctx,
@@ -423,22 +418,15 @@ fn directional_split_peels_only_requested_survive_self_axis() {
         })
         .collect();
     let axes = vec![
-        MultiHpAxis {
-            side: 0,
-            poke_idx: 0,
-            entries: entries.clone(),
-            mode: AxisMonoMode::SurviveSelf,
-            no_lower_cond: false,
-            no_upper_cond: false,
-        },
-        MultiHpAxis {
-            side: 1,
-            poke_idx: 0,
-            entries,
-            mode: AxisMonoMode::SurviveSelf,
-            no_lower_cond: false,
-            no_upper_cond: false,
-        },
+        MultiHpAxis::new(
+            0,
+            0,
+            entries.clone(),
+            AxisMonoMode::SurviveSelf,
+            false,
+            false,
+        ),
+        MultiHpAxis::new(1, 0, entries, AxisMonoMode::SurviveSelf, false, false),
     ];
     let SolverTransitionOutcome::MonotoneBox(opaque) =
         make_box_or_singleton(&ctx, 0, &std::sync::Arc::new(parent), 1.0, axes)
@@ -454,9 +442,9 @@ fn directional_split_peels_only_requested_survive_self_axis() {
         let SolverTransitionOutcome::MonotoneBox(b) = part else {
             panic!("sub-box expected");
         };
-        assert_eq!(b.axes[1].entries.len(), 8, "side 1 axis must stay intact");
+        assert_eq!(b.axes[1].entries().len(), 8, "side 1 axis must stay intact");
         if b.can_upper {
-            assert_eq!(b.axes[0].entries.len(), 1);
+            assert_eq!(b.axes[0].entries().len(), 1);
             hi_unlocked_mass += b.prob;
         }
     }
@@ -472,9 +460,9 @@ fn directional_split_peels_only_requested_survive_self_axis() {
         let SolverTransitionOutcome::MonotoneBox(b) = part else {
             panic!("sub-box expected");
         };
-        assert_eq!(b.axes[0].entries.len(), 8, "side 0 axis must stay intact");
+        assert_eq!(b.axes[0].entries().len(), 8, "side 0 axis must stay intact");
         if b.can_lower {
-            assert_eq!(b.axes[1].entries.len(), 1);
+            assert_eq!(b.axes[1].entries().len(), 1);
             lo_unlocked_mass += b.prob;
         }
     }

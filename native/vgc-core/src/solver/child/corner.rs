@@ -4,8 +4,7 @@ use crate::solver::arena::{BoundedOutcome, DEFAULT_LOWER, DEFAULT_UPPER};
 
 use super::scratch::ChildSelectScratch;
 use super::selector::{
-    corner_gap, has_lower, has_upper, lower_violated, realized_lower, realized_upper,
-    upper_violated, Ctx,
+    corner_gap, lower_violated, realized_lower, realized_upper, upper_violated, Ctx,
 };
 use super::{ChildSelection, GAP_EPS};
 
@@ -19,14 +18,16 @@ pub(crate) fn resolve_corner_box(
 ) -> ChildSelection {
     let (lo_val, lo_faint, lo_drain) = realized_lower(box_outcome, ctx.arena);
     let (hi_val, hi_faint, hi_drain) = realized_upper(box_outcome, ctx.arena);
-    let lo_bad = has_lower(box_outcome) && lower_violated(box_outcome, lo_val, lo_faint, lo_drain);
-    let hi_bad = has_upper(box_outcome) && upper_violated(box_outcome, hi_val, hi_faint, hi_drain);
+    let lo_bad =
+        box_outcome.has_corner(true) && lower_violated(box_outcome, lo_val, lo_faint, lo_drain);
+    let hi_bad =
+        box_outcome.has_corner(false) && upper_violated(box_outcome, hi_val, hi_faint, hi_drain);
     // A one-sided box cannot improve its missing endpoint by descending
     // the opposite corner. Expose the blocking HP axis instead (L5/L6).
     let blocked = if ctx.prefer_lower {
-        !has_lower(box_outcome) || lo_bad
+        !box_outcome.has_corner(true) || lo_bad
     } else {
-        !has_upper(box_outcome) || hi_bad
+        !box_outcome.has_corner(false) || hi_bad
     };
     if !limit_reached && blocked {
         return ChildSelection::Split {
@@ -64,23 +65,23 @@ pub(crate) fn resolve_corner_box(
     let lo_capped = hi_u - lo_u > lo_margin && hi_gap > lo_gap + GAP_EPS;
     let hi_capped = hi_l - lo_l > hi_margin && lo_gap > hi_gap + GAP_EPS;
     if ctx.prefer_lower {
-        if lo_capped && hi_gap > GAP_EPS && hi_gap >= spread {
+        if lo_capped && hi_gap > ctx.min_gap && hi_gap >= spread {
             return materialize_corner(box_outcome, idx, false, max_single);
         }
-        if lo_gap > GAP_EPS && lo_gap >= spread {
+        if lo_gap > ctx.min_gap && lo_gap >= spread {
             return materialize_corner(box_outcome, idx, true, max_single);
         }
-        if hi_gap > GAP_EPS && hi_gap >= spread {
+        if hi_gap > ctx.min_gap && hi_gap >= spread {
             return materialize_corner(box_outcome, idx, false, max_single);
         }
     } else {
-        if hi_capped && lo_gap > GAP_EPS && lo_gap >= spread {
+        if hi_capped && lo_gap > ctx.min_gap && lo_gap >= spread {
             return materialize_corner(box_outcome, idx, true, max_single);
         }
-        if hi_gap > GAP_EPS && hi_gap >= spread {
+        if hi_gap > ctx.min_gap && hi_gap >= spread {
             return materialize_corner(box_outcome, idx, false, max_single);
         }
-        if lo_gap > GAP_EPS && lo_gap >= spread {
+        if lo_gap > ctx.min_gap && lo_gap >= spread {
             return materialize_corner(box_outcome, idx, true, max_single);
         }
     }

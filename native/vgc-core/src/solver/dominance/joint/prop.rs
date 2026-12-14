@@ -4,7 +4,7 @@
 //! and upper witnesses ascending by `val` (ascending `depth` on ties), enabling
 //! early-exit dominance checks, O(1) weakest lookup, and suffix-only pruning.
 
-use std::sync::atomic::Ordering;
+use super::budget::{Budget, LIVE_WATCHERS};
 
 use crate::solver::arena::{BoundSnapshot, ChunkedArena, NodeId, EPSILON, MAX_JOINT_WITNESSES};
 use crate::solver::dominance::{LazyWakeEvent, PropagationOutput};
@@ -215,6 +215,7 @@ pub(super) fn notify_group(
     root_id: Option<NodeId>,
     cand: &JointWitness,
     group: &JointGroup,
+    lazy_watchers: &Budget<LIVE_WATCHERS>,
     out: &mut PropagationOutput,
     touched: &mut Vec<(NodeId, BoundSnapshot)>,
 ) {
@@ -252,7 +253,5 @@ pub(super) fn notify_group(
         let mut corners = corners_lock.lock().unwrap_or_else(|e| e.into_inner());
         removed += corners.notify(cand, &group.view, corners_meta, &mut out.lazy_wakes);
     }
-    if removed > 0 {
-        group.watcher_count.fetch_sub(removed, Ordering::Relaxed);
-    }
+    group.release_watchers(lazy_watchers, removed);
 }

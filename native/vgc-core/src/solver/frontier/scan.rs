@@ -38,13 +38,13 @@ pub(crate) fn is_unexpanded(matrix: &NodeMatrix, i: usize, j: usize) -> bool {
 }
 
 pub(crate) fn box_live_gap(arena: &ChunkedArena, outcome: &BoundedOutcome) -> f64 {
-    let has_lo = outcome.child.is_some() || outcome.lazy_lower_snapshot.is_some();
+    let has_lo = outcome.has_corner(true);
     let (lo_val, lo_faint, lo_drain) = match outcome.child {
         Some(id) => {
             let s = arena.get(id).bound.read();
             (s.lower, s.lower_faint_mask, s.lower_used_drain)
         }
-        None if outcome.lazy_lower_snapshot.is_some() => (
+        None if outcome.has_lazy_corner(true) => (
             outcome.lazy_lower.unwrap_or(DEFAULT_LOWER),
             outcome.lazy_lower_faint_mask,
             outcome.lazy_lower_used_drain,
@@ -56,13 +56,13 @@ pub(crate) fn box_live_gap(arena: &ChunkedArena, outcome: &BoundedOutcome) -> f6
         && (faint_req_violated(true, lo_faint, outcome.lower_req_no_faint_mask)
             || (outcome.lower_req_no_drain && lo_drain));
 
-    let has_hi = outcome.upper_child.is_some() || outcome.lazy_upper_snapshot.is_some();
+    let has_hi = outcome.has_corner(false);
     let (hi_val, hi_faint, hi_drain) = match outcome.upper_child {
         Some(id) => {
             let s = arena.get(id).bound.read();
             (s.upper, s.upper_faint_mask, s.upper_used_drain)
         }
-        None if outcome.lazy_upper_snapshot.is_some() => (
+        None if outcome.has_lazy_corner(false) => (
             outcome.lazy_upper.unwrap_or(DEFAULT_UPPER),
             outcome.lazy_upper_faint_mask,
             outcome.lazy_upper_used_drain,
@@ -95,9 +95,10 @@ pub(crate) fn can_expand_cell(
     i: usize,
     j: usize,
     path: &FxHashSet<NodeId>,
+    min_gap: f64,
 ) -> bool {
     let (lo, hi) = cell_bounds(matrix, i, j);
-    if hi - lo <= 1e-9 {
+    if hi - lo <= min_gap {
         return false;
     }
     let Some(gid) = matrix.group_id(i, j) else {
@@ -114,32 +115,30 @@ pub(crate) fn can_expand_cell(
             continue;
         }
         if let Some(box_data) = outcome.box_data.as_ref() {
-            if box_live_gap(arena, outcome) <= 1e-9 {
+            if box_live_gap(arena, outcome) <= min_gap {
                 continue;
             }
-            let lo_live = outcome
-                .child
-                .is_some_and(|id| !path.contains(&id) && arena.get(id).bound.read().width() > 1e-9)
-                || (outcome.child.is_none() && outcome.lazy_lower_snapshot.is_some());
-            let hi_live = outcome
-                .upper_child
-                .is_some_and(|id| !path.contains(&id) && arena.get(id).bound.read().width() > 1e-9)
-                || (outcome.upper_child.is_none() && outcome.lazy_upper_snapshot.is_some());
+            let lo_live = outcome.child.is_some_and(|id| {
+                !path.contains(&id) && arena.get(id).bound.read().width() > min_gap
+            }) || outcome.has_lazy_corner(true);
+            let hi_live = outcome.upper_child.is_some_and(|id| {
+                !path.contains(&id) && arena.get(id).bound.read().width() > min_gap
+            }) || outcome.has_lazy_corner(false);
             let splittable =
-                box_data.tail.is_some() || box_data.axes.iter().any(|a| a.entries.len() > 1);
+                box_data.tail.is_some() || box_data.axes.iter().any(|a| a.entries().len() > 1);
             if lo_live || hi_live || splittable {
                 return true;
             }
             continue;
         }
         if let Some(child_id) = outcome.child {
-            if !path.contains(&child_id) && arena.get(child_id).bound.read().width() > 1e-9 {
+            if !path.contains(&child_id) && arena.get(child_id).bound.read().width() > min_gap {
                 return true;
             }
         } else if outcome.lazy_snapshot.is_some() {
             let gap = outcome.lazy_upper.unwrap_or(DEFAULT_UPPER)
                 - outcome.lazy_lower.unwrap_or(DEFAULT_LOWER);
-            if gap > 1e-9 {
+            if gap > min_gap {
                 return true;
             }
         }

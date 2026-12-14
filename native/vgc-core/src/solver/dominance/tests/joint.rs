@@ -234,6 +234,7 @@ fn joint_split_watchers_and_envelope_filter_wake_exact_targets() {
     store.register(&arena, None, high_src).unwrap();
     store.register(&arena, None, low_src).unwrap();
     assert!(store.register_lazy_watcher(
+        &arena,
         &watcher_sig,
         crate::solver::arena::NodeId(0),
         0,
@@ -245,6 +246,7 @@ fn joint_split_watchers_and_envelope_filter_wake_exact_targets() {
         1.0,
     ));
     assert!(store.register_lazy_watcher(
+        &arena,
         &watcher_sig,
         crate::solver::arena::NodeId(0),
         0,

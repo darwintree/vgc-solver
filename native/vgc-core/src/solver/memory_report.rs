@@ -11,7 +11,7 @@ use smallvec::{Array, SmallVec};
 
 use super::arena::{NodeId, NodeMatrix, SearchNode};
 use super::search::{solve_and_inspect, BoundedSolveOptions, BoundedSolveResult, SharedSolver};
-use super::signatures::{MonotoneBoxData, SolverTransitionOutcome};
+use super::signatures::{MonotoneBoxData, MultiHpAxis};
 use crate::context::StaticContext;
 use crate::state::{BattlePhase, PersistentState, PreHashedBucketMap};
 
@@ -23,15 +23,16 @@ pub struct MemoryCounts {
     pub total_equiv_groups: usize,
     /// Published BoundedOutcome entries, excluding deferred tail elements.
     pub total_outcomes: usize,
-    /// Occupied lazy snapshot slots, including lazy box endpoints.
+    /// Occupied concrete lazy snapshot slots.
     pub total_lazy_snapshots: usize,
-    /// Distinct box allocations, including those held by deferred tails.
+    /// Distinct live box allocations, including tail cursors.
     pub total_boxes: usize,
-    /// Box endpoints represented by a child ID or a lazy snapshot.
+    /// Box endpoints represented by a child ID or a lazy numeric endpoint.
     pub total_box_corners: usize,
     pub pp_cache_entries: usize,
     pub pp_cache_outcomes: usize,
     pub joint_groups: usize,
+    pub joint_lazy_only_groups: usize,
     pub joint_watchers: usize,
     pub exact_watchers: usize,
     pub pp_domains: usize,
@@ -147,6 +148,14 @@ impl SharedAllocations {
         self.0.insert(Arc::as_ptr(value).cast())
     }
 
+    fn distribution_bytes(&mut self, axes: &[MultiHpAxis]) -> usize {
+        axes.iter()
+            .map(MultiHpAxis::backing)
+            .filter(|arc| self.first(arc))
+            .map(arc_bytes)
+            .sum()
+    }
+
     pub(crate) fn state_bytes(&mut self, state: &Arc<PersistentState>) -> usize {
         if self.first(state) {
             arc_bytes(state) + state_bytes(state)
@@ -165,20 +174,17 @@ impl MemoryReport {
         self.lazy_snapshots_and_boxes += arc_bytes(data)
             + seen.state_bytes(&data.base_state)
             + vec_bytes(&data.axes)
-            + data.axes.iter().map(|a| spill(&a.entries)).sum::<usize>();
+            + seen.distribution_bytes(&data.axes);
         if let Some(tail) = &data.tail {
-            let slice = tail.backing_slice();
-            if !seen.first(slice) {
-                return;
-            }
-            self.matrix_groups_and_outcomes += arc_bytes(slice);
-            for outcome in slice.iter() {
-                match outcome {
-                    SolverTransitionOutcome::Terminal { .. } => {}
-                    SolverTransitionOutcome::Concrete { state, .. } => {
-                        self.lazy_snapshots_and_boxes += seen.state_bytes(state);
-                    }
-                    SolverTransitionOutcome::MonotoneBox(inner) => self.record_box(inner, seen),
+            let backing = &tail.data;
+            if seen.first(backing) {
+                // A cursor retains the consumed prefix as well.
+                self.matrix_groups_and_outcomes +=
+                    arc_bytes(backing) + size_of_val(&*backing.items);
+                self.lazy_snapshots_and_boxes +=
+                    size_of_val(&*backing.axes) + seen.distribution_bytes(&backing.axes);
+                for item in &backing.items {
+                    self.lazy_snapshots_and_boxes += seen.state_bytes(&item.base);
                 }
             }
         }
@@ -201,21 +207,13 @@ impl MemoryReport {
             self.matrix_groups_and_outcomes += vec_bytes(outcomes);
             self.counts.total_outcomes += outcomes.len();
             for outcome in outcomes {
-                for state in outcome
-                    .lazy_snapshot
-                    .iter()
-                    .chain(&outcome.lazy_lower_snapshot)
-                    .chain(&outcome.lazy_upper_snapshot)
-                {
+                if let Some(state) = &outcome.lazy_snapshot {
                     self.counts.total_lazy_snapshots += 1;
                     self.lazy_snapshots_and_boxes += seen.state_bytes(state);
                 }
                 if let Some(data) = &outcome.box_data {
-                    self.counts.total_box_corners += usize::from(
-                        outcome.child.is_some() || outcome.lazy_lower_snapshot.is_some(),
-                    ) + usize::from(
-                        outcome.upper_child.is_some() || outcome.lazy_upper_snapshot.is_some(),
-                    );
+                    self.counts.total_box_corners += usize::from(outcome.has_corner(true))
+                        + usize::from(outcome.has_corner(false));
                     self.record_box(data, seen);
                 }
             }
@@ -324,7 +322,7 @@ pub fn solve_bounded_with_memory_report(
 
 #[test]
 fn memory_report_charges_shared_tail_and_snapshot_once() {
-    use super::signatures::box_format::lazy_tail_bucket;
+    use super::signatures::{box_format::lazy_tail_bucket, SolverTransitionOutcome};
     use crate::state::{HpDist, PokemonState};
 
     let dist = HpDist::with_capacity(32);
@@ -342,7 +340,7 @@ fn memory_report_charges_shared_tail_and_snapshot_once() {
         faint_mask: 0,
     };
     let SolverTransitionOutcome::MonotoneBox(data) =
-        lazy_tail_bucket(vec![outcome.clone(), outcome], 1.0, state.clone())
+        lazy_tail_bucket(vec![outcome.clone(), outcome]).unwrap()
     else {
         unreachable!()
     };
@@ -357,6 +355,53 @@ fn memory_report_charges_shared_tail_and_snapshot_once() {
     );
     assert_eq!(
         report.matrix_groups_and_outcomes,
-        arc_bytes(data.tail.as_ref().unwrap().backing_slice())
+        arc_bytes(&data.tail.as_ref().unwrap().data)
+            + size_of_val(&*data.tail.as_ref().unwrap().data.items)
     );
+}
+
+#[test]
+fn memory_report_counts_full_distribution_once_across_tail_and_live_subranges() {
+    use super::protect::tests_support::{make_ctx, make_state, poke, tackle};
+    use super::signatures::{
+        box_format::lazy_tail_bucket, box_outcome::make_box_or_singleton, AxisMonoMode,
+    };
+    use crate::state::HpEntry;
+    let mon = poke(vec![tackle()]);
+    let ctx = make_ctx(
+        crate::context::GameType::Singles,
+        vec![mon.clone()],
+        vec![mon],
+    );
+    let base = Arc::new(make_state(&ctx));
+    let entries = (0..20)
+        .map(|i| HpEntry {
+            hp: 50 + i,
+            prob: 0.05,
+        })
+        .collect();
+    let axis = MultiHpAxis::new(0, 0, entries, AxisMonoMode::Unconditional, false, false);
+    let make = |start| make_box_or_singleton(&ctx, 0, &base, 0.5, vec![axis.subrange(start, 10)]);
+    let super::signatures::SolverTransitionOutcome::MonotoneBox(bucket) =
+        lazy_tail_bucket(vec![make(0), make(10)]).unwrap()
+    else {
+        unreachable!()
+    };
+    let live = bucket.split(&ctx, super::signatures::ViolatedSide::None);
+    let mut seen = SharedAllocations::default();
+    let mut report = MemoryReport::default();
+    report.record_box(&bucket, &mut seen);
+    let mut expected = arc_bytes(&bucket)
+        + arc_bytes(&base)
+        + state_bytes(&base)
+        + 2 * size_of::<MultiHpAxis>()
+        + arc_bytes(axis.backing());
+    for item in live {
+        let super::signatures::SolverTransitionOutcome::MonotoneBox(data) = item else {
+            unreachable!()
+        };
+        expected += arc_bytes(&data) + vec_bytes(&data.axes);
+        report.record_box(&data, &mut seen);
+    }
+    assert_eq!(report.lazy_snapshots_and_boxes, expected);
 }

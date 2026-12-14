@@ -25,6 +25,7 @@ use crate::solver::arena::{
 };
 use crate::solver::pp_domain::PpDomainId;
 use crate::state::PersistentState;
+use std::borrow::Cow;
 
 pub use markov::{
     contract_streak_lower, contract_streak_upper, streak_success_prob, StreakContract,
@@ -103,35 +104,28 @@ pub(crate) const UNBOUNDED_UPPER: SideStats = SideStats {
     used_drain: false,
 };
 
-/// State referenced by the upper side of a box (or the plain child).
-pub(crate) fn upper_state<'a>(
+/// Borrow a stored state or materialize only the requested lazy corner.
+pub(crate) fn outcome_state<'a>(
+    ctx: &StaticContext,
     arena: &'a ChunkedArena,
     outcome: &'a crate::solver::arena::BoundedOutcome,
-) -> Option<&'a PersistentState> {
-    if outcome.box_data.is_some() {
-        if let Some(child) = outcome.upper_child {
-            return Some(&arena.get(child).state);
+    lower: bool,
+) -> Option<Cow<'a, PersistentState>> {
+    let child = if lower || outcome.box_data.is_none() {
+        outcome.child
+    } else {
+        outcome.upper_child
+    };
+    if let Some(child) = child {
+        return Some(Cow::Borrowed(&arena.get(child).state));
+    }
+    if let Some(data) = &outcome.box_data {
+        if !outcome.has_lazy_corner(lower) {
+            return None;
         }
-        return outcome.lazy_upper_snapshot.as_deref();
+        return data.canonical_corner(ctx, lower).map(Cow::Owned);
     }
-    if let Some(child) = outcome.child {
-        return Some(&arena.get(child).state);
-    }
-    outcome.lazy_snapshot.as_deref()
-}
-
-/// State referenced by the lower side of a box (or the plain child).
-pub(crate) fn lower_state<'a>(
-    arena: &'a ChunkedArena,
-    outcome: &'a crate::solver::arena::BoundedOutcome,
-) -> Option<&'a PersistentState> {
-    if let Some(child) = outcome.child {
-        return Some(&arena.get(child).state);
-    }
-    if outcome.box_data.is_some() {
-        return outcome.lazy_lower_snapshot.as_deref();
-    }
-    outcome.lazy_snapshot.as_deref()
+    outcome.lazy_snapshot.as_deref().map(Cow::Borrowed)
 }
 
 /// Upper bound statistics of an outcome, honouring split-box validity guards.

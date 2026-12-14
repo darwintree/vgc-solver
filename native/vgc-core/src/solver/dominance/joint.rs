@@ -9,7 +9,7 @@
 //!   and notifying subscribers, guaranteeing zero missed wakeups.
 
 use crate::solver::pp_domain::{CanonicalPpDomain, PpDomainId, PpVector};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use smallvec::SmallVec;
@@ -22,6 +22,7 @@ use crate::solver::signatures::{JointGroupKey, JointMonoPpSignature};
 
 use super::{Bounds, PropagationOutput, ShardedMap};
 
+mod budget;
 mod filters;
 mod prop;
 mod subs;
@@ -33,6 +34,7 @@ pub use transfer::{
 };
 pub(crate) use transfer::{joint_lower_witness_dominates_eps, joint_upper_witness_dominates_eps};
 
+use budget::{Budget, LAZY_GROUPS, LIVE_WATCHERS};
 use filters::{CornerAtomics, SubAtomics};
 use prop::Side;
 use subs::{ActiveSubList, ConcreteWatchList, CornerWatchList};
@@ -96,11 +98,19 @@ pub(crate) struct JointGroup {
     pub lower_corners_meta: CornerAtomics,
     pub upper_corners: Mutex<CornerWatchList>,
     pub upper_corners_meta: CornerAtomics,
-    pub watcher_count: AtomicUsize,
+    watcher_count: Budget<MAX_JOINT_LAZY_WATCHERS>,
+    lazy_only: AtomicBool,
 }
 
 impl JointGroup {
-    fn new(sig: &JointMonoPpSignature) -> Self {
+    fn release_watchers(&self, global: &Budget<LIVE_WATCHERS>, removed: usize) {
+        if removed > 0 {
+            self.watcher_count.release(removed);
+            global.release(removed);
+        }
+    }
+
+    fn new(sig: &JointMonoPpSignature, lazy_only: bool) -> Self {
         let dims = sig.sides.len();
         Self {
             view: JointGroupView {
@@ -117,13 +127,16 @@ impl JointGroup {
             lower_corners_meta: CornerAtomics::new(Side::Lower),
             upper_corners: Mutex::new(CornerWatchList::new(Side::Upper, dims)),
             upper_corners_meta: CornerAtomics::new(Side::Upper),
-            watcher_count: AtomicUsize::new(0),
+            watcher_count: Budget::default(),
+            lazy_only: AtomicBool::new(lazy_only),
         }
     }
 }
 
 pub(crate) struct JointShardStore {
     groups: ShardedMap<JointGroupKey, Arc<JointGroup>>,
+    lazy_groups: Budget<LAZY_GROUPS>,
+    lazy_watchers: Budget<LIVE_WATCHERS>,
     tight_tol: f64,
     prop_delta: f64,
 }
@@ -156,7 +169,8 @@ impl JointShardStore {
         counts: &mut crate::solver::memory_report::MemoryCounts,
     ) -> usize {
         use crate::solver::memory_report::{spill, state_bytes, vec_bytes};
-        self.groups.heap_bytes(
+        counts.joint_lazy_only_groups = self.lazy_groups.used();
+        let bytes = self.groups.heap_bytes(
             |key| state_bytes(&key.state),
             |group| {
                 counts.joint_groups += 1;
@@ -187,7 +201,9 @@ impl JointShardStore {
                 }
                 bytes
             },
-        )
+        );
+        debug_assert_eq!(counts.joint_watchers, self.lazy_watchers.used());
+        bytes
     }
 
     #[cfg(test)]
@@ -199,6 +215,8 @@ impl JointShardStore {
         let tol = tolerance.max(0.0);
         Self {
             groups: ShardedMap::new(),
+            lazy_groups: Budget::default(),
+            lazy_watchers: Budget::default(),
             tight_tol: tol,
             prop_delta: (tol * 0.05).clamp(0.0, 0.002),
         }
@@ -210,18 +228,44 @@ impl JointShardStore {
         map.get(sig.group_hash, &sig.group_key).cloned()
     }
 
-    fn get_or_create_group(&self, sig: &JointMonoPpSignature) -> Arc<JointGroup> {
-        if let Some(group) = self.get_group(sig) {
-            return group;
+    fn get_or_create_group(
+        &self,
+        sig: &JointMonoPpSignature,
+        lazy: bool,
+    ) -> Option<Arc<JointGroup>> {
+        let group = if let Some(group) = self.get_group(sig) {
+            group
+        } else {
+            let mut map = self.groups.write_hash(sig.group_hash);
+            // Recheck under the insertion lock. Only the winning creator pays.
+            if let Some(group) = map.get(sig.group_hash, &sig.group_key) {
+                group.clone()
+            } else {
+                if lazy && !self.lazy_groups.reserve() {
+                    return None;
+                }
+                let group = Arc::new(JointGroup::new(sig, lazy));
+                map.insert(sig.group_hash, sig.group_key.clone(), group.clone());
+                group
+            }
+        };
+        if !lazy && group.lazy_only.swap(false, Ordering::Relaxed) {
+            self.lazy_groups.release(1);
         }
-        let mut map = self.groups.write_hash(sig.group_hash);
-        map.get_or_insert_with(
-            sig.group_hash,
-            &sig.group_key,
-            || sig.group_key.clone(),
-            || Arc::new(JointGroup::new(sig)),
-        )
-        .clone()
+        Some(group)
+    }
+
+    fn admit_watcher(&self, sig: &JointMonoPpSignature) -> Option<Arc<JointGroup>> {
+        if sig.sides.len() != sig.vec.len() || !self.lazy_watchers.reserve() {
+            return None;
+        }
+        let group = self
+            .get_or_create_group(sig, true)
+            .filter(|g| g.view.sides.len() == sig.vec.len() && g.watcher_count.reserve());
+        if group.is_none() {
+            self.lazy_watchers.release(1);
+        }
+        group
     }
 
     /// Registers a node, subscribes it, and pulls existing witnesses.
@@ -236,7 +280,7 @@ impl JointShardStore {
         if sig.vec.is_empty() {
             return None;
         }
-        let group = self.get_or_create_group(sig);
+        let group = self.get_or_create_group(sig, false)?;
         if group.view.sides.len() != sig.vec.len() {
             return None;
         }
@@ -317,6 +361,7 @@ impl JointShardStore {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn register_lazy_watcher(
         &self,
+        arena: &ChunkedArena,
         sig: &JointMonoPpSignature,
         parent: NodeId,
         group_id: CellGroupId,
@@ -335,26 +380,14 @@ impl JointShardStore {
         if !alive {
             return false;
         }
-        let group = self.get_or_create_group(sig);
-        if group.view.sides.len() != sig.vec.len() {
+        let Some(group) = self.admit_watcher(sig).or_else(|| {
+            let group = self.get_group(sig)?;
+            let removed = group.sweep_stale(arena);
+            group.release_watchers(&self.lazy_watchers, removed);
+            self.admit_watcher(sig)
+        }) else {
             return false;
-        }
-        // Reserve one slot atomically so capped groups reject with zero mutex traffic.
-        let mut cur = group.watcher_count.load(Ordering::Relaxed);
-        loop {
-            if cur >= MAX_JOINT_LAZY_WATCHERS {
-                return false;
-            }
-            match group.watcher_count.compare_exchange_weak(
-                cur,
-                cur + 1,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(next) => cur = next,
-            }
-        }
+        };
         let watcher = JointLazyWatcher {
             parent,
             group_id,
@@ -511,6 +544,7 @@ impl JointShardStore {
                     root_id,
                     cand,
                     group,
+                    &self.lazy_watchers,
                     out,
                     &mut touched,
                 );
@@ -525,6 +559,7 @@ impl JointShardStore {
                     root_id,
                     cand,
                     group,
+                    &self.lazy_watchers,
                     out,
                     &mut touched,
                 );

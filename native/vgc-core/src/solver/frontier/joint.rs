@@ -296,7 +296,7 @@ fn choose_support(
             }
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
-            if gap <= 1e-9 {
+            if gap <= config.min_gap {
                 continue;
             }
             let score = adjust_score(config, conc, i, j, rw * cw * gap);
@@ -310,7 +310,7 @@ fn choose_support(
                                     && prefers(matrix, config, i, j, *b))))
                 }
             };
-            if better && can_expand_cell(arena, matrix, i, j, path) {
+            if better && can_expand_cell(arena, matrix, i, j, path, config.min_gap) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }
@@ -352,7 +352,7 @@ fn unexpanded(
             }
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
-            if gap <= 1e-9 {
+            if gap <= config.min_gap {
                 continue;
             }
             let score = adjust_score(config, conc, i, j, gap);
@@ -390,7 +390,7 @@ fn choose_unexpanded_support(
             }
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
-            if gap <= 1e-9 {
+            if gap <= config.min_gap {
                 continue;
             }
             let score = adjust_score(config, conc, i, j, rw * cw * gap);
@@ -421,7 +421,7 @@ pub(crate) fn widest_gap(
         for j in 0..matrix.n {
             let (lo, hi) = cell_bounds(matrix, i, j);
             let gap = hi - lo;
-            if gap <= 1e-9 {
+            if gap <= config.min_gap {
                 continue;
             }
             let score = adjust_score(config, conc, i, j, gap);
@@ -432,7 +432,7 @@ pub(crate) fn widest_gap(
                         || ((score - b.score).abs() <= EPSILON && prefers(matrix, config, i, j, *b))
                 }
             };
-            if better && can_expand_cell(arena, matrix, i, j, path) {
+            if better && can_expand_cell(arena, matrix, i, j, path, config.min_gap) {
                 best = Some(Candidate { i, j, score, gap });
             }
         }

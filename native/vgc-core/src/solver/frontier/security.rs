@@ -219,10 +219,7 @@ impl<'a> Axis<'a> {
             }
         }
         let chosen = best.unwrap_or_else(|| {
-            (1..self.floor.len()).fold(
-                0,
-                |b, a| if self.ranks_above(a, b, false) { a } else { b },
-            )
+            (1..self.floor.len()).fold(0, |b, a| if self.ranks_above(a, b, false) { a } else { b })
         });
         let chosen_near_closed = self.large
             && self.signed(self.floor[chosen]) > DEFAULT_LOWER + EPSILON
@@ -298,7 +295,7 @@ impl<'a> Axis<'a> {
             let endpoint = if self.lower { lo } else { -hi };
             // Endpoint and nonzero gap are cheap O(1) filters. Check the full
             // ranking before walking outcome boxes in `can_expand_cell`.
-            if gap <= 1e-9 || endpoint - best_endpoint > eps {
+            if gap <= config.min_gap || endpoint - best_endpoint > eps {
                 continue;
             }
             let in_flight = if self.large && config.virtual_loss {
@@ -326,9 +323,9 @@ impl<'a> Axis<'a> {
                 && hi >= DEFAULT_UPPER - EPSILON
                 && !is_unexpanded(matrix, i, j)
             {
-                matrix
-                    .group_id(i, j)
-                    .map_or(0, |gid| matrix.group(gid).probes.load(Ordering::Relaxed) >> 4)
+                matrix.group_id(i, j).map_or(0, |gid| {
+                    matrix.group(gid).probes.load(Ordering::Relaxed) >> 4
+                })
             } else {
                 0
             };
@@ -402,7 +399,7 @@ impl<'a> Axis<'a> {
                     (prev.score, tie_break(config, prev.i, prev.j)),
                 )
             });
-            if better && can_expand_cell(arena, matrix, i, j, path) {
+            if better && can_expand_cell(arena, matrix, i, j, path, config.min_gap) {
                 best = Some(Candidate { i, j, score, gap });
                 best_endpoint = eff_endpoint;
                 best_round = round;

@@ -23,6 +23,7 @@ fn config(policy: SelectionPolicy, virtual_loss: bool, worker_id: usize) -> Fron
     FrontierConfig {
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
+        min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
         selection_policy: policy,
         root_is_large_matrix: false,
         virtual_loss,

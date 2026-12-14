@@ -147,7 +147,7 @@ fn worker_loop(
                 }
                 continue;
             }
-            scan_with_path(&solver.arena, root_id, &mut path)
+            scan_with_path(&solver.arena, root_id, config.min_gap, &mut path)
         };
 
         let Some(action) = action else {
@@ -315,7 +315,12 @@ fn wait_for_work(
         return false;
     }
     // This check does not execute an action. Avoid charging any proof or probe.
-    let action = scan_with_path(&solver.arena, root_id, path);
+    let action = scan_with_path(
+        &solver.arena,
+        root_id,
+        crate::solver::frontier::min_gap(solver.options.tolerance),
+        path,
+    );
     if action.is_some() {
         active_workers.fetch_add(1, Ordering::AcqRel);
         return true;

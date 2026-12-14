@@ -112,12 +112,7 @@ pub(super) fn corner_state_full(
             )
         });
     }
-    let lazy_present = if lower {
-        outcome.lazy_lower_snapshot.is_some()
-    } else {
-        outcome.lazy_upper_snapshot.is_some()
-    };
-    lazy_present.then(|| {
+    outcome.has_lazy_corner(lower).then(|| {
         if lower {
             (
                 outcome.lazy_lower.unwrap_or(DEFAULT_LOWER),
@@ -209,17 +204,14 @@ mod tests {
     }
 
     fn dummy_box(base: Arc<PersistentState>) -> BoundedOutcome {
-        let axis = MultiHpAxis {
-            side: 0,
-            poke_idx: 0,
-            entries: SmallVec::from_slice(&[
-                HpEntry { hp: 80, prob: 0.5 },
-                HpEntry { hp: 90, prob: 0.5 },
-            ]),
-            mode: AxisMonoMode::Unconditional,
-            no_lower_cond: false,
-            no_upper_cond: false,
-        };
+        let axis = MultiHpAxis::new(
+            0,
+            0,
+            SmallVec::from_slice(&[HpEntry { hp: 80, prob: 0.5 }, HpEntry { hp: 90, prob: 0.5 }]),
+            AxisMonoMode::Unconditional,
+            false,
+            false,
+        );
         BoundedOutcome::monotone_box(Arc::new(MonotoneBoxData {
             prob: 1.0,
             faint_mask: 0,
@@ -242,7 +234,6 @@ mod tests {
         let base = dummy_state();
         let mut parent = dummy_box(base.clone());
         parent.lower_req_no_faint_mask = 1;
-        parent.lazy_lower_snapshot = Some(base.clone());
         parent.lazy_lower = Some(0.8);
         parent.lazy_lower_depth = 3;
         parent.lazy_lower_faint_mask = 1; // violates lower_req_no_faint_mask
