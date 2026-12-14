@@ -1,5 +1,8 @@
 //! Binary ABI codec for the bounded solver options (payload 5) and result (payload 6).
 
+mod session;
+pub use session::*;
+
 use crate::abi::{
     read_side_action_body, write_side_action_body, AbiError, BinaryReader, BinaryWriter,
 };
@@ -45,6 +48,11 @@ pub fn encode_solve_options(opts: &BoundedSolveOptions) -> Vec<u8> {
     w.write_f64(opts.tolerance);
     w.write_u64(opts.max_search_ms);
     w.write_u32(opts.max_nodes.min(u32::MAX as usize) as u32);
+    write_solver_flags(&mut w, &(*opts).into());
+    w.into_vec()
+}
+
+fn write_solver_flags(w: &mut BinaryWriter, opts: &crate::solver::search::SessionOptions) {
     let mut flags = 0u8;
     if opts.warm_start_root {
         flags |= OPT_FLAG_WARM_START_ROOT;
@@ -58,7 +66,6 @@ pub fn encode_solve_options(opts: &BoundedSolveOptions) -> Vec<u8> {
     w.write_u8(flags);
     w.write_u8(policy_to_u8(opts.selection_policy));
     w.write_u16(opts.threads.min(u16::MAX as usize) as u16);
-    w.into_vec()
 }
 
 pub fn decode_solve_options(bytes: &[u8]) -> Result<BoundedSolveOptions, AbiError> {
@@ -135,13 +142,20 @@ fn write_list_u16(w: &mut BinaryWriter, values: &[f64]) {
     }
 }
 
-fn read_list_u16(r: &mut BinaryReader) -> Result<Vec<f64>, AbiError> {
+fn read_strategy(r: &mut BinaryReader, expected: usize) -> Result<Vec<f64>, AbiError> {
     let count = r.read_u16()? as usize;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        out.push(r.read_f64()?);
+    if count != expected {
+        return Err(AbiError::InvalidValue("strategy length"));
     }
-    Ok(out)
+    (0..count)
+        .map(|_| {
+            let weight = r.read_f64()?;
+            if !weight.is_finite() || weight < 0. {
+                return Err(AbiError::InvalidValue("strategy weight"));
+            }
+            Ok(weight)
+        })
+        .collect()
 }
 
 fn write_list_u32(w: &mut BinaryWriter, values: &[f64]) {
@@ -152,20 +166,24 @@ fn write_list_u32(w: &mut BinaryWriter, values: &[f64]) {
     }
 }
 
-fn read_list_u32(r: &mut BinaryReader, field: &'static str) -> Result<Vec<f64>, AbiError> {
-    let count = r.read_u32()? as usize;
-    if count > MAX_MATRIX_ENTRIES {
-        return Err(AbiError::LimitExceeded {
-            field,
-            value: count,
-            max: MAX_MATRIX_ENTRIES,
-        });
+fn read_matrix(
+    r: &mut BinaryReader,
+    expected: usize,
+    field: &'static str,
+) -> Result<Vec<f64>, AbiError> {
+    // Action counts are capped at MAX_ROOT_ACTIONS before multiplication.
+    if r.read_u32()? as usize != expected {
+        return Err(AbiError::InvalidValue(field));
     }
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        out.push(r.read_f64()?);
+    (0..expected).map(|_| read_utility(r, field)).collect()
+}
+
+fn read_utility(r: &mut BinaryReader, field: &'static str) -> Result<f64, AbiError> {
+    let value = r.read_f64()?;
+    if !(-1.0..=1.0).contains(&value) {
+        return Err(AbiError::InvalidValue(field));
     }
-    Ok(out)
+    Ok(value)
 }
 
 fn write_stats(w: &mut BinaryWriter, s: &SnapshotStats) {
@@ -192,29 +210,37 @@ fn write_stats(w: &mut BinaryWriter, s: &SnapshotStats) {
     w.write_f64(s.gpu_prior_ms);
 }
 
-fn read_stats(r: &mut BinaryReader) -> Result<SnapshotStats, AbiError> {
+fn read_stats(r: &mut BinaryReader, session: bool) -> Result<SnapshotStats, AbiError> {
+    fn count(r: &mut BinaryReader, session: bool) -> Result<u64, AbiError> {
+        let value = r.read_u64()?;
+        if session {
+            self::session::safe_int(value, "session stats")
+        } else {
+            Ok(value)
+        }
+    }
     Ok(SnapshotStats {
         retained_bytes: 0, // Payload 6 omits session memory.
-        nodes: r.read_u64()? as usize,
-        expanded_states: r.read_u64()?,
-        solved_states: r.read_u64()?,
-        discovered_states: r.read_u64()?,
-        transition_calls: r.read_u64()?,
-        simulator_runs: r.read_u64()?,
-        memo_hits: r.read_u64()?,
-        pp_cache_hits: r.read_u64()?,
-        backup_updates: r.read_u64()?,
-        expanded_cells: r.read_u64()?,
-        matrix_solves: r.read_u64()?,
+        nodes: count(r, session)? as usize,
+        expanded_states: count(r, session)?,
+        solved_states: count(r, session)?,
+        discovered_states: count(r, session)?,
+        transition_calls: count(r, session)?,
+        simulator_runs: count(r, session)?,
+        memo_hits: count(r, session)?,
+        pp_cache_hits: count(r, session)?,
+        backup_updates: count(r, session)?,
+        expanded_cells: count(r, session)?,
+        matrix_solves: count(r, session)?,
         search_ms: r.read_f64()?,
         prepare_ms: r.read_f64()?,
-        terminal_envelopes: r.read_u64()?,
-        monotone_updates: r.read_u64()?,
-        pp_bound_updates: r.read_u64()?,
-        box_splits: r.read_u64()?,
-        equiv_cells_filled: r.read_u64()?,
-        protect_contractions: r.read_u64()?,
-        gpu_prior_calls: r.read_u64()?,
+        terminal_envelopes: count(r, session)?,
+        monotone_updates: count(r, session)?,
+        pp_bound_updates: count(r, session)?,
+        box_splits: count(r, session)?,
+        equiv_cells_filled: count(r, session)?,
+        protect_contractions: count(r, session)?,
+        gpu_prior_calls: count(r, session)?,
         gpu_prior_ms: r.read_f64()?,
     })
 }
@@ -222,6 +248,11 @@ fn read_stats(r: &mut BinaryReader) -> Result<SnapshotStats, AbiError> {
 pub fn encode_solve_result(res: &BoundedSolveResult) -> Vec<u8> {
     let mut w = BinaryWriter::with_capacity(256 + res.payoff_matrix.len() * 24);
     w.write_header(PAYLOAD_SOLVE_RESULT);
+    write_result_body(&mut w, res);
+    w.into_vec()
+}
+
+fn write_result_body(w: &mut BinaryWriter, res: &BoundedSolveResult) {
     w.write_f64(res.value);
     w.write_f64(res.lower_bound);
     w.write_f64(res.upper_bound);
@@ -234,36 +265,67 @@ pub fn encode_solve_result(res: &BoundedSolveResult) -> Vec<u8> {
         flags |= RESULT_FLAG_EXACT;
     }
     w.write_u8(flags);
-    write_string(&mut w, res.stop_reason.as_deref());
-    write_actions(&mut w, &res.root_actions1);
-    write_actions(&mut w, &res.root_actions2);
-    write_list_u16(&mut w, &res.p1_strategy);
-    write_list_u16(&mut w, &res.p2_strategy);
-    write_list_u32(&mut w, &res.payoff_matrix);
-    write_list_u32(&mut w, &res.payoff_matrix_lower);
-    write_list_u32(&mut w, &res.payoff_matrix_upper);
-    write_stats(&mut w, &res.stats);
-    w.into_vec()
+    write_string(w, res.stop_reason.as_deref());
+    write_actions(w, &res.root_actions1);
+    write_actions(w, &res.root_actions2);
+    write_list_u16(w, &res.p1_strategy);
+    write_list_u16(w, &res.p2_strategy);
+    write_list_u32(w, &res.payoff_matrix);
+    write_list_u32(w, &res.payoff_matrix_lower);
+    write_list_u32(w, &res.payoff_matrix_upper);
+    write_stats(w, &res.stats);
 }
 
 pub fn decode_solve_result(bytes: &[u8]) -> Result<BoundedSolveResult, AbiError> {
     let mut r = BinaryReader::new(bytes);
     r.read_header(PAYLOAD_SOLVE_RESULT)?;
-    let value = r.read_f64()?;
-    let lower_bound = r.read_f64()?;
-    let upper_bound = r.read_f64()?;
-    let value_error_bound = r.read_f64()?;
-    let flags = r.read_u8()?;
-    let stop_reason = read_string(&mut r)?;
-    let root_actions1 = read_actions(&mut r)?;
-    let root_actions2 = read_actions(&mut r)?;
-    let p1_strategy = read_list_u16(&mut r)?;
-    let p2_strategy = read_list_u16(&mut r)?;
-    let payoff_matrix = read_list_u32(&mut r, "solve_result.payoff_matrix")?;
-    let payoff_matrix_lower = read_list_u32(&mut r, "solve_result.payoff_matrix_lower")?;
-    let payoff_matrix_upper = read_list_u32(&mut r, "solve_result.payoff_matrix_upper")?;
-    let stats = read_stats(&mut r)?;
+    let result = read_result_body(&mut r, false)?;
     r.ensure_eof()?;
+    Ok(result)
+}
+
+fn read_result_body(r: &mut BinaryReader, session: bool) -> Result<BoundedSolveResult, AbiError> {
+    let value = read_utility(r, "value")?;
+    let lower_bound = read_utility(r, "lower_bound")?;
+    let upper_bound = read_utility(r, "upper_bound")?;
+    if lower_bound > upper_bound {
+        return Err(AbiError::InvalidValue("root interval"));
+    }
+    let value_error_bound = r.read_f64()?;
+    if !value_error_bound.is_finite()
+        || value_error_bound < 0.
+        || value < lower_bound
+        || value > upper_bound
+        || value - value_error_bound > lower_bound
+        || value + value_error_bound < upper_bound
+    {
+        return Err(AbiError::InvalidValue("value_error_bound"));
+    }
+    let flags = r.read_u8()?;
+    if session && flags & !(RESULT_FLAG_EXACT | RESULT_FLAG_CONVERGED) != 0 {
+        return Err(AbiError::InvalidValue("result flags"));
+    }
+    if flags & RESULT_FLAG_EXACT != 0 && upper_bound - lower_bound > 1e-8 {
+        return Err(AbiError::InvalidValue("exact flag"));
+    }
+    let stop_reason = read_string(r)?;
+    let root_actions1 = read_actions(r)?;
+    let root_actions2 = read_actions(r)?;
+    let (m, n) = (root_actions1.len(), root_actions2.len());
+    let p1_strategy = read_strategy(r, m)?;
+    let p2_strategy = read_strategy(r, n)?;
+    let payoff_matrix = read_matrix(r, m * n, "payoff_matrix")?;
+    let payoff_matrix_lower = read_matrix(r, m * n, "payoff_matrix_lower")?;
+    let payoff_matrix_upper = read_matrix(r, m * n, "payoff_matrix_upper")?;
+    if payoff_matrix_lower
+        .iter()
+        .zip(&payoff_matrix_upper)
+        .any(|(lo, hi)| lo > hi)
+    {
+        return Err(AbiError::InvalidValue("payoff interval"));
+    }
+    let stats = read_stats(r, session)?;
+
     Ok(BoundedSolveResult {
         value,
         lower_bound,
@@ -327,7 +389,7 @@ mod tests {
         }
     }
 
-    fn sample_result(stop_reason: Option<&str>) -> BoundedSolveResult {
+    pub(super) fn sample_result(stop_reason: Option<&str>) -> BoundedSolveResult {
         BoundedSolveResult {
             value: 0.25,
             lower_bound: 0.2,
@@ -377,6 +439,66 @@ mod tests {
             let result = sample_result(stop);
             let decoded = decode_solve_result(&encode_solve_result(&result)).expect("decode");
             assert_eq!(decoded, result);
+        }
+    }
+
+    #[test]
+    fn both_result_decoders_reject_invalid_certificates() {
+        use crate::solver::search::SessionSnapshot;
+        let rejects = |result: BoundedSolveResult| {
+            assert!(decode_solve_result(&encode_solve_result(&result)).is_err());
+            let snapshot = SessionSnapshot {
+                root_converged: result.converged,
+                result,
+                focus_satisfied: false,
+                retained_bytes: 0,
+                advance_search_ms: 0.,
+            };
+            assert!(decode_session_snapshot(&encode_session_snapshot(&snapshot)).is_err());
+        };
+        for (lo, hi) in [
+            (f64::NAN, 1.),
+            (0., f64::NAN),
+            (2., 1.),
+            (1., -3.),
+            (0.5, 0.25),
+        ] {
+            let mut bad = sample_result(None);
+            bad.lower_bound = lo;
+            bad.upper_bound = hi;
+            rejects(bad);
+            let mut bad = sample_result(None);
+            bad.payoff_matrix_lower[0] = lo;
+            bad.payoff_matrix_upper[0] = hi;
+            rejects(bad);
+        }
+        for value in [f64::NAN, f64::INFINITY, -2.] {
+            rejects(BoundedSolveResult {
+                value,
+                ..sample_result(None)
+            });
+            rejects(BoundedSolveResult {
+                value_error_bound: value,
+                ..sample_result(None)
+            });
+            let mut bad = sample_result(None);
+            bad.p1_strategy[0] = value;
+            rejects(bad);
+            let mut bad = sample_result(None);
+            bad.p2_strategy[0] = value;
+            rejects(bad);
+        }
+        for i in 0..5 {
+            let mut bad = sample_result(None);
+            [
+                &mut bad.payoff_matrix,
+                &mut bad.payoff_matrix_lower,
+                &mut bad.payoff_matrix_upper,
+                &mut bad.p1_strategy,
+                &mut bad.p2_strategy,
+            ][i]
+                .pop();
+            rejects(bad);
         }
     }
 

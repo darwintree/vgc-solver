@@ -93,24 +93,55 @@ impl PpDomainInterner {
         if let Some(id) = lookup(prev, seen) {
             return id;
         }
-        let Ok(n) = self
-            .next
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-        else {
-            return Id::SOURCE_ONLY;
-        };
-        let n = n as usize;
-        self.chunk(n).get_or_init(|| self.allocate_page(4096))[n & 4095]
-            .set(Entry { domain, prev })
-            .unwrap();
-        head.store(n as u32, Ordering::Release);
-        Id(n as u32)
+        // Ensure backing before claiming an ID. Refused optional pages
+        // leave the endpoint valid only at its source and consume no IDs.
+        let mut n = self.next.load(Ordering::Relaxed);
+        loop {
+            let Some(next) = n.checked_add(1) else {
+                return Id::SOURCE_ONLY;
+            };
+            let Some(slots) = self.ensure_chunk(n as usize) else {
+                return Id::SOURCE_ONLY;
+            };
+            match self
+                .next
+                .compare_exchange_weak(n, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => {
+                    slots[n as usize & 4095]
+                        .set(Entry { domain, prev })
+                        .unwrap();
+                    break;
+                }
+                Err(actual) => n = actual,
+            }
+        }
+        head.store(n, Ordering::Release);
+        Id(n)
     }
 
-    fn allocate_page<T>(&self, n: usize) -> Page<T> {
-        let slots = page(n);
-        self.memory.add(size_of_val(&*slots));
-        slots
+    fn ensure_page<'a, T>(&self, slot: &'a OnceLock<Page<T>>, n: usize) -> Option<&'a Page<T>> {
+        if let Some(existing) = slot.get() {
+            return Some(existing);
+        }
+        let bytes = n * size_of::<OnceLock<T>>();
+        if !self.memory.admit_cache(bytes) {
+            return slot.get();
+        }
+        if slot.set(page(n)).is_err() {
+            // A concurrent first writer won the page.
+            self.memory.resize(bytes, 0);
+        }
+        slot.get()
+    }
+
+    fn ensure_chunk(&self, n: usize) -> Option<&Page<Entry>> {
+        let directory = if n < 1 << 22 {
+            &self.pages
+        } else {
+            self.ensure_page(&self.overflow[n >> 22], 1024)?
+        };
+        self.ensure_page(&directory[(n >> 12) & 1023], 4096)
     }
 
     /// Sentinel IDs are handled by callers, never interpreted as vectors.
@@ -124,7 +155,7 @@ impl PpDomainInterner {
         if n < 1 << 22 {
             &self.pages[n >> 12]
         } else {
-            &self.overflow[n >> 22].get_or_init(|| self.allocate_page(1024))[(n >> 12) & 1023]
+            &self.overflow[n >> 22].get().unwrap()[(n >> 12) & 1023]
         }
     }
 
@@ -159,4 +190,24 @@ fn published_ids_span_the_direct_and_sparse_directories() {
     assert_eq!(pool.get(b), second);
     assert_eq!(pool.intern(first), a);
     assert_eq!(pool.intern(second), b);
+}
+
+#[test]
+fn insufficient_page_credit_keeps_proof_local_and_allows_retry() {
+    let pool = PpDomainInterner::default();
+    let domain = Domain::new(&[8; 24], [2; 24], 0, 1);
+    let initial = pool.storage();
+    pool.memory.set_cache_limit(4096);
+    assert_eq!(pool.intern(domain), Id::SOURCE_ONLY);
+    assert_eq!(pool.storage(), initial);
+    assert_eq!(pool.memory.bytes(), 0);
+    pool.memory.set_cache_limit(0);
+    let id = pool.intern(domain);
+    assert_eq!(pool.get(id), domain);
+    let used = pool.memory.bytes();
+    pool.memory.set_cache_limit(used);
+    assert_eq!(pool.intern(domain), id);
+    let other = Domain::new(&[8; 24], [3; 24], 0, 1);
+    assert_eq!(pool.get(pool.intern(other)), other);
+    assert_eq!(pool.memory.bytes(), used);
 }

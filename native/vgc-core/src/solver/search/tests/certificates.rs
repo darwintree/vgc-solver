@@ -30,7 +30,7 @@ fn capped_cell_and_root_intervals_share_the_forced_win() {
     for cap in [2, 3, 4, 8, 50, 10000] {
         let mut session =
             SolverSession::new(ctx.clone(), make_state(&ctx), options(cap, 1e-6).into());
-        let result = session.advance(options(cap, 1e-6).into());
+        let result = session.advance(options(cap, 1e-6).into()).unwrap().result;
         for (lo, hi) in [
             (result.lower_bound, result.upper_bound),
             (result.payoff_matrix_lower[0], result.payoff_matrix_upper[0]),
@@ -41,7 +41,7 @@ fn capped_cell_and_root_intervals_share_the_forced_win() {
             assert!(!result.exact);
             assert_eq!(result.stats.expanded_cells, 0);
         }
-        let result = session.advance(options(10000, 1e-6).into());
+        let result = session.advance(options(10000, 1e-6).into()).unwrap().result;
         assert!(result.exact && result.lower_bound >= 1. - 1e-9);
         let solver = session.shared();
         let matrix = solver

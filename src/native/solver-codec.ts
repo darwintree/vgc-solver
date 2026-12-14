@@ -12,11 +12,9 @@ const RESULT_FLAG_CONVERGED = 1 << 0;
 const RESULT_FLAG_EXACT = 1 << 1;
 
 const MAX_ROOT_ACTIONS = 1024;
-const MAX_MATRIX_ENTRIES = 1 << 20;
-const MAX_LIST_U16 = 0xffff;
 
 export type SelectionPolicy = 'auto' | 'security' | 'joint';
-const SELECTION_POLICIES: readonly SelectionPolicy[] = ['auto', 'security', 'joint'];
+export const SELECTION_POLICIES: readonly SelectionPolicy[] = ['auto', 'security', 'joint'];
 
 export interface NativeSolveOptions {
   tolerance: number;
@@ -93,6 +91,13 @@ export function encodeSolveOptions(opts: NativeSolveOptions): Buffer {
   w.writeF64(opts.tolerance);
   w.writeU64(maxSearchMs);
   w.writeU32(Number(maxNodes));
+  writeSolverFlags(w, opts, policyIndex);
+  return w.finish();
+}
+
+export function writeSolverFlags(
+  w: BinWriter, opts: Omit<NativeSolveOptions, 'maxSearchMs' | 'maxNodes'>, policyIndex: number
+): void {
   let flags = 0;
   if (opts.warmStartRoot) flags |= OPT_FLAG_WARM_START_ROOT;
   if (opts.lazyCells) flags |= OPT_FLAG_LAZY_CELLS;
@@ -100,7 +105,6 @@ export function encodeSolveOptions(opts: NativeSolveOptions): Buffer {
   w.writeU8(flags);
   w.writeU8(policyIndex);
   w.writeU16(Math.min(opts.threads, 0xffff));
-  return w.finish();
 }
 
 function readString(r: BinReader): string | null {
@@ -119,17 +123,28 @@ function readActions(r: BinReader): SideAction[] {
   return out;
 }
 
-function readListF64(r: BinReader, u16Count: boolean, field: string): number[] {
-  const count = u16Count ? r.readU16() : r.readU32();
-  if (!u16Count && count > MAX_MATRIX_ENTRIES) {
-    throw new Error(`solve result ${field} length ${count} exceeds ${MAX_MATRIX_ENTRIES}`);
+function readUtility(r: BinReader, field: string): number {
+  const value = r.readF64();
+  if (!Number.isFinite(value) || value < -1 || value > 1) throw new Error(`Invalid ${field} utility`);
+  return value;
+}
+
+function readStrategy(r: BinReader, expected: number): number[] {
+  if (r.readU16() !== expected) throw new Error('Invalid strategy length');
+  const weights = new Array<number>(expected);
+  for (let i = 0; i < expected; i++) {
+    const weight = r.readF64();
+    if (!Number.isFinite(weight) || weight < 0) throw new Error('Invalid strategy weight');
+    weights[i] = weight;
   }
-  if (u16Count && count > MAX_LIST_U16) {
-    throw new Error(`solve result ${field} length ${count} exceeds ${MAX_LIST_U16}`);
-  }
-  const out: number[] = new Array(count);
-  for (let i = 0; i < count; i++) out[i] = r.readF64();
-  return out;
+  return weights;
+}
+
+function readMatrix(r: BinReader, expected: number, field: string): number[] {
+  if (r.readU32() !== expected) throw new Error(`Invalid ${field} length`);
+  const values = new Array<number>(expected);
+  for (let i = 0; i < expected; i++) values[i] = readUtility(r, field);
+  return values;
 }
 
 function readStats(r: BinReader): NativeSolveStats {
@@ -162,23 +177,46 @@ function readStats(r: BinReader): NativeSolveStats {
 export function decodeSolveResult(buf: Uint8Array): NativeSolveResult {
   const r = new BinReader(buf);
   r.readHeader(PAYLOAD_SOLVE_RESULT);
-  const value = r.readF64();
-  const lowerBound = r.readF64();
-  const upperBound = r.readF64();
-  const valueErrorBound = r.readF64();
-  const flags = r.readU8();
-  const stopReason = readString(r);
-  const rootActions1 = readActions(r);
-  const rootActions2 = readActions(r);
-  const p1Strategy = readListF64(r, true, 'p1_strategy');
-  const p2Strategy = readListF64(r, true, 'p2_strategy');
-  const payoffMatrix = readListF64(r, false, 'payoff_matrix');
-  const payoffMatrixLower = readListF64(r, false, 'payoff_matrix_lower');
-  const payoffMatrixUpper = readListF64(r, false, 'payoff_matrix_upper');
-  const stats = readStats(r);
+  const result = readSolveResultBody(r);
   if (r.remaining() !== 0) {
     throw new Error(`Unexpected ${r.remaining()} trailing bytes in SolveResult`);
   }
+  return result;
+}
+
+export function readSolveResultBody(r: BinReader, session = false): NativeSolveResult {
+  const value = readUtility(r, 'value');
+  const lowerBound = readUtility(r, 'lowerBound');
+  const upperBound = readUtility(r, 'upperBound');
+  if (lowerBound > upperBound) throw new Error('Invalid root interval');
+  const valueErrorBound = r.readF64();
+  if (
+    !Number.isFinite(valueErrorBound) || valueErrorBound < 0 ||
+    value < lowerBound || value > upperBound ||
+    value - valueErrorBound > lowerBound || value + valueErrorBound < upperBound
+  ) {
+    throw new Error('Invalid valueErrorBound');
+  }
+  const flags = r.readU8();
+  if (session && flags & ~(RESULT_FLAG_CONVERGED | RESULT_FLAG_EXACT)) {
+    throw new Error('Invalid session result flags');
+  }
+  if ((flags & RESULT_FLAG_EXACT) !== 0 && upperBound - lowerBound > 1e-8) {
+    throw new Error('Invalid exact flag for wide root interval');
+  }
+  const stopReason = readString(r);
+  const rootActions1 = readActions(r);
+  const rootActions2 = readActions(r);
+  const cells = rootActions1.length * rootActions2.length;
+  const p1Strategy = readStrategy(r, rootActions1.length);
+  const p2Strategy = readStrategy(r, rootActions2.length);
+  const payoffMatrix = readMatrix(r, cells, 'payoffMatrix');
+  const payoffMatrixLower = readMatrix(r, cells, 'payoffMatrixLower');
+  const payoffMatrixUpper = readMatrix(r, cells, 'payoffMatrixUpper');
+  for (let i = 0; i < cells; i++) {
+    if (payoffMatrixLower[i] > payoffMatrixUpper[i]) throw new Error('Invalid payoff interval');
+  }
+  const stats = readStats(r);
   return {
     value,
     lowerBound,

@@ -32,6 +32,8 @@ export {
   type NativeSolveStats,
   type SelectionPolicy,
 } from './solver-codec';
+export {createNativeSession, type NativeSession, type SnapshotResult} from './session';
+export * from './session-codec';
 export {solveBattleNative, trySolveBattleNative} from './solve-battle';
 
 export interface NativeEngineInfo {
@@ -71,7 +73,21 @@ export interface NativeBenchResult {
   outcomesCount: number;
 }
 
-export interface NativeCoreAddon {
+export interface NativeSessionAddon {
+  createSessionNative(ctxBuf: Uint8Array, stateBuf: Uint8Array, options: Uint8Array): bigint;
+  advanceSessionNative(handle: bigint, options: Uint8Array): Buffer;
+  snapshotSessionNative(handle: bigint): Buffer;
+  closeSessionNative(handle: bigint): boolean;
+}
+
+export function hasNativeSessions(addon: NativeCoreAddon | null): addon is NativeCoreAddon & NativeSessionAddon {
+  return !!addon && typeof addon.createSessionNative === 'function' &&
+    typeof addon.advanceSessionNative === 'function' &&
+    typeof addon.snapshotSessionNative === 'function' &&
+    typeof addon.closeSessionNative === 'function';
+}
+
+export interface NativeCoreAddon extends Partial<NativeSessionAddon> {
   nativeEngineInfo(): NativeEngineInfo;
   roundTripContextAndState(ctxBuf: Uint8Array, stateBuf: Uint8Array): NativeRoundTripResult;
   checkAdmission(ctxBuf: Uint8Array): NativeAdmissionReport;

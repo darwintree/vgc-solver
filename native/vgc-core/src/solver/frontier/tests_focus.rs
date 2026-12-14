@@ -1,0 +1,186 @@
+use super::tests_descend::node_with_matrix;
+use super::*;
+use crate::solver::arena::BoundedOutcome;
+use crate::solver::matrix::MatrixSolution;
+use crate::solver::search::{
+    tests::{deterministic_ko, make_state},
+    AdvanceOptions, SessionOptions, SolverSession,
+};
+
+fn game(threads: usize, tolerance: f64) -> SolverSession {
+    let (mut ctx, _) = deterministic_ko();
+    for side in &mut ctx.sides {
+        let moves = &mut side.team[0].moves;
+        let mut other = moves[0].clone();
+        other.id_hash += 1;
+        other.base_power += 1;
+        moves.push(other);
+    }
+    // Both replies act before the KO so their distinct choices are observed.
+    for mv in &mut ctx.sides[1].team[0].moves {
+        mv.priority = 1;
+        mv.base_power = 10;
+    }
+    let state = make_state(&ctx);
+    SolverSession::new(
+        ctx,
+        state,
+        SessionOptions {
+            threads,
+            tolerance,
+            ..Default::default()
+        },
+    )
+}
+
+fn request(focus: FocusTarget) -> AdvanceOptions {
+    AdvanceOptions {
+        focus,
+        focus_tolerance: Some(1e-8),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn targeted_proofs_stop_on_the_requested_interval() {
+    for threads in [1, 8] {
+        for focus in [
+            FocusTarget::Pair(1, 1),
+            FocusTarget::Row(1),
+            FocusTarget::Col(1),
+            FocusTarget::Root,
+        ] {
+            let mut session = game(threads, 2.);
+            assert!(session.snapshot().root_converged);
+            let opts = request(focus);
+            let stopped = session
+                .advance(AdvanceOptions {
+                    max_bytes: 1,
+                    ..opts
+                })
+                .unwrap();
+            assert!(stopped.root_converged && !stopped.focus_satisfied && !stopped.result.exact);
+            assert_eq!(stopped.result.stop_reason.as_deref(), Some("memory_limit"));
+            let read = session.snapshot();
+            assert_eq!(read.advance_search_ms, 0.);
+            assert_eq!(read.result, stopped.result);
+            assert!(!read.focus_satisfied);
+            let after = session.advance(opts).unwrap();
+            assert!(after.focus_satisfied && after.root_converged);
+            assert!(session.snapshot().focus_satisfied);
+            let lo = &after.result.payoff_matrix_lower;
+            match focus {
+                FocusTarget::Pair(..) => assert_eq!(lo, &[-1., -1., -1., 1.]),
+                FocusTarget::Row(_) => assert_eq!(lo, &[-1., -1., 1., 1.]),
+                FocusTarget::Col(_) => {
+                    assert_eq!((lo[0], lo[2]), (-1., -1.));
+                    assert_eq!(lo[1].max(lo[3]), 1.);
+                }
+                FocusTarget::Root => assert_eq!(after.result.lower_bound, 1.),
+            }
+        }
+    }
+}
+
+#[test]
+fn converged_win_still_allows_a_second_row_and_invalid_requests_are_atomic() {
+    let mut session = game(1, 1e-6);
+    let first = session.advance(request(FocusTarget::Pair(0, 0))).unwrap();
+    assert!(!first.root_converged && first.focus_satisfied);
+    let win = session.advance(request(FocusTarget::Row(0))).unwrap();
+    assert!(win.root_converged && !win.result.exact);
+    let before = session.snapshot();
+    for focus in [
+        FocusTarget::Row(2),
+        FocusTarget::Col(2),
+        FocusTarget::Pair(0, 2),
+        FocusTarget::Pair(2, 1),
+    ] {
+        assert!(session
+            .advance(request(focus))
+            .unwrap_err()
+            .contains("out of range"));
+        assert_eq!(session.snapshot(), before);
+    }
+    let after = session.advance(request(FocusTarget::Row(1))).unwrap();
+    assert!(after.result.exact && after.focus_satisfied);
+}
+
+#[test]
+fn rotating_priorities_are_negative_transposes() {
+    let arena = ChunkedArena::new();
+    let id = node_with_matrix(&arena, 3, 3, 100);
+    let root = arena.get(id);
+    let mut matrix = root.matrix.get().unwrap().write().unwrap();
+    for col in [false, true] {
+        let target = if col {
+            FocusTarget::Col(0)
+        } else {
+            FocusTarget::Row(0)
+        };
+        let pos = |k| if col { (k, 0) } else { (0, k) };
+        for (k, [lo, hi]) in [[-0.9, 0.5], [-0.5, 0.1], [-0.2, 0.8]]
+            .into_iter()
+            .enumerate()
+        {
+            let (i, j) = pos(k);
+            let idx = matrix.idx(i, j);
+            matrix.set_test_bounds(idx, if col { [-hi, -lo] } else { [lo, hi] });
+        }
+        let witness = MatrixSolution {
+            value: 0.,
+            p1: vec![0., 0., 1.],
+            p2: vec![0., 0., 1.],
+        };
+        if col {
+            matrix.lower_solution = Some(witness);
+        } else {
+            matrix.upper_solution = Some(witness);
+        }
+        for worker_id in 0..3 {
+            let cfg = FrontierConfig {
+                focus: target,
+                worker_id,
+                ..Default::default()
+            };
+            let mut scratch = FrontierScratch::new();
+            for turn in 0..3 {
+                let k = (turn + worker_id) % 3;
+                let (c, lower) = focus::choose(&arena, root, &matrix, &cfg, &mut scratch).unwrap();
+                assert_eq!((c.i, c.j), pos(k));
+                assert_eq!(lower, (k == 0) != col);
+            }
+        }
+    }
+}
+
+#[test]
+fn unknown_pair_descends_and_fallback_stays_in_its_subtree() {
+    let arena = ChunkedArena::new();
+    let root = node_with_matrix(&arena, 2, 2, 100);
+    let child = node_with_matrix(&arena, 1, 1, 90);
+    let node = arena.get(root);
+    node.bound.update_lower(1., 1, 0, false);
+    {
+        let mut matrix = node.matrix.get().unwrap().write().unwrap();
+        let gid = matrix.get_or_create_group(1, 1).0;
+        matrix.group_mut(gid).outcomes =
+            Some(vec![BoundedOutcome::concrete_interned(1., child, 0)]);
+    }
+    let cfg = FrontierConfig {
+        focus: FocusTarget::Pair(1, 1),
+        ..Default::default()
+    };
+    let mut scratch = FrontierScratch::new();
+    let expected = Some(FrontierAction::ExpandCell {
+        node: child,
+        i: 0,
+        j: 0,
+        group_id: None,
+    });
+    assert_eq!(select_frontier(&arena, root, &cfg, &mut scratch), expected);
+    assert_eq!(
+        find_any_frontier(&arena, root, &cfg, &mut scratch),
+        expected
+    );
+}

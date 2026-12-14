@@ -6,7 +6,7 @@ import {stateFromBattle} from '../engine/state';
 import {auditNativeRules} from '../native-rules';
 import {encodePersistentState, encodeStaticContext} from './codec';
 import {checkAdmission, loadNativeCore, solveBoundedNative} from './index';
-import type {NativeSolveOptions} from './solver-codec';
+import type {NativeSolveOptions, NativeSolveResult} from './solver-codec';
 
 function toMatrix(flat: number[], rows: number, cols: number): number[][] {
   const out: number[][] = [];
@@ -25,12 +25,31 @@ function isChampionsModBattle(battle: any): boolean {
   return battle?.dex?.currentMod === 'champions' || battle?.dex?.currentMod === 'championsregmb';
 }
 
-function runAdmittedNativeSolve(
-  ctx: ReturnType<typeof compileContextFromBattle>,
-  state: ReturnType<typeof stateFromBattle>,
-  ctxBuf: Buffer,
-  options: BoundedOptions
-): BoundedResult {
+interface PreparedBattle {
+  ctx: ReturnType<typeof compileContextFromBattle>;
+  state: ReturnType<typeof stateFromBattle>;
+  ctxBuf: Buffer;
+}
+
+function prepare(battle: any): PreparedBattle | string {
+  const support = canRunInEngine(battle);
+  if (!support.supported) return support.reasons.join('; ');
+  if (!isChampionsModBattle(battle) && !auditNativeRules(battle)) return 'native rules audit failed';
+  const ctx = compileContextFromBattle(battle);
+  const ctxBuf = encodeStaticContext(ctx);
+  const admission = checkAdmission(ctxBuf);
+  if (!admission.supported) return admission.reason;
+  return {ctx, state: stateFromBattle(ctx, battle), ctxBuf};
+}
+
+export function prepareNativeBattle(battle: any): PreparedBattle {
+  const prepared = prepare(battle);
+  if (typeof prepared === 'string') throw new Error(`Native solver cannot run this battle: ${prepared}`);
+  return prepared;
+}
+
+function runAdmittedNativeSolve(prepared: PreparedBattle, options: BoundedOptions): BoundedResult {
+  const {ctx, state, ctxBuf} = prepared;
   const nativeOptions: NativeSolveOptions = {
     tolerance: options.tolerance ?? 0.02,
     maxSearchMs: options.maxSearchMs ?? Infinity,
@@ -42,6 +61,10 @@ function runAdmittedNativeSolve(
     threads: options.threads ?? 1,
   };
   const result = solveBoundedNative(ctxBuf, encodePersistentState(ctx, state), nativeOptions);
+  return formatNativeResult(prepared, result);
+}
+
+export function formatNativeResult({ctx, state}: PreparedBattle, result: NativeSolveResult): BoundedResult {
   const rows = result.rootActions1.length;
   const cols = result.rootActions2.length;
   const payoffMatrixLower = toMatrix(result.payoffMatrixLower, rows, cols);
@@ -63,29 +86,7 @@ function runAdmittedNativeSolve(
     payoffMatrixUpper,
     payoffMatrixIntervals: payoffMatrixLower.map((row, i) =>
       row.map((lower, j) => ({lowerBound: lower, upperBound: payoffMatrixUpper[i][j]}))),
-    stats: {
-      expandedStates: result.stats.expandedStates,
-      solvedStates: result.stats.solvedStates,
-      discoveredStates: result.stats.discoveredStates,
-      transitionCalls: result.stats.transitionCalls,
-      simulatorRuns: result.stats.simulatorRuns,
-      memoHits: result.stats.memoHits,
-      ppCacheHits: result.stats.ppCacheHits,
-      backupUpdates: result.stats.backupUpdates,
-      expandedCells: result.stats.expandedCells,
-      matrixSolves: result.stats.matrixSolves,
-      searchMs: result.stats.searchMs,
-      prepareMs: result.stats.prepareMs,
-      terminalEnvelopes: result.stats.terminalEnvelopes,
-      monotoneUpdates: result.stats.monotoneUpdates,
-      ppBoundUpdates: result.stats.ppBoundUpdates,
-      boxSplits: result.stats.boxSplits,
-      equivCellsFilled: result.stats.equivCellsFilled,
-      protectContractions: result.stats.protectContractions,
-      gpuPriorCalls: result.stats.gpuPriorCalls,
-      gpuPriorMs: result.stats.gpuPriorMs,
-      nodes: result.stats.nodes,
-    },
+    stats: result.stats,
     backend: 'sync',
     engine: 'native',
   };
@@ -98,31 +99,10 @@ function runAdmittedNativeSolve(
  */
 export function trySolveBattleNative(battle: any, options: BoundedOptions = {}): BoundedResult | null {
   if (!loadNativeCore()) return null;
-  const support = canRunInEngine(battle);
-  if (!support.supported) return null;
-  if (!isChampionsModBattle(battle) && !auditNativeRules(battle)) return null;
-  const ctx = compileContextFromBattle(battle);
-  const ctxBuf = encodeStaticContext(ctx);
-  if (!checkAdmission(ctxBuf).supported) return null;
-  const state = stateFromBattle(ctx, battle);
-  return runAdmittedNativeSolve(ctx, state, ctxBuf, options);
+  const prepared = prepare(battle);
+  return typeof prepared === 'string' ? null : runAdmittedNativeSolve(prepared, options);
 }
 
-/**
- * Solve a battle entirely inside the Rust engine. Fails closed when the native
- * addon is unavailable or the position is not admitted.
- */
 export function solveBattleNative(battle: any, options: BoundedOptions = {}): BoundedResult {
-  const support = canRunInEngine(battle);
-  if (!support.supported) {
-    throw new Error(`Native solver cannot run this battle: ${support.reasons.join('; ')}`);
-  }
-  const ctx = compileContextFromBattle(battle);
-  const state = stateFromBattle(ctx, battle);
-  const ctxBuf = encodeStaticContext(ctx);
-  const admission = checkAdmission(ctxBuf);
-  if (!admission.supported) {
-    throw new Error(`Native solver cannot run this battle: ${admission.reason}`);
-  }
-  return runAdmittedNativeSolve(ctx, state, ctxBuf, options);
+  return runAdmittedNativeSolve(prepareNativeBattle(battle), options);
 }

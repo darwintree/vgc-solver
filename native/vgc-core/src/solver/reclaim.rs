@@ -1,34 +1,73 @@
-//! One process-wide drop worker. A slot covers both queueing and destruction.
-
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::OnceLock;
-use std::thread;
+//! One on-demand reclaimer. Teardown joins it before the addon can unload.
+use std::collections::VecDeque;
+use std::sync::{Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
 
 use super::search::SharedSolver;
 
-static WORKER: OnceLock<Option<SyncSender<SharedSolver>>> = OnceLock::new();
-static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+// Only producers and drain take WORKER. The worker can finish while its
+// joiner holds that lock. None in QUEUE means the worker has exited its loop.
+static WORKER: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static QUEUE: Mutex<Option<VecDeque<SharedSolver>>> = Mutex::new(None);
 
-fn start_worker() -> Option<SyncSender<SharedSolver>> {
-    fn assert_send_static<T: Send + 'static>() {}
-    assert_send_static::<SharedSolver>();
-
-    let (tx, rx) = sync_channel::<SharedSolver>(1);
-    thread::Builder::new()
-        .name("vgc-reclaim".into())
-        .spawn(move || {
-            for solver in rx {
-                release(solver);
-                IN_FLIGHT.store(0, Ordering::Release);
-            }
-        })
-        .ok()?;
-    Some(tx)
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-// All search workers have joined. Split ownership across a bounded scope,
-// keeping the single slot until every chunk and index is gone.
+fn run() {
+    loop {
+        let solver = {
+            let mut queue = lock(&QUEUE);
+            let Some(solver) = queue.as_mut().and_then(VecDeque::pop_front) else {
+                *queue = None;
+                return;
+            };
+            solver
+        };
+        release(solver);
+    }
+}
+
+pub(super) fn retire(solver: SharedSolver) {
+    let mut worker = lock(&WORKER);
+    let mut queue = lock(&QUEUE);
+    if let Some(items) = queue.as_mut() {
+        if items.is_empty() {
+            items.push_back(solver);
+            return;
+        }
+        // Bounded single-slot backpressure: release synchronously when a retired
+        // graph is already queued behind the active reclamation job.
+        drop(queue);
+        drop(worker);
+        release(solver);
+        return;
+    }
+    // Empty and idle. Join the previous generation before replacing it.
+    if let Some(old) = worker.take() {
+        let _ = old.join();
+    }
+    match thread::Builder::new().name("vgc-reclaim".into()).spawn(run) {
+        Ok(handle) => {
+            *queue = Some(VecDeque::from([solver]));
+            *worker = Some(handle);
+        }
+        Err(_) => {
+            drop(queue);
+            drop(worker);
+            release(solver);
+        }
+    }
+}
+
+pub(crate) fn drain() {
+    let mut worker = lock(&WORKER);
+    if let Some(handle) = worker.take() {
+        let _ = handle.join();
+    }
+}
+
+// All search workers have joined. Split ownership across a bounded scope.
 fn release(solver: SharedSolver) {
     if solver.arena.len() < 2048 {
         return;
@@ -47,28 +86,36 @@ fn release(solver: SharedSolver) {
             let Some(chunk) = next else { break };
             drop(chunk);
         };
+        let mut helpers = Vec::with_capacity(4);
         for _ in 0..3 {
-            let _ = thread::Builder::new().spawn_scoped(scope, drain);
+            if let Ok(h) = thread::Builder::new().spawn_scoped(scope, drain) {
+                helpers.push(h);
+            }
         }
-        let _ = thread::Builder::new().spawn_scoped(scope, move || drop(dominance));
+        if let Ok(h) = thread::Builder::new().spawn_scoped(scope, move || drop(dominance)) {
+            helpers.push(h);
+        }
         drop((pp_cache, tt));
         drain();
+        for helper in helpers {
+            let _ = helper.join();
+        }
     });
 }
 
-pub(super) fn retire(solver: SharedSolver) {
-    let Some(tx) = WORKER.get_or_init(start_worker) else {
-        return; // Worker creation failed. Drop the owned solver here.
-    };
-    if IN_FLIGHT
-        .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        release(solver);
-        return; // Synchronous backpressure while a graph is still being freed.
-    }
-    if let Err(err) = tx.send(solver) {
-        drop(err.0);
-        IN_FLIGHT.store(0, Ordering::Release);
+#[test]
+fn drain_releases_all_queued_graphs_and_can_restart() {
+    use crate::solver::search::{tests::deterministic_ko, SolverSession};
+    use std::sync::Arc;
+    for _ in 0..2 {
+        let mut graphs = Vec::new();
+        for _ in 0..8 {
+            let (ctx, state) = deterministic_ko();
+            let mut session = SolverSession::new(ctx, state, Default::default());
+            graphs.push(Arc::downgrade(&session.shared().memory));
+            session.close();
+        }
+        drain();
+        assert!(graphs.iter().all(|weak| weak.upgrade().is_none()));
     }
 }

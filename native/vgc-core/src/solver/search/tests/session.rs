@@ -33,27 +33,33 @@ fn repeated_advances_keep_root_dimensions_and_cumulative_certificates() {
         opts.threads = threads;
         opts.warm_start_root = false;
         let mut session = SolverSession::new(ctx.clone(), make_state(&ctx), opts.into());
-        let mut before = session.snapshot();
+        let mut before = session.snapshot().result;
         assert_eq!(before.stats.nodes, 1);
         assert_eq!(before.stats.search_ms, 0.);
         assert_eq!(before.payoff_matrix_lower, vec![-1.; 36]);
         assert_eq!(before.payoff_matrix_upper, vec![1.; 36]);
         for max_nodes in [3, 6, 12, 24] {
-            let after = session.advance(AdvanceOptions {
-                max_nodes,
-                ..Default::default()
-            });
+            let after = session
+                .advance(AdvanceOptions {
+                    max_nodes,
+                    ..Default::default()
+                })
+                .unwrap()
+                .result;
             nested(&before, &after);
-            assert_eq!(after, session.snapshot());
+            assert_eq!(after, session.snapshot().result);
             assert_eq!(after.stats.nodes, max_nodes);
             assert_eq!(after.stop_reason.as_deref(), Some("max_nodes"));
             super::budget::check(session.shared());
             // A cap introduced after uncapped work uses the current graph
             // footprint. The next larger advance must clear this stop.
-            let capped = session.advance(AdvanceOptions {
-                max_bytes: after.stats.retained_bytes - 1,
-                ..Default::default()
-            });
+            let capped = session
+                .advance(AdvanceOptions {
+                    max_bytes: after.stats.retained_bytes - 1,
+                    ..Default::default()
+                })
+                .unwrap()
+                .result;
             assert_eq!(capped.stop_reason.as_deref(), Some("memory_limit"));
             assert_eq!(capped.stats.expanded_cells, after.stats.expanded_cells);
             assert_eq!(capped.stats.retained_bytes, after.stats.retained_bytes);
@@ -76,13 +82,21 @@ fn prior_waits_for_an_eligible_advance_and_runs_once() {
         max_search_ms: 1,
         ..Default::default()
     };
-    assert_eq!(session.advance(limits).stats.gpu_prior_calls, 0);
+    assert_eq!(
+        session
+            .advance(limits)
+            .unwrap()
+            .result
+            .stats
+            .gpu_prior_calls,
+        0
+    );
     limits.max_search_ms = 0;
-    let first = session.advance(limits);
+    let first = session.advance(limits).unwrap().result;
     assert_eq!(first.stats.gpu_prior_calls, 1);
     assert!(first.stats.search_ms >= first.stats.gpu_prior_ms);
     limits.max_nodes = 3;
-    let second = session.advance(limits);
+    let second = session.advance(limits).unwrap().result;
     assert_eq!(second.stats.gpu_prior_ms, first.stats.gpu_prior_ms);
     assert_eq!(second.stats.gpu_prior_calls, 1);
     super::budget::check(session.shared());
@@ -127,10 +141,13 @@ fn interrupted_chain_drains_before_any_new_frontier() {
         assert_eq!(s.root_bound().width(), 2.);
     }
     session.pending = scratch.queue.into();
-    let result = session.advance(AdvanceOptions {
-        max_nodes: 2,
-        ..Default::default()
-    });
+    let result = session
+        .advance(AdvanceOptions {
+            max_nodes: 2,
+            ..Default::default()
+        })
+        .unwrap()
+        .result;
     assert!(result.exact && result.lower_bound == 1.);
     assert_eq!(result.stats.transition_calls, 0);
     assert!(session.pending.is_empty());

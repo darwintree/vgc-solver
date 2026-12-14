@@ -6,19 +6,20 @@ mod result;
 mod session;
 mod stats;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::context::StaticContext;
 use crate::solver::arena::{BoundSnapshot, ChunkedArena, NodeId, PpTemplateCache, ShardedTT};
 use crate::solver::backup::BackupScratch;
 use crate::solver::dominance::{apply_exact_wakes, DominanceIndex, ExactWakeEvent};
+pub use crate::solver::frontier::FocusTarget;
 use crate::solver::frontier::{FrontierConfig, SelectionPolicy};
 use crate::solver::memory_budget::MemoryBudget;
 use crate::solver::signatures::MonotoneAnalyzer;
 use crate::state::PersistentState;
-pub use advance::{Advance, AdvanceOptions, FocusTarget};
+pub use advance::{Advance, AdvanceOptions};
 pub use result::BoundedSolveResult;
-pub use session::{SessionOptions, SolverSession};
+pub use session::{SessionOptions, SessionSnapshot, SolverSession};
 pub use stats::{AtomicSolveStats, SnapshotStats};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -169,6 +170,7 @@ impl SharedSolver {
 }
 pub(crate) fn frontier_config(solver: &Advance) -> FrontierConfig {
     FrontierConfig {
+        focus: solver.limits.focus,
         max_nodes: solver.limits.max_nodes,
         min_gap: crate::solver::frontier::min_gap(solver.tolerance()),
         selection_policy: solver.options.selection_policy,
@@ -202,7 +204,11 @@ pub(super) fn solve_and_inspect<T>(
         return (result, snapshot);
     }
     let mut session = SolverSession::new(ctx, init_state, options.into());
-    let result = session.advance(options.into());
+    let mut result = session.advance(options.into()).expect("root focus").result;
+    // Preserve the legacy one-shot convention on simultaneous budget stops.
+    if result.converged {
+        result.stop_reason = None;
+    }
     let snapshot = inspect(session.shared());
     session.close();
     (result, snapshot)

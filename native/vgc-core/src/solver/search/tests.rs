@@ -182,7 +182,7 @@ fn make_ctx(team0: Vec<StaticPokemonData>, team1: Vec<StaticPokemonData>) -> Sta
     }
 }
 
-fn make_state(ctx: &StaticContext) -> PersistentState {
+pub(crate) fn make_state(ctx: &StaticContext) -> PersistentState {
     let build_side = |s: usize| {
         let team = &ctx.sides[s].team;
         let pokemon: Vec<PokemonState> = team
@@ -246,7 +246,7 @@ fn terminal_root_returns_exact_value() {
     assert_eq!(result.lower_bound, result.upper_bound);
 }
 
-fn deterministic_ko() -> (StaticContext, PersistentState) {
+pub(crate) fn deterministic_ko() -> (StaticContext, PersistentState) {
     let hit = make_move(
         b"tackle",
         TypeId::Normal,
@@ -481,7 +481,12 @@ fn pure_chain_backup_has_zero_width_drift_past_ten_plies() {
     }
     let mut scratch = BackupScratch::new();
     for &id in nodes.iter().rev() {
-        refresh_node(&solver, id, &mut scratch, false);
+        refresh_node(
+            &Advance::new(&solver, Default::default()),
+            id,
+            &mut scratch,
+            false,
+        );
     }
     let root_bound = solver.arena.get(root).bound.read();
     assert_eq!(root_bound.lower, 1.0);

@@ -127,11 +127,7 @@ impl SharedSolver {
             value_error_bound: distance(value, -bound.lower).max(distance(bound.upper, -value)),
             converged,
             exact: bound.exact_certified && width <= 1e-8,
-            stop_reason: if converged && stop_reason.as_deref() != Some("memory_limit") {
-                None
-            } else {
-                stop_reason
-            },
+            stop_reason,
             root_actions1: actions1,
             root_actions2: actions2,
             p1_strategy,

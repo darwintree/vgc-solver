@@ -103,16 +103,20 @@ fn support_slot(matrix: &mut NodeMatrix, k: usize) -> &mut Option<SparseSupport>
     [&mut matrix.lower_support, &mut matrix.upper_support][k]
 }
 
-/// Collapses a certified-exact node interval onto a single value.
+/// A child can publish exact while this parent still holds an older cell.
+/// Check both the group and each coordinate visible to snapshot readers.
 fn certify_if_exact(solver: &SharedSolver, node: &SearchNode, matrix: &NodeMatrix) {
     let bound = node.bound.read();
-    // Mirrors computeExactCertified: degenerate interval plus every
-    // populated cell terminal or pointing at an exact child.
-    let exact = bound.upper - bound.lower <= 1e-8
+    let closed = |lo: f64, hi: f64| (0.0..=1e-8).contains(&(hi - lo));
+    let exact = closed(bound.lower, bound.upper)
+        && matrix.dirty_groups.is_empty()
+        && matrix.flat_synced
+        && !matrix.full_refresh_needed
         && matrix.populated_coords.len() == matrix.m * matrix.n
         && matrix.groups.iter().all(|group| {
             group.outcomes.as_ref().is_some_and(|outcomes| {
-                group.remaining_probability == 0.0
+                closed(group.lower, group.upper)
+                    && group.remaining_probability == 0.0
                     && (outcomes.iter().map(|o| o.probability).sum::<f64>() - 1.0).abs()
                         <= PROBABILITY_SUM_TOLERANCE
                     && outcomes.iter().all(|outcome| {
@@ -123,6 +127,10 @@ fn certify_if_exact(solver: &SharedSolver, node: &SearchNode, matrix: &NodeMatri
                                 }))
                     })
             })
+        })
+        && matrix.populated_coords.iter().all(|&(i, j, _)| {
+            let [lo, hi] = matrix.cells.bounds(matrix.idx(i as usize, j as usize));
+            closed(lo, hi)
         });
     if !exact {
         return;
@@ -132,7 +140,7 @@ fn certify_if_exact(solver: &SharedSolver, node: &SearchNode, matrix: &NodeMatri
 
 /// Refresh one node, mirroring _refresh.
 pub fn refresh_node(
-    solver: &SharedSolver,
+    solver: &crate::solver::search::Advance,
     node_id: NodeId,
     scratch: &mut BackupScratch,
     try_lock: bool,
@@ -260,8 +268,22 @@ pub fn refresh_node(
                 .fetch_add(1, Ordering::Relaxed);
         }
     }
-    solver.memory.resize(old_bytes, matrix.axis_bytes());
+    // Cached strategies are optional. Keep the published proof even when
+    // the first warm-up cannot retain the extra vectors at the current cap.
+    let new_bytes = matrix.axis_bytes();
+    if new_bytes <= old_bytes {
+        solver.memory.resize(old_bytes, new_bytes);
+    } else if !solver.memory.admit_cache(new_bytes - old_bytes) {
+        matrix.lower_solution = None;
+        matrix.upper_solution = None;
+        matrix.lower_support = None;
+        matrix.upper_support = None;
+        solver.memory.resize(old_bytes, matrix.axis_bytes());
+    }
     certify_if_exact(solver, node, matrix);
+    if node_id == solver.root_id {
+        solver.publish_focus(matrix);
+    }
     RefreshStatus::from_bounds(before, node.bound.read())
 }
 
@@ -334,4 +356,39 @@ pub fn backup_from(
             }
         }
     }
+}
+
+#[test]
+fn exact_child_requires_synchronized_parent_publications() {
+    use crate::solver::arena::BoundedOutcome;
+    use crate::solver::search::{tests::deterministic_ko, SolverSession};
+    let (ctx, state) = deterministic_ko();
+    let session = SolverSession::new(ctx, state.clone(), Default::default());
+    let solver = session.shared();
+    let child = solver.arena.alloc(state, Some(1.)).unwrap();
+    let root = solver.arena.get(solver.root_id);
+    root.bound.update_lower(1., 1, 0, false);
+    let mut m = root.matrix.get().unwrap().write().unwrap();
+    let gid = m.get_or_create_group(0, 0).0;
+    m.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_interned(1., child, 0)]);
+    m.dirty_groups.clear();
+    m.group_mut(gid).dirty = false;
+    m.flat_synced = true;
+    let certified = |matrix: &NodeMatrix| {
+        certify_if_exact(solver, root, matrix);
+        root.bound.read().exact_certified
+    };
+    // The child completed after this coordinate's most recent backup.
+    assert!(!certified(&m));
+    m.group_mut(gid).lower = 1.;
+    assert!(!certified(&m));
+    m.cells.publish(0, [1., 1.]);
+    m.group_mut(gid).lower = -1.;
+    assert!(!certified(&m));
+    m.group_mut(gid).lower = 1.;
+    m.mark_group_dirty(gid);
+    assert!(!certified(&m));
+    m.dirty_groups.clear();
+    m.group_mut(gid).dirty = false;
+    assert!(certified(&m));
 }

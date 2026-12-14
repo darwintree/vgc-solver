@@ -102,6 +102,29 @@ impl<K, V> PreHashedBucketMap<K, V> {
             }
     }
 
+    /// Reservation for a missing key. Include table growth (or reuse of a
+    /// deleted slot), plus any collision vector. Settle against storage_at
+    /// after insertion, since the table can also reuse existing capacity.
+    pub(crate) fn insertion_growth(&self, hash: u64) -> usize {
+        let capacity = self.inner.capacity();
+        let slots = if self.inner.len() == capacity {
+            // Allow for doubling the bucket array even with tombstones.
+            if capacity == 0 {
+                3
+            } else {
+                (capacity + 1).next_power_of_two() * 2 - capacity
+            }
+        } else {
+            1
+        };
+        let collisions = match self.inner.get(&hash) {
+            Some(Bucket::Single(..)) => 2,
+            Some(Bucket::Many(v)) if v.len() == v.capacity() => v.capacity().max(4),
+            _ => 0,
+        };
+        slots * size_of::<(u64, Bucket<K, V>)>() + collisions * size_of::<(K, V)>()
+    }
+
     /// Capacity of the hash/bucket pairs and collision buffers, plus the
     /// allocations owned by each live entry. The map header lives in its shard.
     pub(crate) fn heap_bytes(&self, mut entry: impl FnMut(&K, &V) -> usize) -> usize {

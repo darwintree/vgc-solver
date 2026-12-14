@@ -88,16 +88,39 @@ impl ExactWatcherStore {
         let mut map = self.write_hash(hash);
         let state_ref = &*state;
         let old = map.storage_at(hash);
-        let item =
-            map.get_or_insert_with(hash, state_ref, || Arc::clone(&state), WatchList::default);
-        let before = old + item.bytes();
-        let list = &mut item.watchers;
-        if list.is_empty() && kind != 0 {
-            item.key_bytes = arc_bytes(&state) + state_bytes(&state);
-        }
-        if list.len() >= MAX_EXACT_WATCHERS_PER_STATE {
+        let existing = map.get(hash, state_ref);
+        let before = old + existing.map_or(0, WatchList::bytes);
+        let key_bytes = if existing.is_none() && kind != 0 {
+            arc_bytes(&state) + state_bytes(&state)
+        } else {
+            0
+        };
+        let growth = if let Some(item) = existing {
+            let list = &item.watchers;
+            if list.len() >= MAX_EXACT_WATCHERS_PER_STATE {
+                return false;
+            }
+            if list.len() == list.capacity() {
+                list.capacity().max(4) * size_of::<ExactWatcher>()
+            } else {
+                0
+            }
+        } else {
+            map.insertion_growth(hash) + key_bytes + 4 * size_of::<ExactWatcher>()
+        };
+        if !self.memory.admit_cache(growth) {
             return false;
         }
+        let item = map.get_or_insert_with(
+            hash,
+            state_ref,
+            || Arc::clone(&state),
+            || WatchList {
+                watchers: Vec::new(),
+                key_bytes,
+            },
+        );
+        let list = &mut item.watchers;
         list.push(ExactWatcher {
             parent,
             group_id,
@@ -105,7 +128,8 @@ impl ExactWatcherStore {
             kind,
         });
         let bytes = item.bytes();
-        self.memory.resize(before, map.storage_at(hash) + bytes);
+        self.memory
+            .resize(before + growth, map.storage_at(hash) + bytes);
         self.total.fetch_add(1, Ordering::AcqRel);
         true
     }
@@ -140,4 +164,26 @@ impl ExactWatcherStore {
         }
         removed.len()
     }
+}
+
+#[test]
+fn watcher_registration_reserves_key_map_and_list_before_publication() {
+    let store = ExactWatcherStore::new();
+    let state = Arc::new(crate::solver::search::tests::deterministic_ko().1);
+    let reserve = arc_bytes(&state) + state_bytes(&state);
+    store.memory.set_cache_limit(reserve);
+    let add = |i| store.register(state.clone(), NodeId(0), 0, i, 1);
+    assert!(!add(0));
+    assert_eq!(store.memory.bytes(), 0);
+    store.memory.set_cache_limit(0);
+    assert!(add(0));
+    let used = store.memory.bytes();
+    assert!(used > reserve);
+    store.memory.set_cache_limit(used);
+    for i in 1..4 {
+        assert!(add(i));
+    }
+    assert!(!add(4));
+    assert_eq!(store.memory.bytes(), used);
+    assert_eq!(store.take_for_state(&state, NodeId(1), &mut Vec::new()), 4);
 }

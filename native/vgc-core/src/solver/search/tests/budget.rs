@@ -49,7 +49,7 @@ fn distribution(s: &SharedSolver) -> Vec<(u64, PersistentState)> {
 fn interrupted_distributions_recover_without_duplicate_mass() {
     for lazy in [false, true] {
         let mut reference = damage(lazy);
-        let exact = reference.advance(Default::default());
+        let exact = reference.advance(Default::default()).unwrap().result;
         assert!(exact.exact);
         let expected = distribution(reference.shared());
         assert!(!expected.is_empty());
@@ -63,18 +63,18 @@ fn interrupted_distributions_recover_without_duplicate_mass() {
                 }
             } else {
                 AdvanceOptions {
-                    max_bytes: session.snapshot().stats.retained_bytes + 128,
+                    max_bytes: session.snapshot().retained_bytes + 128,
                     ..Default::default()
                 }
             };
-            let capped = session.advance(limits);
+            let capped = session.advance(limits).unwrap().result;
             assert_eq!(
                 capped.stop_reason.as_deref(),
                 Some(if nodes { "max_nodes" } else { "memory_limit" })
             );
             assert!(!capped.exact && capped.upper_bound >= exact.lower_bound);
             check(session.shared());
-            let recovered = session.advance(Default::default());
+            let recovered = session.advance(Default::default()).unwrap().result;
             assert!(recovered.exact);
             assert_eq!(recovered.payoff_matrix, exact.payoff_matrix);
             assert_eq!(distribution(session.shared()), expected);
@@ -393,5 +393,91 @@ fn cached_lazy_transition_still_needs_publication_credit() {
     ));
     assert_eq!(s.stats.pp_cache_hits.load(Ordering::Relaxed), 2);
     assert!(s.memory_report().counts.total_lazy_snapshots > 0);
+    check(s);
+}
+
+#[test]
+fn retained_limit_allows_zero_growth_and_preserves_pending_work_when_lowered() {
+    let (ctx, state) = deterministic_ko();
+    let mut session = SolverSession::new(ctx, state, Default::default());
+    let solved = session.advance(Default::default()).unwrap();
+    assert!(solved.result.exact);
+    let root = session.shared().root_id;
+    session.pending.push(root);
+    let capped = session
+        .advance(AdvanceOptions {
+            max_bytes: solved.retained_bytes - 1,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(capped.result.stop_reason.as_deref(), Some("memory_limit"));
+    assert_eq!(
+        capped.result.stats.backup_updates,
+        solved.result.stats.backup_updates
+    );
+    assert_eq!(session.pending, vec![root]);
+    let drained = session
+        .advance(AdvanceOptions {
+            max_bytes: solved.retained_bytes,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(drained.result.stop_reason, None);
+    assert_eq!(drained.retained_bytes, solved.retained_bytes);
+    assert_eq!(
+        drained.result.stats.backup_updates,
+        solved.result.stats.backup_updates + 1
+    );
+    assert!(session.pending.is_empty());
+    check(session.shared());
+}
+
+#[test]
+fn tight_limit_skips_optional_storage_without_losing_the_ko_certificate() {
+    let (ctx, state) = deterministic_ko();
+    let mut session = SolverSession::new(ctx, state, Default::default());
+    let max_bytes = session.snapshot().retained_bytes + 32 * 1024;
+    let solved = session
+        .advance(AdvanceOptions {
+            max_bytes,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(solved.result.exact);
+    assert_eq!(solved.result.lower_bound, 1.);
+    assert_eq!(solved.result.stop_reason, None);
+    assert!(solved.retained_bytes <= max_bytes);
+    check(session.shared());
+}
+
+#[test]
+fn template_credit_includes_table_growth() {
+    use crate::solver::arena::PpTemplateKey;
+    let (ctx, state) = deterministic_ko();
+    let session = SolverSession::new(ctx, state, Default::default());
+    let s = session.shared();
+    let node = s.arena.get(s.root_id);
+    let a = &node.actions1.get().unwrap()[0];
+    let b = &node.actions2.get().unwrap()[0];
+    let key = PpTemplateKey::new(&s.ctx, &node.state, a, b);
+    let step = crate::engine::step_battle_dist(&s.ctx, &node.state, a, b, &mut Default::default());
+    let before = s.memory.bytes();
+    let payload = crate::solver::memory_report::state_bytes(&key.masked_state)
+        + step
+            .outcomes
+            .iter()
+            .map(|o| {
+                size_of::<crate::solver::arena::PpTemplateOutcome>()
+                    + crate::solver::memory_report::state_bytes(&o.state)
+            })
+            .sum::<usize>();
+    assert!(!s
+        .pp_cache
+        .store_limited(key.clone(), &node.state, &step, true, before + payload));
+    assert_eq!(s.memory.bytes(), before);
+    assert!(s
+        .pp_cache
+        .store_limited(key, &node.state, &step, true, before + payload + 65536));
+    assert_eq!(s.pp_cache.len(), 1);
     check(s);
 }

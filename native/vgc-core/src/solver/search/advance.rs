@@ -7,14 +7,6 @@ use crate::state::TurnScratch;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FocusTarget {
-    #[default]
-    Root,
-    Row(u16),
-    Col(u16),
-    Pair(u16, u16),
-}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AdvanceOptions {
     /// Wall clock budget for this call, in milliseconds. Zero disables the deadline.
@@ -62,6 +54,7 @@ impl std::ops::Deref for Advance<'_> {
 }
 impl<'a> Advance<'a> {
     pub(crate) fn new(shared: &'a SharedSolver, limits: AdvanceOptions) -> Self {
+        shared.memory.set_cache_limit(limits.max_bytes);
         let deadline = (limits.max_search_ms != 0)
             .then(|| Instant::now().checked_add(Duration::from_millis(limits.max_search_ms)))
             .flatten();
@@ -132,11 +125,13 @@ impl<'a> Advance<'a> {
         {
             return true;
         }
-        if self.root_bound().width() <= self.tolerance() {
-            self.focus_satisfied.store(true, Ordering::Relaxed);
-            return true;
-        }
-        false
+        self.focus_satisfied.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn publish_focus(&self, matrix: &crate::solver::arena::NodeMatrix) {
+        let width = self.limits.focus.width(matrix, self.root_bound().width());
+        self.focus_satisfied
+            .store(width <= self.tolerance(), Ordering::Release);
     }
 
     fn attempt_prior(&self) {
@@ -158,22 +153,20 @@ impl<'a> Advance<'a> {
     }
 
     pub(super) fn run(&self, pending: &mut Vec<NodeId>, on_action: impl FnMut(FrontierAction)) {
-        if self.limits.focus != FocusTarget::Root
-            || self
-                .limits
-                .focus_tolerance
-                .is_some_and(|v| !v.is_finite() || v < 0.)
-        {
-            self.set_stop_reason("invalid_focus");
-            return;
+        // The first backup can be empty on a resumed or terminal root.
+        let root = self.arena.get(self.root_id);
+        if let Some(lock) = root.matrix.get() {
+            self.publish_focus(&lock.read().unwrap_or_else(|e| e.into_inner()));
+        } else {
+            self.focus_satisfied.store(
+                self.root_bound().width() <= self.tolerance(),
+                Ordering::Release,
+            );
         }
-        // The initial root warm-up is optional. Once work has started,
-        // always drain outstanding proofs, even under a newly lowered cap.
-        if self.limits.max_bytes != 0 && self.memory.bytes() >= self.limits.max_bytes {
-            self.memory_limit_reached.store(true, Ordering::Relaxed);
-            if self.backup_updates_at_start == 0 {
-                return;
-            }
+        // Keep pending proofs intact if a lower cap excludes the graph.
+        // Equality still permits work that needs no additional storage.
+        if !self.check_memory() {
+            return;
         }
         if self.limits.max_nodes < 2 || self.limits.max_nodes < self.arena.len() {
             self.node_limit_reached.store(true, Ordering::Relaxed);
@@ -182,7 +175,9 @@ impl<'a> Advance<'a> {
         backup_from(self, pending, &mut backup, false);
         pending.clear();
         if !self.stopped() {
-            self.attempt_prior();
+            if self.limits.focus == FocusTarget::Root {
+                self.attempt_prior();
+            }
             if !self.stopped()
                 && !crate::solver::worker::run_parallel_search(self, self.root_id, &mut backup)
             {

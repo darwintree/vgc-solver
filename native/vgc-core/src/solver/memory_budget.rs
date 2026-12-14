@@ -16,9 +16,20 @@ pub type InternResult<T> = Result<T, AllocationStop>;
 #[derive(Debug, Default)]
 pub struct MemoryBudget {
     retained_bytes: AtomicUsize,
+    // One advance owns the graph until all its workers join. Proof and
+    // subscription helpers share this ceiling without owning the advance.
+    cache_limit: AtomicUsize,
 }
 
 impl MemoryBudget {
+    pub(crate) fn set_cache_limit(&self, cap: usize) {
+        self.cache_limit.store(cap, Relaxed);
+    }
+
+    pub(crate) fn admit_cache(&self, bytes: usize) -> bool {
+        self.admit(bytes, self.cache_limit.load(Relaxed))
+    }
+
     pub fn bytes(&self) -> usize {
         self.retained_bytes.load(Relaxed)
     }

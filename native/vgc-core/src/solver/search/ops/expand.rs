@@ -68,6 +68,18 @@ fn run_transition(
     let mut step = step_battle_dist(&solver.ctx, &node.state, action1, action2, turn_scratch);
     super::super::forced_switch::resolve_forced_switches(&solver.ctx, &mut step, turn_scratch);
     if use_cache {
+        // Leave room for the cell itself before reserving a duplicate
+        // transition. Publication rechecks the final folded distribution.
+        let mut cache_cap = solver.limits.max_bytes;
+        if cache_cap != 0 {
+            let matrix = node.matrix.get()?.read().unwrap_or_else(|e| e.into_inner());
+            let publication = matrix.publication_bytes(i, j, &[i], &[j])
+                + step.outcomes.len() * size_of::<BoundedOutcome>();
+            cache_cap = cache_cap.saturating_sub(publication);
+            if cache_cap <= solver.memory.bytes() {
+                return Some(step);
+            }
+        }
         let key = if let Some(masked) = cached_masked {
             PpTemplateKey {
                 masked_state: masked.clone(),
@@ -77,15 +89,13 @@ fn run_transition(
         } else {
             PpTemplateKey::new(&solver.ctx, &node.state, action1, action2)
         };
-        if !solver.pp_cache.store_limited(
+        solver.pp_cache.store_limited(
             key,
             &node.state,
             &step,
             step.remaining_mass == 0.,
-            solver.limits.max_bytes,
-        ) {
-            solver.memory_limit_reached.store(true, Ordering::Relaxed);
-        }
+            cache_cap,
+        );
     }
     Some(step)
 }

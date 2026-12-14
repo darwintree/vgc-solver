@@ -33,6 +33,7 @@ const MAX_SIDE_ACTION_LIST: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AbiError {
+    InvalidValue(&'static str),
     BadMagic,
     UnsupportedVersion(u16),
     WrongPayloadKind {
@@ -58,6 +59,7 @@ pub enum AbiError {
 impl fmt::Display for AbiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidValue(field) => write!(f, "Invalid value for {field}"),
             Self::BadMagic => write!(f, "Invalid ABI magic (expected VGCN)"),
             Self::UnsupportedVersion(v) => {
                 write!(

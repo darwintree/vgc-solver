@@ -61,6 +61,15 @@ impl SharedSolver {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionSnapshot {
+    pub result: BoundedSolveResult,
+    pub root_converged: bool,
+    pub focus_satisfied: bool,
+    pub retained_bytes: usize,
+    pub advance_search_ms: f64,
+}
+
 /// Owns the graph between calls. Mutable access excludes overlapping advances.
 pub struct SolverSession {
     shared: Option<SharedSolver>,
@@ -68,6 +77,7 @@ pub struct SolverSession {
     prepare_ms: f64,
     search_ms: f64,
     last_stop: Option<String>,
+    last_focus: (FocusTarget, f64),
 }
 
 impl SolverSession {
@@ -90,6 +100,7 @@ impl SolverSession {
             prepare_ms: start.elapsed().as_secs_f64() * 1000.,
             search_ms: 0.,
             last_stop: None,
+            last_focus: (FocusTarget::Root, options.tolerance),
         }
     }
 
@@ -98,19 +109,59 @@ impl SolverSession {
     }
 
     /// Read the last published certificates without advancing the graph.
-    pub fn snapshot(&self) -> BoundedSolveResult {
-        self.shared()
-            .build_result(self.prepare_ms, self.search_ms, self.last_stop.clone())
+    pub fn snapshot(&self) -> SessionSnapshot {
+        let shared = self.shared();
+        let result = shared.build_result(self.prepare_ms, self.search_ms, self.last_stop.clone());
+        let (focus, tolerance) = self.last_focus;
+        let width = result.upper_bound - result.lower_bound;
+        let focus_width = match focus {
+            FocusTarget::Root => width,
+            _ => {
+                let root = shared.arena.get(shared.root_id);
+                let matrix = root.matrix.get().expect("validated focus").read().unwrap();
+                focus.width(&matrix, width)
+            }
+        };
+        SessionSnapshot {
+            root_converged: result.converged,
+            focus_satisfied: focus_width <= tolerance,
+            retained_bytes: result.stats.retained_bytes,
+            advance_search_ms: 0.,
+            result,
+        }
     }
 
-    /// Run a fresh worker scope, then return the cumulative root result.
-    pub fn advance(&mut self, limits: AdvanceOptions) -> BoundedSolveResult {
+    /// Reject invalid requests before changing the last published advance.
+    pub fn advance(&mut self, limits: AdvanceOptions) -> Result<SessionSnapshot, &'static str> {
+        if limits
+            .focus_tolerance
+            .is_some_and(|t| !t.is_finite() || t < 0.)
+        {
+            return Err("focus tolerance must be finite and nonnegative");
+        }
+        let shared = self.shared.as_ref().ok_or("session closed")?;
+        let root = shared.arena.get(shared.root_id);
+        limits.focus.validate(
+            root.actions1.get().map_or(0, Vec::len),
+            root.actions2.get().map_or(0, Vec::len),
+        )?;
         let start = Instant::now();
-        let run = Advance::new(self.shared.as_ref().expect("session closed"), limits);
+        let run = Advance::new(shared, limits);
         run.run(&mut self.pending, |_| {});
         self.last_stop = run.stop_reason();
-        self.search_ms += start.elapsed().as_secs_f64() * 1000.;
-        self.snapshot()
+        self.last_focus = (limits.focus, run.tolerance());
+        let advance_search_ms = start.elapsed().as_secs_f64() * 1000.;
+        self.search_ms += advance_search_ms;
+        Ok(SessionSnapshot {
+            advance_search_ms,
+            ..self.snapshot()
+        })
+    }
+
+    /// Environment teardown must not launch background work.
+    pub fn close_sync(&mut self) {
+        self.pending = Vec::new();
+        self.shared = None;
     }
 
     /// Retire the graph once. No graph access is valid after closing.

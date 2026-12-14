@@ -117,7 +117,12 @@ fn update(solver: &SharedSolver, scratch: &mut BackupScratch, edit: impl Fn(&mut
     for node in [reference, child] {
         edit(&mut node.matrix.get().unwrap().write().unwrap());
         node.mark_dirty();
-        refresh_node(solver, node.id, scratch, false);
+        refresh_node(
+            &Advance::new(solver, Default::default()),
+            node.id,
+            scratch,
+            false,
+        );
     }
     let a = reference.matrix.get().unwrap().read().unwrap();
     let b = child.matrix.get().unwrap().read().unwrap();

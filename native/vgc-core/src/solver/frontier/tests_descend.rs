@@ -25,7 +25,7 @@ fn state(tag: u16) -> PersistentState {
     st
 }
 
-fn node_with_matrix(arena: &ChunkedArena, m: usize, n: usize, tag: u16) -> NodeId {
+pub(super) fn node_with_matrix(arena: &ChunkedArena, m: usize, n: usize, tag: u16) -> NodeId {
     let id = arena.alloc(state(tag), None).expect("alloc");
     let node = arena.get(id);
     let _ = node
@@ -109,6 +109,7 @@ fn small_pure_descendant_under_mixed_auto_root_uses_security_with_root_direction
     }
 
     let cfg = FrontierConfig {
+        focus: FocusTarget::Root,
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
         min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
@@ -191,6 +192,7 @@ fn joint_split_emits_directional_target_for_one_sided_survive_self_box() {
     }
 
     let cfg = FrontierConfig {
+        focus: FocusTarget::Root,
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
         min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
@@ -296,7 +298,7 @@ fn find_any_frontier_descends_unresolved_box_corner_before_splitting() {
     }
     let mut path = Vec::new();
     assert_eq!(
-        descend::find_any_frontier(&arena, root, FrontierConfig::default().min_gap, &mut path),
+        scan_with_path(&arena, root, &FrontierConfig::default(), &mut path),
         Some(FrontierAction::Initialize { node: corner })
     );
 }

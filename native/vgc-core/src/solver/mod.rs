@@ -11,7 +11,7 @@ pub mod memory_report;
 pub mod pp_domain;
 mod prior;
 pub mod protect;
-mod reclaim;
+pub(crate) mod reclaim;
 pub mod search;
 pub mod signatures;
 pub mod worker;

@@ -26,9 +26,10 @@ pub fn run_parallel_search(solver: &Advance, root_id: NodeId, pending: &mut Back
     let workers = solver.options.threads.clamp(1, 64);
 
     if workers <= 1
-        || solver.root_bound().width() <= solver.tolerance()
+        || solver.focus_satisfied.load(Ordering::Acquire)
         || solver.timed_out()
-        || root_cell_count(solver, root_id) <= 1
+        || (solver.limits.focus == crate::solver::frontier::FocusTarget::Root
+            && root_cell_count(solver, root_id) <= 1)
     {
         return false;
     }
@@ -122,7 +123,7 @@ fn worker_loop(
                 }
                 continue;
             }
-            scan_with_path(&solver.arena, root_id, config.min_gap, &mut path)
+            scan_with_path(&solver.arena, root_id, &config, &mut path)
         };
 
         let Some(action) = action else {
@@ -309,12 +310,7 @@ fn wait_for_work(
         return false;
     }
     // This check does not execute an action. Avoid charging any proof or probe.
-    let action = scan_with_path(
-        &solver.arena,
-        root_id,
-        crate::solver::frontier::min_gap(solver.tolerance()),
-        path,
-    );
+    let action = scan_with_path(&solver.arena, root_id, &frontier_config(solver), path);
     if action.is_some() {
         active_workers.fetch_add(1, Ordering::AcqRel);
         return true;
@@ -324,7 +320,7 @@ fn wait_for_work(
         active_workers.fetch_add(1, Ordering::AcqRel);
         return true;
     }
-    if solver.root_bound().width() <= solver.tolerance() {
+    if solver.focus_satisfied.load(Ordering::Acquire) {
         solver.done.store(true, Ordering::Release);
         return false;
     }

@@ -205,45 +205,68 @@ impl PpTemplateCache {
     ) -> bool {
         let hash = Self::hash_parts(&key.masked_state, &key.p1, &key.p2);
         let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
-        if !complete {
-            let map = shard.read().unwrap_or_else(|e| e.into_inner());
-            if map
-                .get(hash, &key)
-                .is_some_and(|existing| existing.complete)
-            {
+        // The uncapped fast path clones the transition outside the shard lock.
+        let entries = if cap == 0 {
+            let Some(entries) = build_entries(in_state, result) else {
                 return true;
-            }
-        }
-        let Some(entries) = build_entries(in_state, result) else {
-            return true;
+            };
+            Some(entries)
+        } else {
+            None
         };
         let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = map.get(hash, &key) {
-            if existing.complete && !complete {
-                return true;
-            }
+        if !complete
+            && map
+                .get(hash, &key)
+                .is_some_and(|existing| existing.complete)
+        {
+            return true;
         }
         if map.len() >= Self::PER_SHARD_LIMIT {
             self.clear_shard(&mut map);
         }
+        let before = map.storage_at(hash);
+        let existing = map.get(hash, &key);
+        let old = existing.map_or(0, |v| Self::entry_bytes(&key, v));
+        // Reserve both the map and the cloned transition before building it.
+        // A cache miss must not prevent publication of the actual transition.
+        let credit = if cap == 0 {
+            0
+        } else {
+            use crate::solver::memory_report::{spill, state_bytes};
+            let table = if existing.is_some() {
+                0
+            } else {
+                map.insertion_growth(hash)
+            };
+            let bytes = state_bytes(&key.masked_state)
+                + spill(&key.p1)
+                + spill(&key.p2)
+                + result
+                    .outcomes
+                    .iter()
+                    .map(|o| size_of::<PpTemplateOutcome>() + state_bytes(&o.state))
+                    .sum::<usize>();
+            let credit = (table + bytes).saturating_sub(old);
+            if !self.memory.admit(credit, cap) {
+                return false;
+            }
+            credit
+        };
+        let Some(entries) = entries.or_else(|| build_entries(in_state, result)) else {
+            self.memory.resize(credit, 0);
+            return true;
+        };
         let entry = PpTemplateEntry {
             entries,
             remaining_mass: result.remaining_mass,
             complete,
             obs: result.obs,
         };
-        let before = map.storage_at(hash);
-        let old = map
-            .get(hash, &key)
-            .map_or(0, |v| Self::entry_bytes(&key, v));
         let bytes = Self::entry_bytes(&key, &entry);
-        let growth = bytes.saturating_sub(old);
-        if !self.memory.admit(growth, cap) {
-            return false;
-        }
         map.insert(hash, key, entry);
         self.memory
-            .resize(before + old + growth, map.storage_at(hash) + bytes);
+            .resize(before + old + credit, map.storage_at(hash) + bytes);
         true
     }
 

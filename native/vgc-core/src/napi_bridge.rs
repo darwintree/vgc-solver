@@ -3,6 +3,9 @@
 
 #![allow(non_camel_case_types)]
 
+mod handles;
+mod session;
+
 use std::ffi::{c_char, c_void, CString};
 use std::panic::AssertUnwindSafe;
 use std::ptr;
@@ -40,14 +43,7 @@ extern "C" {
         data: *mut *mut c_void,
     ) -> napi_status;
 
-    fn napi_is_buffer(env: napi_env, value: napi_value, result: *mut bool) -> napi_status;
-    fn napi_get_buffer_info(
-        env: napi_env,
-        value: napi_value,
-        data: *mut *mut c_void,
-        length: *mut usize,
-    ) -> napi_status;
-
+    fn napi_is_arraybuffer(env: napi_env, value: napi_value, result: *mut bool) -> napi_status;
     fn napi_is_typedarray(env: napi_env, value: napi_value, result: *mut bool) -> napi_status;
     fn napi_get_typedarray_info(
         env: napi_env,
@@ -124,22 +120,8 @@ unsafe fn throw_type_error(env: napi_env, msg: &str) -> napi_value {
 }
 
 unsafe fn extract_u8_slice<'a>(env: napi_env, val: napi_value) -> Result<&'a [u8], &'static str> {
-    let mut is_buf = false;
-    if napi_is_buffer(env, val, &mut is_buf) == NAPI_OK && is_buf {
-        let mut data: *mut c_void = ptr::null_mut();
-        let mut len: usize = 0;
-        if napi_get_buffer_info(env, val, &mut data, &mut len) != NAPI_OK {
-            return Err("Failed to read Buffer info");
-        }
-        if len == 0 {
-            return Ok(&[]);
-        }
-        if data.is_null() {
-            return Err("Buffer data pointer is null");
-        }
-        return Ok(std::slice::from_raw_parts(data as *const u8, len));
-    }
-
+    // Buffers are Uint8Arrays too. A shared backing store can be written by
+    // another isolate even during this synchronous callback.
     let mut is_ta = false;
     if napi_is_typedarray(env, val, &mut is_ta) == NAPI_OK && is_ta {
         let mut ta_type: napi_typedarray_type = 0;
@@ -161,6 +143,10 @@ unsafe fn extract_u8_slice<'a>(env: napi_env, val: napi_value) -> Result<&'a [u8
         }
         if ta_type != NAPI_UINT8_ARRAY {
             return Err("Expected Uint8Array or Buffer");
+        }
+        let mut is_ab = false;
+        if napi_is_arraybuffer(env, ab, &mut is_ab) != NAPI_OK || !is_ab {
+            return Err("SharedArrayBuffer backing is not supported");
         }
         if len == 0 {
             return Ok(&[]);
@@ -884,6 +870,9 @@ pub unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_va
             js_solve_bounded_native,
         ) {
             return throw_error(env, "Failed to export solveBoundedNative");
+        }
+        if !std::panic::catch_unwind(|| session::register(env, exports)).unwrap_or(false) {
+            return throw_error(env, "Failed to register native sessions");
         }
         exports
     }

@@ -35,6 +35,30 @@ Rust 返回 P1 的下界矩阵策略和 P2 的上界矩阵策略。缺少解时�
 - 对 P1，设对方策略为 `y`，`q = U y`，`B = max(q)`，下界为 `l`。均衡权重 `w` 满足 `l ≤ w q[i] + (1 − w) B`，因此在 `q[i] < B` 时有 `w ≤ (B − l) / (B − q[i])`。P2 在负转置博弈中使用同一推导。无有效对方策略时，权重上界保留为 1，严格支配单独报告。
 - `p1Actions[i].excludedP2Responses` 只在 P1 选择行 `i` 时排除对应的 P2 回应，列侧对称。`pairIntervals[i][j]` 保留每个行动对的 P1 效用区间。根区间仍为 `[-1, 1]` 时也可读取这两类信息。
 
+## Rust 持久会话与根行动聚焦
+
+[createNativeSession](../../src/native/session.ts) 在创建时固定局面、行动标签与下标。多次 `advance()` 复用搜索图和累计统计。下标从零开始，按快照中的策略数组顺序指定。
+
+```ts
+import {createNativeSession} from '../../src/native';
+
+const session = createNativeSession(battle, {threads: 8, tolerance: 0.02});
+try {
+  const root = session.advance({maxSearchMs: 100});
+  const pair = session.advance({
+    focus: {kind: 'pair', row: 0, col: 0}, focusTolerance: 0.005,
+    maxSearchMs: 100, maxBytes: 256 * 1024 * 1024,
+  });
+  const analysis = session.analyze(0.04);
+} finally {
+  session.close();
+}
+```
+
+`focus` 默认为 `{kind: 'root'}`。也可用 `{kind: 'row', row: i}` 收窄 P1 纯行安全区间、`{kind: 'col', col: j}` 收窄 P2 纯列安全区间，或用 `pair` 收窄单格。根收敛后仍可继续聚焦。每次调用的 `focusTolerance` 默认取会话容差，可单独调小。`rootConverged` 与 `converged` 表示根达到会话容差，`focusSatisfied` 表示本次目标达标，`exact` 仍要求完整证书。根收敛时仍可能因时间或内存限制停止。
+
+`maxSearchMs` 限制本次搜索时间，`maxNodes` 和 `maxBytes` 分别限制累计节点数和保留存储的分配。时间和字节上限设为零时不限。`stats.retainedBytes` 是搜索图等保留分配的记账值，不等于进程 RSS。遇到 `memory_limit` 可提高预算续跑。`snapshot()` 与 `analyze()` 不推进搜索，保留最近的聚焦状态与停止原因。快照的 `stats.advanceSearchMs` 为零，`stats.searchMs` 为累计值。
+
 ## 一个区间传播例子
 
 假设一个 1×1 行动有概率 `0.75` 直接胜利，概率 `0.25` 进入未知状态 `X`。开始时：

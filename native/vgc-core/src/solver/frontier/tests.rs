@@ -21,6 +21,7 @@ fn state(tag: u16) -> PersistentState {
 
 fn config(policy: SelectionPolicy, virtual_loss: bool, worker_id: usize) -> FrontierConfig {
     FrontierConfig {
+        focus: FocusTarget::Root,
         max_nodes: usize::MAX,
         scheduler_width: DEFAULT_SCHEDULER_WIDTH,
         min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),

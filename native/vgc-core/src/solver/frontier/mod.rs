@@ -7,6 +7,9 @@
 //! before moving to the next node, so no two matrix locks are ever nested.
 
 mod descend;
+mod fallback;
+mod focus;
+pub use focus::FocusTarget;
 pub mod joint;
 mod policy;
 mod scan;
@@ -16,6 +19,8 @@ pub mod security;
 mod tests;
 #[cfg(test)]
 mod tests_descend;
+#[cfg(test)]
+mod tests_focus;
 
 use crate::solver::arena::{CellGroupId, ChunkedArena, NodeId};
 use crate::solver::child::ChildSelectScratch;
@@ -44,6 +49,7 @@ pub(crate) fn min_gap(tolerance: f64) -> f64 {
 /// Static configuration for one frontier pass.
 #[derive(Debug, Clone, Copy)]
 pub struct FrontierConfig {
+    pub focus: FocusTarget,
     pub max_nodes: usize,
     pub scheduler_width: f64,
     pub min_gap: f64,
@@ -56,6 +62,7 @@ pub struct FrontierConfig {
 impl Default for FrontierConfig {
     fn default() -> Self {
         Self {
+            focus: FocusTarget::Root,
             max_nodes: usize::MAX,
             scheduler_width: DEFAULT_SCHEDULER_WIDTH,
             min_gap: min_gap(DEFAULT_SCHEDULER_WIDTH),
@@ -108,6 +115,7 @@ pub enum FrontierAction {
 pub struct FrontierScratch {
     pub child_scratch: ChildSelectScratch,
     /// Monotone turn counter mirroring `host.proofTurn`.
+    pub focus_turn: u32,
     pub proof_turn: u32,
     pub auto_joint: bool,
     pub auto_joint_root_width: f64,
@@ -162,6 +170,7 @@ pub fn select_frontier_with_path(
 ) -> Option<FrontierAction> {
     let action = traverse(arena, root_id, config, scratch, path_out);
     if action.is_none()
+        && config.focus == FocusTarget::Root
         && config.selection_policy != SelectionPolicy::Joint
         && !(config.selection_policy == SelectionPolicy::Auto && scratch.auto_joint)
     {
@@ -236,7 +245,7 @@ pub fn find_any_frontier(
     config: &FrontierConfig,
     _scratch: &mut FrontierScratch,
 ) -> Option<FrontierAction> {
-    descend::find_any_frontier(arena, root_id, config.min_gap, &mut Vec::new())
+    fallback::find_any_frontier(arena, root_id, config, &mut Vec::new())
 }
 
-pub(crate) use descend::find_any_frontier as scan_with_path;
+pub(crate) use fallback::find_any_frontier as scan_with_path;
