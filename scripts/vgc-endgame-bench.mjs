@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
 
 const require = createRequire(import.meta.url);
 const {Teams, toID} = require('@pkmn/sim');
@@ -67,7 +68,7 @@ function findSetBySpecies(team, speciesName) {
  * forfeit (unless allowed), has >3 alive Pokemon on either side, or has
  * unrevealed surviving Pokemon (incomplete information).
  */
-function extractEndgameFromReplay(replayPath, rem, includeForfeit = false) {
+export function extractEndgameFromReplay(replayPath, rem, includeForfeit = false) {
   const raw = JSON.parse(fs.readFileSync(replayPath, 'utf8'));
   const lines = String(raw.log || '').split('\n');
   if (!includeForfeit && lines.some(l => l.startsWith('|-message|') && l.includes('forfeited'))) {
@@ -464,6 +465,17 @@ function extractEndgameFromReplay(replayPath, rem, includeForfeit = false) {
   };
 }
 
+export function loadReplayCase(caseId) {
+  const match = /^(.+)_r([1-9]\d*)$/.exec(caseId);
+  if (!match) throw new Error(`Expected replay id_rN, got ${caseId}`);
+  const files = fs.readdirSync(REPLAY_DIR).filter(f =>
+    f === `${match[1]}.json` || f.endsWith(`-${match[1]}.json`));
+  if (files.length !== 1) throw new Error(`Expected one replay for ${caseId}, found ${files.length}`);
+  const result = extractEndgameFromReplay(path.join(REPLAY_DIR, files[0]), Number(match[2]));
+  if (!result) throw new Error(`Cannot reconstruct endgame for ${caseId}`);
+  return result;
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const files = fs.readdirSync(REPLAY_DIR).filter(f => f.endsWith('.json')).sort();
@@ -647,4 +659,4 @@ function main() {
   }
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

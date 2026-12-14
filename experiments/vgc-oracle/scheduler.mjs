@@ -1,0 +1,315 @@
+import {verifyWeights} from '../../dist/src/analysis/certificate-math.js';
+
+export const defaultTargets = [0, -0.2, -0.4, -0.6, -0.8, -0.96];
+
+function ranked(indices, score) {
+  return indices.map(index => ({index, score: score(index)}))
+    .sort((a, b) => b.score - a.score).map(entry => entry.index);
+}
+
+export class Scheduler {
+  constructor(ledger, options) {
+    this.game = ledger;
+    this.options = options;
+    this.targets = options.targets ?? defaultTargets;
+    this.targetIndex = 0;
+    this.support = ledger.cols.filter(j => ledger.y[j] > 0);
+    this.attempts = ledger.L.map(row => row.map(() => 0));
+    this.cost = ledger.cols.map(() => 0);
+    this.gain = ledger.cols.map(() => 0);
+    this.visits = ledger.cols.map(() => 0);
+    this.searchMs = this.lowerMs = this.cursor = this.turn = 0;
+    this.discovery = this.probes();
+  }
+
+  get target() { return this.targets[this.targetIndex]; }
+
+  observe(task, {reductions}, elapsedMs) {
+    this.searchMs += elapsedMs;
+    if (task.stage === 'lower') this.lowerMs += elapsedMs;
+    const {row, col, kind} = task.focus;
+    if (kind === 'pair') this.attempts[row][col]++;
+    // Charge incidental gains their fraction of a shared probe's cost.
+    const total = reductions.reduce((a, b) => a + b, 0);
+    for (const j of this.game.cols) {
+      this.gain[j] += reductions[j];
+      const share = total ? reductions[j] / total : 0;
+      this.cost[j] += elapsedMs * (col === undefined ? share : (share + Number(j === col)) / 2);
+    }
+  }
+
+  pair(row, col, stage, threshold = null) {
+    const multiplier = [1, 2, 5, 10, 20][Math.min(4, this.attempts[row][col])];
+    return {focus: {kind: 'pair', row, col}, ms: this.options.sliceMs * multiplier, stage, threshold};
+  }
+
+  // Both controls traverse the same column-major queue. Only retention differs.
+  nextControl() {
+    const {rows, cols, L, U} = this.game;
+    const count = rows.length * cols.length;
+    for (let k = 0; k < count; k++) {
+      const index = this.cursor++ % count;
+      const i = index % rows.length, j = Math.floor(index / rows.length);
+      if (L[i][j] < U[i][j]) return this.pair(i, j, 'column');
+    }
+    return null;
+  }
+
+  topRows() {
+    const {rows, L, U, x} = this.game;
+    return ranked(rows, i => x[i] + Math.min(...L[i]) + Math.min(...U[i]) +
+      L[i].reduce((a, b) => a + b, 0) / L[i].length);
+  }
+
+  // Rank marginal coverage against the *same* incumbent mixture. A counter
+  // must also be able to challenge x, the restricted lower game's escape.
+  rankColumns(columns, rows, x) {
+    const {L, U, cols} = this.game;
+    const candidates = cols.filter(j => !columns.includes(j));
+    const rates = this.gain.map((gain, j) => gain / (1 + this.cost[j]));
+    const fastest = Math.max(...rates, 1e-12);
+    return ranked(candidates, j => {
+      let coverage = 0, complement = 0, againstX = 0, floor = 0;
+      for (const {i, qU, deficit} of rows) {
+        coverage += Math.min(deficit, Math.max(0, qU - U[i][j]));
+        const best = columns.reduce((v, k) => Math.min(v, U[i][k]), 1);
+        complement += Math.max(0, best - U[i][j]);
+        if (x) {
+          againstX += x[i] * U[i][j];
+          floor += x[i] * L[i][j];
+        }
+      }
+      const counter = x ? -againstX - (floor > this.target ? 5 : 0) : 0;
+      return rates[j] / fastest + (coverage + complement) / rows.length +
+        counter - 0.25 * this.visits[j] - this.cost[j] / (this.searchMs + 1);
+    });
+  }
+
+  *probes() {
+    const {supportRows, supportCols} = this.options;
+    const {game} = this;
+    yield {kind: 'root'};
+    let remaining = Math.min(3, supportRows);
+    let rows = game.weightedRows(game.y, this.target);
+    for (const row of this.topRows()) {
+      if (!game.U[row].some((v, j) => v > game.L[row][j])) continue;
+      if (!rows[row].deficit) continue;
+      yield {kind: 'row', row};
+      rows = game.weightedRows(game.y, this.target);
+      if (--remaining === 0) break;
+    }
+    remaining = 2 * supportCols;
+    for (const col of this.rankColumns([], rows)) {
+      if (!game.L.some((r, i) => r[col] < game.U[i][col])) continue;
+      yield {kind: 'col', col};
+      if (--remaining === 0) break;
+    }
+  }
+
+  probe() {
+    const {sliceMs} = this.options;
+    const {value: focus} = this.discovery.next();
+    if (!focus) return null;
+    return {focus, stage: 'discovery', ms: focus.kind === 'root' ? sliceMs : Math.ceil(sliceMs / 4)};
+  }
+
+  diagnose(columns) {
+    const {game} = this;
+    if (!columns) {
+      this.includeIncumbent();
+      columns = this.support;
+    }
+    if (!columns.length) columns = game.cols.filter(j => game.y[j] > 0);
+    const result = game.restricted(columns, this.target);
+    game.verify({y: result.y});
+    return {...result, columns: [...columns], rows: game.weightedRows(result.y, this.target)};
+  }
+
+  includeIncumbent() {
+    for (const j of this.game.cols) {
+      if (this.game.y[j] > 0 && !this.support.includes(j)) this.support.push(j);
+    }
+  }
+
+  // supportCols controls the initial growth rate. Keep every discovered counter.
+  expand(diagnostic) {
+    const x = diagnostic?.status === 'infeasible' ? diagnostic.x : null;
+    const rows = diagnostic?.rows ?? this.game.rows.map(i => ({i, qU: 1, deficit: 1 - this.target}));
+    const [col] = this.rankColumns(this.support, rows, x);
+    if (col === undefined) return false;
+    this.support.push(col);
+    this.visits[col]++;
+    return true;
+  }
+
+  nextLower() {
+    const {game} = this;
+    const rows = this.topRows().slice(0, this.options.supportRows);
+    const {x, floors} = game.lowerSupport(rows);
+    game.verify({x});
+    let best = null;
+    for (const j of game.cols) {
+      for (const i of rows) {
+        const width = game.U[i][j] - game.L[i][j];
+        if (!width) continue;
+        const score = (1 + x[i]) * (2 - floors[j]) * width / (1 + this.attempts[i][j]);
+        if (!best || score > best.score) best = {i, j, score};
+      }
+    }
+    return best && this.pair(best.i, best.j, 'lower');
+  }
+
+  // Even when the support is viable, the U-optimal mixture can be
+  // refuted by one row of L. Try the lower game's mixture before probing.
+  viableCandidate(diagnostic) {
+    const viable = rows => rows.every(row => row.qL <= this.target);
+    if (diagnostic.status === 'infeasible') return null;
+    if (viable(diagnostic.rows)) return diagnostic;
+    const y = diagnostic.probeY;
+    const rows = this.game.weightedRows(y, this.target);
+    if (!viable(rows)) return null;
+    this.game.verify({y});
+    return {y, rows};
+  }
+
+  nextUpper(diagnostic) {
+    const {L, U} = this.game;
+    const candidate = this.viableCandidate(diagnostic);
+    if (!candidate) return null;
+    const {rows, y} = candidate;
+    let best = null;
+    for (const {i, deficit, thresholds} of rows) {
+      if (!deficit) continue;
+      for (const j of this.support) {
+        const impact = y[j] * (U[i][j] - L[i][j]);
+        if (!impact) continue;
+        const attainable = thresholds[j] !== null && thresholds[j] >= L[i][j];
+        const score = (attainable ? 2 : 1) * Math.min(impact, deficit) / (1 + this.attempts[i][j]) ** 2;
+        if (!best || score > best.score) best = {i, j, score, threshold: attainable ? thresholds[j] : null};
+      }
+    }
+    return best && {...this.pair(best.i, best.j, 'upper', best.threshold), y, target: this.target};
+  }
+
+  next() {
+    const {game, options} = this;
+    if (options.mode === 'baseline') return {focus: {kind: 'root'}, stage: 'baseline', ms: options.sliceMs};
+    if (options.mode !== 'adaptive') return this.nextControl();
+    const probe = this.probe();
+    if (probe) return probe;
+    if (options.side === 'both' && this.lowerMs < this.searchMs * options.lowerShare) {
+      const lower = this.nextLower();
+      if (lower) return lower;
+    }
+    // Re-solve after each support change.
+    for (let scan = 0; scan <= game.cols.length; scan++) {
+      const d = this.diagnose();
+      if (game.certifiedUpper <= this.target) {
+        if (this.targetIndex + 1 === this.targets.length) {
+          return options.side === 'both' ? this.nextLower() : null;
+        }
+        this.targetIndex++;
+        scan--;
+        continue;
+      }
+
+      const escape = d.status === 'infeasible';
+      const grow = this.support.length < options.supportCols;
+      const task = this.nextUpper(d);
+      const explore = escape || !task || ++this.turn % (grow ? 2 : 8) === 0;
+      if (explore && this.expand(d)) {
+        const col = this.support.at(-1);
+        const expanded = this.diagnose();
+        if (expanded.status === 'achieved') continue;
+        const after = this.viableCandidate(expanded);
+        if (!after) continue;
+        // Ties in U can give an untested column zero LP weight. Explicitly
+        // probe it on the old escape mixture or the largest remaining deficits.
+        const open = after.rows.filter(({i, deficit}) => deficit && game.L[i][col] < game.U[i][col]);
+        const [row] = ranked(open.map(r => r.i), i =>
+          ((escape ? d.x[i] : 0) + after.rows[i].deficit) / (1 + this.attempts[i][col]) ** 2);
+        if (row !== undefined) {
+          const threshold = after.rows[row].thresholds[col];
+          const goal = threshold !== null && threshold >= game.L[row][col] ? threshold : null;
+          return {...this.pair(row, col, 'counter', goal),
+            y: after.y, target: this.target};
+        }
+        continue;
+      }
+      if (task) return task;
+      break;
+    }
+    return options.side === 'both' ? this.nextLower() : null;
+  }
+}
+
+// The same residual calculation applies to a row, a column or a chance
+// partition. These are scheduling hints. Only the full scan certifies a goal.
+export function residualTargets(side, target, endpoint, terms) {
+  const sign = side === 'upper' ? 1 : -1;
+  const deficit = sign * (endpoint - target);
+  if (deficit <= 0) return [];
+  const open = terms.filter(t => t.weight > 0 && t.lower < t.upper).map(t => ({
+    ...t, capacity: t.weight * (t.upper - t.lower),
+  })).sort((a, b) => b.capacity - a.capacity);
+  const total = open.reduce((sum, t) => sum + t.capacity, 0);
+  return open.map(t => {
+    const start = sign === 1 ? t.upper : t.lower;
+    // start - (endpoint - target)/weight = (target - others)/weight.
+    // If this child cannot cover the deficit, share it by available capacity.
+    const change = deficit <= t.capacity ? deficit / t.weight :
+      (t.upper - t.lower) * Math.min(1, deficit / total);
+    const threshold = Math.max(t.lower, Math.min(t.upper, start - sign * change));
+    return {...t, threshold, deficit};
+  });
+}
+
+// A restricted candidate may direct work, but every opponent reply is scanned.
+// The full-matrix solve after each update can also introduce new support.
+export function campaignTasks(game, side, target, attempts, seeds = []) {
+  const upper = side === 'upper';
+  const own = upper ? game.cols : game.rows, replies = upper ? game.rows : game.cols;
+  const witness = upper ? game.y : game.x;
+  const seen = (i, j) => attempts[i + ',' + j] ?? 0;
+  const visits = Object.values(attempts).reduce((a, b) => a + b, 0);
+  const pair = (k, r) => upper ? [r, k] : [k, r];
+  function tasks(weights) {
+    const mix = verifyWeights(weights, own.length);
+    const mass = weights.reduce((a, b) => a + b, 0);
+    const candidates = [];
+    for (const reply of replies) {
+      const terms = own.map(k => {
+        const [row, col] = pair(k, reply);
+        return {row, col, weight: weights[k] / mass, lower: game.L[row][col], upper: game.U[row][col]};
+      });
+      const optimistic = mix.expectation(terms.map(t => upper ? t.lower : t.upper), !upper);
+      // One blocking reply can refute this candidate, never the entire game.
+      if (upper ? optimistic > target : optimistic < target) return [];
+      const endpoint = mix.expectation(terms.map(t => upper ? t.upper : t.lower), upper);
+      for (const t of residualTargets(side, target, endpoint, terms)) {
+        const score = Math.min(t.capacity, t.deficit) / (1 + seen(t.row, t.col));
+        candidates.push({...t, score});
+      }
+    }
+    return candidates.sort((a, b) => b.score - a.score);
+  }
+  const active = tasks(witness);
+  const useIncumbent = upper || (game.certifiedLower > -1 && (visits > 0 || !seeds.length));
+  if (active.length && visits % 4 !== 3 && useIncumbent) return active;
+
+  const binding = upper ? ranked(own, j => -Math.max(...game.U.map(row => row[j]))) :
+    ranked(own, i => game.U[i].reduce((sum, u, j) => sum + u * game.y[j], 0));
+  const order = [...new Set([...seeds, ...binding])];
+  const support = new Set(own.filter(k => witness[k] > 0));
+  for (const k of order.slice(0, Math.max(1, seeds.length) + Math.floor(visits / 4))) support.add(k);
+  // Probe new actions even if degeneracy gives them zero LP weight.
+  const probes = [...support].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const first = Math.floor(visits / 4) % probes.length;
+  for (const k of [...probes.slice(first), ...probes.slice(0, first), ...order.filter(i => !support.has(i))]) {
+    const result = tasks(own.map(i => Number(i === k)));
+    if (result.length) return result;
+  }
+  // Every pure candidate can be refuted while a mixed witness remains viable.
+  if (active.length) return active;
+  return tasks(game.optimisticWitness(side));
+}

@@ -166,3 +166,17 @@ export function eventAverage(up: boolean, ...events: [number, number][]): number
   }
   return rounded(sum, total, up);
 }
+
+/** Unnormalized binary64 expectation, charging any missing mass as unknown.
+ * Unlike split weights, these probabilities are absolute, in units of 2^-1074. */
+export function rawTransitionBounds(outcomes: readonly {probability: number}[], intervals: readonly (readonly [number, number])[]) {
+  let missing = one, lower = 0n, upper = 0n;
+  for (const [i, {probability}] of outcomes.entries()) {
+    const mass = units(probability);
+    missing -= mass;
+    lower += mass * units(intervals[i][0]);
+    upper += mass * units(intervals[i][1]);
+  }
+  const reserve = missing > 0n ? missing * one : 0n;
+  return [rounded(lower - reserve, one, false), rounded(upper + reserve, one, true)] as const;
+}
