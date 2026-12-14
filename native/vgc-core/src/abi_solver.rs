@@ -194,6 +194,7 @@ fn write_stats(w: &mut BinaryWriter, s: &SnapshotStats) {
 
 fn read_stats(r: &mut BinaryReader) -> Result<SnapshotStats, AbiError> {
     Ok(SnapshotStats {
+        retained_bytes: 0, // Payload 6 omits session memory.
         nodes: r.read_u64()? as usize,
         expanded_states: r.read_u64()?,
         solved_states: r.read_u64()?,
@@ -301,6 +302,7 @@ mod tests {
 
     fn sample_stats() -> SnapshotStats {
         SnapshotStats {
+            retained_bytes: 0,
             nodes: 11,
             expanded_states: 12,
             solved_states: 13,

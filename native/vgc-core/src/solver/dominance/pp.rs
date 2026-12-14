@@ -128,18 +128,24 @@ impl PpShardStore {
         map.get(sig.group_hash, &sig.group_key).cloned()
     }
 
-    fn get_or_create_group(&self, sig: &PpSignature) -> Arc<RwLock<PpGroup>> {
+    fn get_or_create_group(&self, arena: &ChunkedArena, sig: &PpSignature) -> Arc<RwLock<PpGroup>> {
         if let Some(group) = self.get_group(sig) {
             return group;
         }
         let mut map = self.groups.write_hash(sig.group_hash);
-        map.get_or_insert_with(
-            sig.group_hash,
-            &sig.group_key,
-            || sig.group_key.clone(),
-            || Arc::new(RwLock::new(PpGroup::default())),
-        )
-        .clone()
+        if let Some(group) = map.get(sig.group_hash, &sig.group_key) {
+            return group.clone();
+        }
+        let key = sig.group_key.clone();
+        let group = Arc::new(RwLock::new(PpGroup::default()));
+        let before = map.storage_at(sig.group_hash);
+        let owned = crate::solver::memory_report::state_bytes(&key)
+            + crate::solver::memory_report::arc_bytes(&group);
+        map.insert(sig.group_hash, key, group.clone());
+        arena
+            .memory
+            .add(map.storage_at(sig.group_hash) - before + owned);
+        group
     }
 
     pub(crate) fn register(
@@ -150,7 +156,7 @@ impl PpShardStore {
     ) -> Option<BoundSnapshot> {
         let node = arena.get(id);
         let sig = signature(node)?;
-        let arc = self.get_or_create_group(sig);
+        let arc = self.get_or_create_group(arena, sig);
         if node.pp_group.set(arc.clone()).is_err() {
             return None;
         }
@@ -169,7 +175,12 @@ impl PpShardStore {
                         .retain(|&sub| arena.get(sub).bound.read().width() > self.tolerance);
                 }
                 if group.subscribers.len() < MAX_SUBSCRIBERS {
+                    let before = crate::solver::memory_report::vec_bytes(&group.subscribers);
                     group.subscribers.push(id);
+                    arena.memory.resize(
+                        before,
+                        crate::solver::memory_report::vec_bytes(&group.subscribers),
+                    );
                 }
             }
             group.best(&arena.domains, &sig.pp, (0, false, 0, false))
@@ -218,8 +229,14 @@ impl PpShardStore {
         }
         let pool = &arena.domains;
         let mut group = arc.write().unwrap_or_else(|e| e.into_inner());
+        let bytes = |g: &PpGroup| {
+            crate::solver::memory_report::vec_bytes(&g.lower_witnesses)
+                + crate::solver::memory_report::vec_bytes(&g.upper_witnesses)
+        };
+        let before = bytes(&group);
         let lo = lo.filter(|w| w.insert(&mut group.lower_witnesses, true, pool));
         let hi = hi.filter(|w| w.insert(&mut group.upper_witnesses, false, pool));
+        arena.memory.resize(before, bytes(&group));
         if lo.is_none() && hi.is_none() {
             return touched;
         }

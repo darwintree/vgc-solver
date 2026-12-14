@@ -168,48 +168,6 @@ pub(super) fn extend_min(dst: &mut [i16], src: &[i16]) {
 }
 
 impl JointShardStore {
-    pub(crate) fn heap_bytes(
-        &self,
-        counts: &mut crate::solver::memory_report::MemoryCounts,
-    ) -> usize {
-        use crate::solver::memory_report::{spill, state_bytes, vec_bytes};
-        counts.joint_lazy_only_groups = self.lazy_groups.used();
-        let bytes = self.groups.heap_bytes(
-            |key| state_bytes(&key.state),
-            |group| {
-                counts.joint_groups += 1;
-                let view = &group.view;
-                let mut bytes = spill(&view.sides) + spill(&view.bits) + spill(&view.modes);
-                {
-                    let w = group.witnesses.read().unwrap_or_else(|e| e.into_inner());
-                    for list in [&w.lower, &w.upper] {
-                        bytes +=
-                            vec_bytes(list) + list.iter().map(|x| spill(&x.vec)).sum::<usize>();
-                    }
-                }
-                bytes += group
-                    .active
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .heap_bytes();
-                bytes += group
-                    .concrete
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .heap_bytes(&mut counts.joint_watchers);
-                for corners in [&group.lower_corners, &group.upper_corners] {
-                    bytes += corners
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .heap_bytes(&mut counts.joint_watchers);
-                }
-                bytes
-            },
-        );
-        debug_assert_eq!(counts.joint_watchers, self.lazy_watchers.used());
-        bytes
-    }
-
     #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::with_tolerance(0.0)
@@ -227,6 +185,13 @@ impl JointShardStore {
     }
 
     #[inline]
+    #[cfg(test)]
+    pub(crate) fn sweep(&self, arena: &ChunkedArena, sig: &JointMonoPpSignature) -> usize {
+        self.get_group(sig)
+            .unwrap()
+            .try_sweep_stale(arena, &self.lazy_watchers)
+    }
+
     fn get_group(&self, sig: &JointMonoPpSignature) -> Option<Arc<JointGroup>> {
         let map = self.groups.read_hash(sig.group_hash);
         map.get(sig.group_hash, &sig.group_key).cloned()
@@ -234,6 +199,7 @@ impl JointShardStore {
 
     fn get_or_create_group(
         &self,
+        arena: &ChunkedArena,
         sig: &JointMonoPpSignature,
         lazy: bool,
     ) -> Option<Arc<JointGroup>> {
@@ -249,7 +215,13 @@ impl JointShardStore {
                     return None;
                 }
                 let group = Arc::new(JointGroup::new(sig, lazy));
-                map.insert(sig.group_hash, sig.group_key.clone(), group.clone());
+                let key = sig.group_key.clone();
+                let before = map.storage_at(sig.group_hash);
+                let owned = accounting::initial_bytes(&key, &group);
+                map.insert(sig.group_hash, key, group.clone());
+                arena
+                    .memory
+                    .add(owned + map.storage_at(sig.group_hash) - before);
                 group
             }
         };
@@ -259,12 +231,16 @@ impl JointShardStore {
         Some(group)
     }
 
-    fn admit_watcher(&self, sig: &JointMonoPpSignature) -> Option<Arc<JointGroup>> {
+    fn admit_watcher(
+        &self,
+        arena: &ChunkedArena,
+        sig: &JointMonoPpSignature,
+    ) -> Option<Arc<JointGroup>> {
         if sig.sides.len() != sig.vec.len() || !self.lazy_watchers.reserve() {
             return None;
         }
         let group = self
-            .get_or_create_group(sig, true)
+            .get_or_create_group(arena, sig, true)
             .filter(|g| g.view.sides.len() == sig.vec.len() && g.watcher_count.reserve());
         if group.is_none() {
             self.lazy_watchers.release(1);
@@ -284,7 +260,7 @@ impl JointShardStore {
         if sig.vec.is_empty() {
             return None;
         }
-        let group = self.get_or_create_group(sig, false)?;
+        let group = self.get_or_create_group(arena, sig, false)?;
         if group.view.sides.len() != sig.vec.len() {
             return None;
         }
@@ -293,14 +269,17 @@ impl JointShardStore {
         if !is_root {
             let init_snap = node.bound.read();
             let mut active = group.active.lock().unwrap_or_else(|e| e.into_inner());
-            if !active.subscribe(
+            let before = active.retained();
+            let subscribed = active.subscribe(
                 arena,
                 node_id,
                 &sig.vec,
                 &sig.pp,
                 (init_snap.lower, init_snap.upper),
                 &group.active_meta,
-            ) {
+            );
+            arena.memory.resize(before, active.retained());
+            if !subscribed {
                 return None;
             }
         }
@@ -384,12 +363,12 @@ impl JointShardStore {
         if !alive {
             return false;
         }
-        let Some(group) = self.admit_watcher(sig).or_else(|| {
+        let Some(group) = self.admit_watcher(arena, sig).or_else(|| {
             let group = self.get_group(sig)?;
             if group.try_sweep_stale(arena, &self.lazy_watchers) == 0 {
                 return None;
             }
-            self.admit_watcher(sig)
+            self.admit_watcher(arena, sig)
         }) else {
             return false;
         };
@@ -414,21 +393,27 @@ impl JointShardStore {
         match kind {
             0 => {
                 let mut concrete = group.concrete.lock().unwrap_or_else(|e| e.into_inner());
+                let before = concrete.retained();
                 concrete.push(watcher, &group.concrete_meta);
+                arena.memory.resize(before, concrete.retained());
             }
             1 => {
                 let mut corners = group
                     .lower_corners
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
+                let before = corners.retained();
                 corners.push(watcher, &group.lower_corners_meta);
+                arena.memory.resize(before, corners.retained());
             }
             _ => {
                 let mut corners = group
                     .upper_corners
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
+                let before = corners.retained();
                 corners.push(watcher, &group.upper_corners_meta);
+                arena.memory.resize(before, corners.retained());
             }
         }
         true
@@ -525,6 +510,7 @@ impl JointShardStore {
 
         let (inserted_lower, inserted_upper) = {
             let mut witnesses = group.witnesses.write().unwrap_or_else(|e| e.into_inner());
+            let before = accounting::witness_bytes(&witnesses, sig.vec.spilled());
             let il = try_lower
                 && lower_cand.as_ref().is_some_and(|c| {
                     prop::insert(Side::Lower, &mut witnesses.lower, c, &group.view, delta)
@@ -533,6 +519,10 @@ impl JointShardStore {
                 && upper_cand.as_ref().is_some_and(|c| {
                     prop::insert(Side::Upper, &mut witnesses.upper, c, &group.view, delta)
                 });
+            arena.memory.resize(
+                before,
+                accounting::witness_bytes(&witnesses, sig.vec.spilled()),
+            );
             (il, iu)
         };
         if !inserted_lower && !inserted_upper {
@@ -621,3 +611,5 @@ impl JointShardStore {
         bounds.clamp();
     }
 }
+
+mod accounting;

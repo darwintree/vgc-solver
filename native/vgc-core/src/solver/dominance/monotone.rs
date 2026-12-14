@@ -124,18 +124,28 @@ impl MonotoneShardStore {
         map.get(sig.group_hash, &sig.group_key).cloned()
     }
 
-    fn get_or_create_group(&self, sig: &MonotoneSignature) -> Arc<RwLock<MonotoneGroup>> {
+    fn get_or_create_group(
+        &self,
+        arena: &ChunkedArena,
+        sig: &MonotoneSignature,
+    ) -> Arc<RwLock<MonotoneGroup>> {
         if let Some(group) = self.get_group(sig) {
             return group;
         }
         let mut map = self.groups.write_hash(sig.group_hash);
-        map.get_or_insert_with(
-            sig.group_hash,
-            &sig.group_key,
-            || sig.group_key.clone(),
-            || Arc::new(RwLock::new(MonotoneGroup::new(sig.kind))),
-        )
-        .clone()
+        if let Some(group) = map.get(sig.group_hash, &sig.group_key) {
+            return group.clone();
+        }
+        let key = sig.group_key.clone();
+        let group = Arc::new(RwLock::new(MonotoneGroup::new(sig.kind)));
+        let before = map.storage_at(sig.group_hash);
+        let owned = crate::solver::memory_report::state_bytes(&key)
+            + crate::solver::memory_report::arc_bytes(&group);
+        map.insert(sig.group_hash, key, group.clone());
+        arena
+            .memory
+            .add(map.storage_at(sig.group_hash) - before + owned);
+        group
     }
 
     /// Registers a node and pulls existing group bounds into it.
@@ -147,7 +157,7 @@ impl MonotoneShardStore {
     ) -> Option<BoundSnapshot> {
         let node = arena.get(node_id);
         let sig = signature(node)?;
-        let group_arc = self.get_or_create_group(sig);
+        let group_arc = self.get_or_create_group(arena, sig);
         let mut group = group_arc.write().unwrap_or_else(|e| e.into_inner());
         if group.kind != sig.kind {
             return None;
@@ -161,7 +171,12 @@ impl MonotoneShardStore {
         } else {
             pull_initial(arena, node_id, sig, &group)
         };
+        let before = crate::solver::memory_report::vec_bytes(&group.nodes);
         insert_node(node_id, sig, &mut group);
+        arena.memory.resize(
+            before,
+            crate::solver::memory_report::vec_bytes(&group.nodes),
+        );
         Some(snapshot)
     }
 
@@ -239,6 +254,23 @@ impl MonotoneShardStore {
         if group.kind != sig.kind {
             return Vec::new();
         }
+        let bytes = |g: &MonotoneGroup| {
+            use crate::solver::memory_report::{spill, vec_bytes};
+            let mut bytes = vec_bytes(&g.lower_frontier)
+                + vec_bytes(&g.upper_frontier)
+                + vec_bytes(&g.lower_frontier_nd)
+                + vec_bytes(&g.upper_frontier_nd);
+            if sig.vec.spilled() {
+                bytes += g
+                    .lower_frontier_nd
+                    .iter()
+                    .chain(&g.upper_frontier_nd)
+                    .map(|w| spill(&w.vec))
+                    .sum::<usize>();
+            }
+            bytes
+        };
+        let before = bytes(&group);
         let mut touched = Vec::new();
         match sig.kind {
             MonotoneKind::ND => prop::propagate_nd(
@@ -263,6 +295,7 @@ impl MonotoneShardStore {
             ),
             MonotoneKind::H1 | MonotoneKind::H2 => unreachable!(),
         }
+        arena.memory.resize(before, bytes(&group));
         touched
     }
 

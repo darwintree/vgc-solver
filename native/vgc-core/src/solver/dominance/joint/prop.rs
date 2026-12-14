@@ -221,6 +221,7 @@ pub(super) fn notify_group(
 ) {
     if group.active_meta.may_match(side, cand.val) {
         let mut active = group.active.lock().unwrap_or_else(|e| e.into_inner());
+        let before = active.retained();
         active.notify(
             side,
             arena,
@@ -232,10 +233,12 @@ pub(super) fn notify_group(
             out,
             touched,
         );
+        arena.memory.resize(before, active.retained());
     }
     let mut removed = 0usize;
     if group.concrete_meta.may_match(side, cand.val) {
         let mut concrete = group.concrete.lock().unwrap_or_else(|e| e.into_inner());
+        let before = concrete.retained();
         removed += concrete.notify(
             side,
             cand,
@@ -243,6 +246,7 @@ pub(super) fn notify_group(
             &group.concrete_meta,
             &mut out.lazy_wakes,
         );
+        arena.memory.resize(before, concrete.retained());
     }
     let (corners_lock, corners_meta) = if side == Side::Lower {
         (&group.lower_corners, &group.lower_corners_meta)
@@ -251,7 +255,9 @@ pub(super) fn notify_group(
     };
     if corners_meta.may_match(side, cand.val) {
         let mut corners = corners_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let before = corners.retained();
         removed += corners.notify(cand, &group.view, corners_meta, &mut out.lazy_wakes);
+        arena.memory.resize(before, corners.retained());
     }
     group.release_watchers(lazy_watchers, removed);
 }

@@ -15,9 +15,11 @@ use crate::solver::signatures::{
 };
 use crate::state::{fx_hash, shard_for_hash, PersistentState, PreHashedBucketMap, SideAction};
 
-use super::{CellConcurrency, NodeMatrix};
 use super::seqlock::{BoundSnapshot, SeqlockBound};
+use super::{CellConcurrency, NodeMatrix};
 use super::{CellGroupId, NodeId};
+use crate::solver::memory_budget::{AllocationStop, InternResult, MemoryBudget};
+use crate::solver::memory_report::state_bytes;
 
 /// One edge from a child node back to the parent that references it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,6 +85,7 @@ pub struct SearchNode {
     pub bound: SeqlockBound,
     dirty: AtomicBool,
     pub(crate) backup_active: AtomicBool,
+    memory: Option<Arc<MemoryBudget>>,
     pub parents: Mutex<ParentLinks>,
     pub dom_registered: AtomicBool,
     pub mono_sig: OnceLock<Option<MonotoneSignature>>,
@@ -129,6 +132,7 @@ impl SearchNode {
             bound,
             dirty: AtomicBool::new(terminal.is_none()),
             backup_active: AtomicBool::new(false),
+            memory: None,
             parents: Mutex::new(ParentLinks::new()),
             dom_registered: AtomicBool::new(false),
             mono_sig: OnceLock::new(),
@@ -175,7 +179,12 @@ impl SearchNode {
 
     pub fn link_parent(&self, parent: NodeId, group_id: CellGroupId) -> bool {
         let mut links = self.parents.lock().unwrap_or_else(|e| e.into_inner());
-        links.insert(ParentLink { parent, group_id })
+        let before = links.heap_bytes();
+        let inserted = links.insert(ParentLink { parent, group_id });
+        if let Some(memory) = &self.memory {
+            memory.resize(before, links.heap_bytes());
+        }
+        inserted
     }
 
     pub fn snapshot_parents(&self) -> SmallVec<[ParentLink; 4]> {
@@ -201,6 +210,7 @@ pub(crate) type ArenaChunk = Box<[OnceLock<SearchNode>]>;
 
 #[derive(Debug)]
 pub struct ChunkedArena {
+    pub(crate) memory: Arc<MemoryBudget>,
     pub domains: PpDomainInterner,
     pub(crate) linear_pp: bool,
     chunks: Box<[OnceLock<ArenaChunk>]>,
@@ -215,9 +225,11 @@ impl ChunkedArena {
     pub const MAX_NODES: usize = Self::CHUNK_SIZE * Self::MAX_CHUNKS;
 
     pub fn new() -> Self {
+        let domains = PpDomainInterner::default();
         let chunks = (0..Self::MAX_CHUNKS).map(|_| OnceLock::new()).collect();
         Self {
-            domains: Default::default(),
+            memory: domains.memory.clone(),
+            domains,
             linear_pp: true,
             chunks,
             len: AtomicU32::new(0),
@@ -226,7 +238,7 @@ impl ChunkedArena {
     }
 
     pub fn alloc(&self, state: PersistentState, terminal: Option<f64>) -> Option<NodeId> {
-        self.alloc_limited(state, terminal, Self::MAX_NODES)
+        self.alloc_limited(state, terminal, Self::MAX_NODES, 0).ok()
     }
 
     /// Allocates while enforcing a caller-supplied cap under the allocation lock.
@@ -235,26 +247,31 @@ impl ChunkedArena {
         state: PersistentState,
         terminal: Option<f64>,
         max_nodes: usize,
-    ) -> Option<NodeId> {
+        cap: usize,
+    ) -> InternResult<NodeId> {
         let _guard = self.alloc_lock.lock().unwrap_or_else(|e| e.into_inner());
         let slot = self.len.load(Ordering::Acquire) as usize;
         if slot >= Self::MAX_NODES || slot >= max_nodes {
-            return None;
+            return Err(AllocationStop::Nodes);
         }
         let chunk_idx = slot >> Self::CHUNK_SHIFT;
         let offset = slot & (Self::CHUNK_SIZE - 1);
+        let chunk_bytes = if offset == 0 {
+            Self::CHUNK_SIZE * size_of::<OnceLock<SearchNode>>()
+        } else {
+            0
+        };
+        if !self.memory.admit(chunk_bytes + state_bytes(&state), cap) {
+            return Err(AllocationStop::Memory);
+        }
         let chunk = self.chunks[chunk_idx]
             .get_or_init(|| (0..Self::CHUNK_SIZE).map(|_| OnceLock::new()).collect());
-        chunk[offset]
-            .set(SearchNode::with_linear_pp(
-                NodeId(slot as u32),
-                state,
-                terminal,
-                self.linear_pp,
-            ))
-            .ok()?;
+        let mut node =
+            SearchNode::with_linear_pp(NodeId(slot as u32), state, terminal, self.linear_pp);
+        node.memory = Some(self.memory.clone());
+        chunk[offset].set(node).expect("fresh arena slot");
         self.len.store(slot as u32 + 1, Ordering::Release);
-        Some(NodeId(slot as u32))
+        Ok(NodeId(slot as u32))
     }
 
     pub fn get(&self, id: NodeId) -> &SearchNode {
@@ -339,21 +356,42 @@ impl ShardedTT {
         arena: &ChunkedArena,
         max_nodes: usize,
     ) -> Option<(NodeId, bool)> {
+        self.intern_budgeted(state, terminal, arena, max_nodes, 0)
+            .ok()
+    }
+
+    pub(crate) fn intern_budgeted(
+        &self,
+        state: PersistentState,
+        terminal: Option<f64>,
+        arena: &ChunkedArena,
+        max_nodes: usize,
+        cap: usize,
+    ) -> InternResult<(NodeId, bool)> {
         let hash = fx_hash(&state);
         let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
         {
             let map = shard.read().unwrap_or_else(|e| e.into_inner());
             if let Some(&id) = map.get(hash, &state) {
-                return Some((id, false));
+                return Ok((id, false));
             }
         }
         let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
         if let Some(&id) = map.get(hash, &state) {
-            return Some((id, false));
+            return Ok((id, false));
         }
-        let id = arena.alloc_limited(state.clone(), terminal, max_nodes)?;
+        let memory = &arena.memory;
+        let bytes = state_bytes(&state);
+        if !memory.admit(bytes, cap) {
+            return Err(AllocationStop::Memory);
+        }
+        let id = arena
+            .alloc_limited(state.clone(), terminal, max_nodes, cap)
+            .inspect_err(|_| memory.resize(bytes, 0))?;
+        let before = map.storage_at(hash);
         map.insert(hash, state, id);
-        Some((id, true))
+        memory.resize(before, map.storage_at(hash));
+        Ok((id, true))
     }
 
     pub fn len(&self) -> usize {

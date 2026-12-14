@@ -26,6 +26,7 @@ const BUCKETS: usize = 1 << 15;
 /// is still constructing a numerically earlier entry.
 #[derive(Debug)]
 pub struct PpDomainInterner {
+    pub(crate) memory: std::sync::Arc<crate::solver::memory_budget::MemoryBudget>,
     shards: [Mutex<()>; 16],
     heads: Box<[AtomicU32]>,
     pages: Page<Page<Entry>>,
@@ -36,6 +37,7 @@ pub struct PpDomainInterner {
 impl Default for PpDomainInterner {
     fn default() -> Self {
         Self {
+            memory: Default::default(),
             shards: Default::default(),
             heads: (0..BUCKETS).map(|_| AtomicU32::new(0)).collect(),
             pages: page(1024),
@@ -98,11 +100,17 @@ impl PpDomainInterner {
             return Id::SOURCE_ONLY;
         };
         let n = n as usize;
-        self.chunk(n).get_or_init(|| page(4096))[n & 4095]
+        self.chunk(n).get_or_init(|| self.allocate_page(4096))[n & 4095]
             .set(Entry { domain, prev })
             .unwrap();
         head.store(n as u32, Ordering::Release);
         Id(n as u32)
+    }
+
+    fn allocate_page<T>(&self, n: usize) -> Page<T> {
+        let slots = page(n);
+        self.memory.add(size_of_val(&*slots));
+        slots
     }
 
     /// Sentinel IDs are handled by callers, never interpreted as vectors.
@@ -116,7 +124,7 @@ impl PpDomainInterner {
         if n < 1 << 22 {
             &self.pages[n >> 12]
         } else {
-            &self.overflow[n >> 22].get_or_init(|| page(1024))[(n >> 12) & 1023]
+            &self.overflow[n >> 22].get_or_init(|| self.allocate_page(1024))[(n >> 12) & 1023]
         }
     }
 

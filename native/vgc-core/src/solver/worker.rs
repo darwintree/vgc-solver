@@ -1,12 +1,12 @@
-//! M3 worker pool: zero-unsafe multi-threaded bounded search.
+//! Scoped workers for one bounded search advance.
 //!
-//! Workers share `SharedSolver` through `std::thread::scope`. Every lock the
+//! Workers share `Advance` through `std::thread::scope`. Every lock the
 //! search takes is scoped to one node and dropped before the next node or the
 //! dominance/transposition-table locks are touched, so no two matrix locks are
 //! ever nested. `InFlightGuard`s along the selected path live only for the
 //! duration of the action, and are dropped before `backup_from` runs.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::solver::arena::{InFlightGuard, NodeId};
@@ -14,7 +14,7 @@ use crate::solver::backup::{backup_from, BackupScratch};
 use crate::solver::frontier::{
     scan_with_path, select_frontier_with_path, FrontierAction, FrontierConfig, FrontierScratch,
 };
-use crate::solver::search::{frontier_config, ops, SharedSolver};
+use crate::solver::search::{frontier_config, ops, Advance};
 use crate::state::TurnScratch;
 
 /// Runs the bounded search on `options.threads` workers until convergence or a
@@ -22,47 +22,40 @@ use crate::state::TurnScratch;
 ///
 /// Returns false when the pool did no work, so the caller keeps the
 /// single-threaded lane for degenerate roots.
-pub fn run_parallel_search(solver: &SharedSolver, root_id: NodeId) -> bool {
+pub fn run_parallel_search(solver: &Advance, root_id: NodeId, pending: &mut BackupScratch) -> bool {
     let workers = solver.options.threads.clamp(1, 64);
-    initialize_root(solver, root_id);
 
     if workers <= 1
-        || solver.is_converged()
+        || solver.root_bound().width() <= solver.tolerance()
         || solver.timed_out()
         || root_cell_count(solver, root_id) <= 1
     {
         return false;
     }
 
-    let done = AtomicBool::new(false);
     let active_workers = AtomicUsize::new(workers);
     let idle_polls = AtomicU32::new(0);
-    let (done, active_workers, idle_polls) = (&done, &active_workers, &idle_polls);
-
     std::thread::scope(|scope| {
-        for worker_id in 0..workers {
-            scope.spawn(move || {
-                worker_loop(solver, root_id, worker_id, done, active_workers, idle_polls)
-            });
+        let handles: Vec<_> = (0..workers)
+            .map(|id| {
+                let (active, polls) = (&active_workers, &idle_polls);
+                scope.spawn(move || {
+                    let mut backup = BackupScratch::new();
+                    worker_loop(solver, root_id, id, active, polls, &mut backup);
+                    backup.queue.extend(backup.dirty_parents);
+                    backup.queue
+                })
+            })
+            .collect();
+        for handle in handles {
+            pending.dirty_parents.extend(handle.join().unwrap());
         }
     });
-
-    // Flush any pending root changes after all backup owners have exited.
-    let mut backup = BackupScratch::new();
-    backup_from(solver, &[root_id], &mut backup, false);
+    pending.dirty_parents.push(root_id);
     true
 }
 
-fn initialize_root(solver: &SharedSolver, root_id: NodeId) {
-    let root = solver.arena.get(root_id);
-    if root.terminal.is_none() && !root.is_initialized() {
-        ops::initialize_node(solver, root_id);
-    }
-    let mut backup = BackupScratch::new();
-    backup_from(solver, &[root_id], &mut backup, false);
-}
-
-fn root_cell_count(solver: &SharedSolver, root_id: NodeId) -> usize {
+fn root_cell_count(solver: &Advance, root_id: NodeId) -> usize {
     let node = solver.arena.get(root_id);
     let Some(lock) = node.matrix.get() else {
         return 0;
@@ -71,31 +64,13 @@ fn root_cell_count(solver: &SharedSolver, root_id: NodeId) -> usize {
     matrix.m * matrix.n
 }
 
-/// True once any stop condition holds. Sets the stop reason and `done` flag.
-fn stop_requested(solver: &SharedSolver, done: &AtomicBool) -> bool {
-    if solver.timed_out() {
-        solver.set_stop_reason("time");
-    }
-    if solver.limit_reached.load(Ordering::Acquire) {
-        solver.set_stop_reason("max_nodes");
-    }
-    let stop = done.load(Ordering::Acquire)
-        || solver.timed_out()
-        || solver.limit_reached.load(Ordering::Acquire)
-        || solver.is_converged();
-    if stop {
-        done.store(true, Ordering::Release);
-    }
-    stop
-}
-
 fn worker_loop(
-    solver: &SharedSolver,
+    solver: &Advance,
     root_id: NodeId,
     worker_id: usize,
-    done: &AtomicBool,
     active_workers: &AtomicUsize,
     idle_polls: &AtomicU32,
+    backup: &mut BackupScratch,
 ) {
     let config = FrontierConfig {
         // Keep worker 0 as an unperturbed principal-variation pilot (Lazy-SMP);
@@ -105,7 +80,7 @@ fn worker_loop(
         ..frontier_config(solver)
     };
     let mut turn = TurnScratch::new();
-    let mut backup = BackupScratch::new();
+
     let mut frontier = FrontierScratch::new();
     // Offset the proof turn so workers push complementary directions at once.
     frontier.proof_turn = worker_id as u32;
@@ -119,13 +94,13 @@ fn worker_loop(
     let mut repeat_start = Instant::now();
 
     loop {
-        if stop_requested(solver, done) {
+        if solver.stopped() {
             return;
         }
 
         iterations += 1;
         if worker_id == 0 && iterations.is_multiple_of(4) && solver.arena.get(root_id).is_dirty() {
-            backup_from(solver, &[root_id], &mut backup, false);
+            backup_from(solver, &[root_id], backup, false);
         }
 
         let selected =
@@ -141,7 +116,7 @@ fn worker_loop(
             // before falling back to the unguided graph scan.
             if consecutive_none < 3 {
                 if solver.arena.get(root_id).is_dirty() {
-                    backup_from(solver, &[root_id], &mut backup, true);
+                    backup_from(solver, &[root_id], backup, true);
                 } else {
                     std::thread::yield_now();
                 }
@@ -156,9 +131,8 @@ fn worker_loop(
             if !wait_for_work(
                 solver,
                 root_id,
-                &mut backup,
+                backup,
                 &mut path,
-                done,
                 active_workers,
                 idle_polls,
             ) {
@@ -189,7 +163,7 @@ fn worker_loop(
             repeats = 0;
         }
 
-        let (node_id, did_work) = execute_action(solver, action, &path, &mut turn, &mut backup);
+        let (node_id, did_work) = execute_action(solver, action, &path, &mut turn, backup);
         if did_work {
             // RefreshOnly / RefreshCell already observed dirty groups. Wait for
             // their publisher instead of selecting the same pending refresh again.
@@ -197,7 +171,7 @@ fn worker_loop(
                 action,
                 FrontierAction::RefreshOnly { .. } | FrontierAction::RefreshCell { .. }
             );
-            backup_from(solver, &[node_id], &mut backup, coalesce);
+            backup_from(solver, &[node_id], backup, coalesce);
         } else {
             std::thread::yield_now();
         }
@@ -208,14 +182,14 @@ fn worker_loop(
                     && repeat_start.elapsed() >= Duration::from_millis(250)))
         {
             solver.set_stop_reason("stalled");
-            done.store(true, Ordering::Release);
+            solver.done.store(true, Ordering::Release);
             return;
         }
     }
 }
 
 #[inline]
-fn global_progress(solver: &SharedSolver) -> u64 {
+fn global_progress(solver: &Advance) -> u64 {
     solver
         .stats
         .expanded_cells
@@ -225,8 +199,8 @@ fn global_progress(solver: &SharedSolver) -> u64 {
 }
 
 /// Runs one frontier action while holding the path's in-flight guards.
-fn execute_action(
-    solver: &SharedSolver,
+pub(crate) fn execute_action(
+    solver: &Advance,
     action: FrontierAction,
     path: &[(NodeId, usize, usize)],
     turn: &mut TurnScratch,
@@ -236,6 +210,9 @@ fn execute_action(
         let mut guards: Vec<InFlightGuard<'_>> = Vec::with_capacity(path.len());
         for &(node_id, i, j) in path {
             if let Some(concurrency) = solver.arena.get(node_id).concurrency.get() {
+                if !concurrency.ensure_page(i, j, solver) {
+                    return (node_id, false);
+                }
                 guards.push(concurrency.enter_in_flight(i, j));
             }
         }
@@ -251,19 +228,37 @@ fn execute_action(
                 node,
                 group_id,
                 outcome_idx,
+                outcome_uid,
                 target,
             } => (
                 node,
-                ops::split_outcome(solver, node, group_id, outcome_idx, target, backup),
+                ops::split_outcome(
+                    solver,
+                    node,
+                    group_id,
+                    outcome_idx,
+                    outcome_uid,
+                    target,
+                    backup,
+                ),
             ),
             FrontierAction::MaterializeLazy {
                 node,
                 group_id,
                 outcome_idx,
+                outcome_uid,
                 kind,
             } => (
                 node,
-                ops::materialize_lazy(solver, node, group_id, outcome_idx, kind, backup),
+                ops::materialize_lazy(
+                    solver,
+                    node,
+                    group_id,
+                    outcome_idx,
+                    outcome_uid,
+                    kind,
+                    backup,
+                ),
             ),
             FrontierAction::RefreshOnly { node } => (node, true),
             FrontierAction::RefreshCell { node, i, j } => {
@@ -279,16 +274,15 @@ fn execute_action(
 /// Idle protocol. Returns true when a frontier action was found again.
 #[allow(clippy::too_many_arguments)]
 fn wait_for_work(
-    solver: &SharedSolver,
+    solver: &Advance,
     root_id: NodeId,
     backup: &mut BackupScratch,
     path: &mut Vec<(NodeId, usize, usize)>,
-    done: &AtomicBool,
     active_workers: &AtomicUsize,
     idle_polls: &AtomicU32,
 ) -> bool {
     active_workers.fetch_sub(1, Ordering::AcqRel);
-    if stop_requested(solver, done) {
+    if solver.stopped() {
         return false;
     }
     // Yield to siblings for a bounded number of rounds. Re-activating beats
@@ -297,7 +291,7 @@ fn wait_for_work(
         if active_workers.load(Ordering::Acquire) == 0 {
             break;
         }
-        if stop_requested(solver, done) {
+        if solver.stopped() {
             return false;
         }
         idle_polls.fetch_add(1, Ordering::Relaxed);
@@ -311,14 +305,14 @@ fn wait_for_work(
 
     // Last worker standing: flush stranded dirty nodes, then retry selection.
     backup_from(solver, &[root_id], backup, false);
-    if stop_requested(solver, done) {
+    if solver.stopped() {
         return false;
     }
     // This check does not execute an action. Avoid charging any proof or probe.
     let action = scan_with_path(
         &solver.arena,
         root_id,
-        crate::solver::frontier::min_gap(solver.options.tolerance),
+        crate::solver::frontier::min_gap(solver.tolerance()),
         path,
     );
     if action.is_some() {
@@ -330,18 +324,18 @@ fn wait_for_work(
         active_workers.fetch_add(1, Ordering::AcqRel);
         return true;
     }
-    if solver.is_converged() {
-        done.store(true, Ordering::Release);
+    if solver.root_bound().width() <= solver.tolerance() {
+        solver.done.store(true, Ordering::Release);
         return false;
     }
     if solver.stop_reason().is_none() {
-        let reason = if solver.limit_reached.load(Ordering::Acquire) {
+        let reason = if solver.node_limit_reached.load(Ordering::Acquire) {
             "node-limit"
         } else {
             "stalled"
         };
         solver.set_stop_reason(reason);
     }
-    done.store(true, Ordering::Release);
+    solver.done.store(true, Ordering::Release);
     false
 }

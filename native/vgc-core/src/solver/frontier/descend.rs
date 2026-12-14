@@ -290,6 +290,7 @@ pub(super) fn plan_node(
                 node: cur_id,
                 group_id: gid,
                 outcome_idx,
+                outcome_uid: matrix.outcome(gid, outcome_idx)?.uid,
                 target: split_target,
             }))
         }
@@ -299,6 +300,7 @@ pub(super) fn plan_node(
             node: cur_id,
             group_id: gid,
             outcome_idx,
+            outcome_uid: matrix.outcome(gid, outcome_idx)?.uid,
             kind,
         })),
         ChildSelection::Child { node_id, .. } => Some(Next::Descend(node_id)),
@@ -437,12 +439,13 @@ pub(crate) fn find_any_frontier(
             return Some(action);
         }
     }
-    if let Some((id, i, j, gid, k)) = deferred_split {
+    if let Some((id, i, j, gid, k, outcome_uid)) = deferred_split {
         path.push((id, i, j));
         return Some(FrontierAction::SplitOutcome {
             node: id,
             group_id: gid,
             outcome_idx: k,
+            outcome_uid,
             target: SplitTarget::Any,
         });
     }
@@ -455,6 +458,7 @@ type DeferredSplit = (
     usize,
     crate::solver::arena::CellGroupId,
     usize,
+    u32,
 );
 
 fn scan_node(
@@ -506,6 +510,7 @@ fn scan_node(
                             node: id,
                             group_id: gid,
                             outcome_idx: k,
+                            outcome_uid: outcome.uid,
                             kind: 1,
                         });
                     }
@@ -515,6 +520,7 @@ fn scan_node(
                             node: id,
                             group_id: gid,
                             outcome_idx: k,
+                            outcome_uid: outcome.uid,
                             kind: 2,
                         });
                     }
@@ -533,7 +539,7 @@ fn scan_node(
                             b.tail.is_some() || b.axes.iter().any(|a| a.entries().len() > 1)
                         })
                     {
-                        *deferred_split = Some((id, i, j, gid, k));
+                        *deferred_split = Some((id, i, j, gid, k, outcome.uid));
                     }
                     continue;
                 }
@@ -548,6 +554,7 @@ fn scan_node(
                         node: id,
                         group_id: gid,
                         outcome_idx: k,
+                        outcome_uid: outcome.uid,
                         kind: 0,
                     });
                 }

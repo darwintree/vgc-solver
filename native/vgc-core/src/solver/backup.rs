@@ -169,6 +169,7 @@ pub fn refresh_node(
         return RefreshStatus::Unchanged;
     }
 
+    let old_bytes = matrix.axis_bytes();
     let before = node.bound.read();
     let mut mask = u8::from(matrix.lower_solution.is_none())
         | (u8::from(matrix.upper_solution.is_none()) << 1);
@@ -188,7 +189,7 @@ pub fn refresh_node(
     scratch.changed_upper.clear();
     let mut non_monotone = [false; 2];
     scratch.dirty_groups.clear();
-    std::mem::swap(&mut matrix.dirty_groups, &mut scratch.dirty_groups);
+    scratch.dirty_groups.append(&mut matrix.dirty_groups);
     for g_idx in 0..scratch.dirty_groups.len() {
         let gid = scratch.dirty_groups[g_idx];
         let (new_lo, new_hi) = compute_cell_bounds(solver, node, matrix.group_mut(gid));
@@ -259,19 +260,18 @@ pub fn refresh_node(
                 .fetch_add(1, Ordering::Relaxed);
         }
     }
+    solver.memory.resize(old_bytes, matrix.axis_bytes());
     certify_if_exact(solver, node, matrix);
     RefreshStatus::from_bounds(before, node.bound.read())
 }
 
 /// Chaotic backup queue mirroring _backupFrom.
 pub fn backup_from(
-    solver: &SharedSolver,
+    solver: &crate::solver::search::Advance,
     start_nodes: &[NodeId],
     scratch: &mut BackupScratch,
     coalesce: bool,
 ) {
-    scratch.queue.clear();
-    scratch.queued.clear();
     for id in start_nodes
         .iter()
         .copied()
@@ -281,15 +281,22 @@ pub fn backup_from(
             scratch.queue.push_back(id);
         }
     }
-    let max_updates = (solver.options.max_nodes.max(1) as u64) * 1000;
 
-    let mut updates = 0u64;
-    while let Some(node_id) = scratch.queue.pop_front() {
-        scratch.queued.remove(&node_id);
-        if updates > 0 && updates.is_multiple_of(64) && solver.timed_out() {
+    let max_updates = (solver.limits.max_nodes.max(1) as u64).saturating_mul(1000);
+    while !scratch.queue.is_empty() {
+        if solver.timed_out() {
             solver.set_stop_reason("time");
             break;
         }
+        if solver.stats.backup_updates.load(Ordering::Relaxed) - solver.backup_updates_at_start
+            >= max_updates
+        {
+            solver.set_stop_reason("stalled");
+            solver.done.store(true, Ordering::Release);
+            break;
+        }
+        let node_id = scratch.queue.pop_front().unwrap();
+        scratch.queued.remove(&node_id);
         let Some(node) = solver.arena.try_get(node_id) else {
             continue;
         };
@@ -310,7 +317,6 @@ pub fn backup_from(
         if status != RefreshStatus::Changed {
             continue;
         }
-        updates += 1;
 
         // Dominance locks are only taken after the node matrix lock is dropped.
         solver.dominance.propagate_snapshots(
@@ -327,12 +333,5 @@ pub fn backup_from(
                 scratch.queue.push_back(id);
             }
         }
-
-        if solver.stats.backup_updates.load(Ordering::Relaxed) > max_updates {
-            solver.set_stop_reason("stalled");
-            break;
-        }
     }
-    scratch.queue.clear();
-    scratch.queued.clear();
 }

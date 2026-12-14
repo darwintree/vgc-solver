@@ -1,7 +1,7 @@
 use super::*;
 use crate::solver::arena::{BoundedOutcome, NodeId};
 use crate::solver::backup::BackupScratch;
-use crate::solver::search::{ops, prepare, search};
+use crate::solver::search::ops;
 use crate::solver::signatures::{box_format::lazy_tail_bucket, SolverTransitionOutcome};
 
 pub(super) fn damage_position() -> StaticContext {
@@ -26,11 +26,24 @@ pub(super) fn damage_position() -> StaticContext {
 #[test]
 fn capped_cell_and_root_intervals_share_the_forced_win() {
     let ctx = damage_position();
-    let mut intervals = Vec::new();
-    for cap in [2, 3, 4, 8, 50, 10_000] {
-        let (mut solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(cap, 1e-6));
-        search(&mut solver, root, |_| {});
-        let result = solver.build_result(0.0, 0.0);
+
+    for cap in [2, 3, 4, 8, 50, 10000] {
+        let mut session =
+            SolverSession::new(ctx.clone(), make_state(&ctx), options(cap, 1e-6).into());
+        let result = session.advance(options(cap, 1e-6).into());
+        for (lo, hi) in [
+            (result.lower_bound, result.upper_bound),
+            (result.payoff_matrix_lower[0], result.payoff_matrix_upper[0]),
+        ] {
+            assert!(lo <= hi && hi >= 1. - 1e-9, "cap={cap}");
+        }
+        if cap == 2 {
+            assert!(!result.exact);
+            assert_eq!(result.stats.expanded_cells, 0);
+        }
+        let result = session.advance(options(10000, 1e-6).into());
+        assert!(result.exact && result.lower_bound >= 1. - 1e-9);
+        let solver = session.shared();
         let matrix = solver
             .arena
             .get(solver.root_id)
@@ -40,39 +53,22 @@ fn capped_cell_and_root_intervals_share_the_forced_win() {
             .read()
             .unwrap();
         let group = matrix.group(matrix.group_id(0, 0).unwrap());
-        let retained: f64 = group
+        let mass: f64 = group
             .outcomes
             .as_ref()
             .unwrap()
             .iter()
             .map(|o| o.probability)
             .sum();
-        assert!(
-            (retained + group.remaining_probability - 1.0).abs() <= 1e-9,
-            "cap={cap}"
-        );
-        if cap == 2 {
-            assert!(group.remaining_probability > 0.0 && retained > 0.0);
-            assert!(!result.exact);
-        }
-        if cap == 10_000 {
-            assert!(result.exact);
-        }
-        intervals.push((result.lower_bound, result.upper_bound));
-        intervals.push((result.payoff_matrix_lower[0], result.payoff_matrix_upper[0]));
-    }
-    for &(lo, hi) in &intervals {
-        assert!(lo <= hi && hi >= 1.0 - 1e-9, "{intervals:?}");
-        assert!(intervals
-            .iter()
-            .all(|&(l, h)| lo <= h + 1e-9 && l <= hi + 1e-9));
+        assert!((mass - 1.).abs() <= 1e-9);
     }
 }
 
 #[test]
 fn partially_allocated_split_preserves_the_whole_box() {
     let ctx = damage_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(2, 1e-6));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(2, 1e-6));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let id = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
     ops::initialize_node(&solver, id);
@@ -100,6 +96,7 @@ fn partially_allocated_split_preserves_the_whole_box() {
         &solver,
         id,
         gid,
+        0,
         0,
         crate::solver::signatures::SplitTarget::Any,
         &mut scratch,
@@ -145,7 +142,8 @@ pub(super) fn large_position() -> StaticContext {
 fn small_descendants_of_large_roots_keep_lazy_successors() {
     let ctx = large_position();
     let state = make_state(&ctx);
-    let (solver, mut state, _) = prepare(ctx, state, options(100, 0.04));
+    let (solver, mut state, limits) = prepare(ctx, state, options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let root = ops::intern_state(&solver, state.clone(), &mut scratch).unwrap();
     ops::initialize_node(&solver, root);
@@ -191,10 +189,11 @@ fn small_descendants_of_large_roots_keep_lazy_successors() {
 fn single_threaded_search_prefix_is_independent_of_tolerance() {
     let ctx = large_position();
     let run = |tolerance| {
-        let (mut solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(32, tolerance));
+        let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(32, tolerance));
+        let solver = Advance::new(&solver, limits);
         let mut actions = Vec::new();
-        search(&mut solver, root, |action| actions.push(action));
-        let result = solver.build_result(0.0, 0.0);
+        search(&solver, root, |action| actions.push(action));
+        let result = solver.build_result(0., 0., solver.stop_reason());
         assert_eq!(result.stop_reason.as_deref(), Some("max_nodes"));
         assert!(!result.converged && result.stats.expanded_cells > 1);
         assert_eq!(result.stats.nodes, 32);
@@ -209,7 +208,8 @@ fn single_threaded_search_prefix_is_independent_of_tolerance() {
 #[test]
 fn tightening_a_folded_group_reverses_each_coordinates_probes() {
     let ctx = large_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let parent = ops::intern_state(&solver, root, &mut scratch).unwrap();
     ops::initialize_node(&solver, parent);
@@ -258,7 +258,8 @@ fn concurrent_backups_reuse_a_saddle_and_publish_a_changed_floor_once() {
     use std::sync::atomic::Ordering;
 
     let ctx = large_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let id = ops::intern_state(&solver, root, &mut scratch).unwrap();
     ops::initialize_node(&solver, id);
@@ -298,7 +299,8 @@ fn concurrent_workers_share_one_mixed_solve_per_dirty_batch() {
     use std::sync::atomic::Ordering;
 
     let ctx = large_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let id = ops::intern_state(&solver, root, &mut BackupScratch::new()).unwrap();
     ops::initialize_node(&solver, id);
     let node = solver.arena.get(id);
@@ -351,7 +353,8 @@ fn fragile_attackers_try_priority_damage_while_retaining_every_reply() {
     for side in &mut state.sides {
         side.pokemon[0].hp = 20;
     }
-    let (solver, root, _) = prepare(ctx, state, options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx, state, options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let id = ops::intern_state(&solver, root, &mut BackupScratch::new()).unwrap();
     ops::initialize_node(&solver, id);
     let node = solver.arena.get(id);
@@ -387,7 +390,8 @@ fn adversarial_prior_preserves_the_forced_win_at_every_node_cap() {
     let reference = solve_bounded(ctx.clone(), root.clone(), options(10000, 1e-6));
     assert!(reference.converged && reference.lower_bound > 0.999);
     for cap in [2, 5, 10000] {
-        let (mut solver, state, _) = prepare(ctx.clone(), root.clone(), options(cap, 1e-6));
+        let (solver, state, limits) = prepare(ctx.clone(), root.clone(), options(cap, 1e-6));
+        let solver = Advance::new(&solver, limits);
         let id = ops::intern_state(&solver, state.clone(), &mut BackupScratch::new()).unwrap();
         ops::initialize_node(&solver, id);
         let (m, n) = {
@@ -409,11 +413,11 @@ fn adversarial_prior_preserves_the_forced_win_at_every_node_cap() {
             (m, n)
         };
         let mut first = None;
-        search(&mut solver, state, |a| {
+        search(&solver, state, |a| {
             first.get_or_insert(a);
         });
         assert!(matches!(first, Some(FrontierAction::ExpandCell{j,..}) if j == n-1));
-        let result = solver.build_result(0., 0.);
+        let result = solver.build_result(0., 0., solver.stop_reason());
         assert!(
             result.lower_bound <= reference.upper_bound
                 && reference.lower_bound <= result.upper_bound
@@ -537,7 +541,8 @@ fn root_strategies_secure_their_respective_endpoints() {
         side.team[0].moves.truncate(2);
     }
     let state = make_state(&ctx);
-    let (solver, root, _) = prepare(ctx, state, options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx, state, options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let id = ops::intern_state(&solver, root, &mut BackupScratch::new()).unwrap();
     ops::initialize_node(&solver, id);
     let lock = solver.arena.get(id).matrix.get().unwrap();
@@ -551,7 +556,7 @@ fn root_strategies_secure_their_respective_endpoints() {
             matrix.cells.publish(idx, bounds);
         }
     }
-    let result = solver.build_result(0., 0.);
+    let result = solver.build_result(0., 0., solver.stop_reason());
     assert_eq!(result.p1_strategy, [1., 0.]);
     assert_eq!(result.p2_strategy, [0., 1.]);
 
@@ -560,7 +565,7 @@ fn root_strategies_secure_their_respective_endpoints() {
         let mut matrix = lock.write().unwrap();
         matrix.cells.publish(0, [f64::NAN; 2]);
     }
-    let result = solver.build_result(0., 0.);
+    let result = solver.build_result(0., 0., solver.stop_reason());
     assert_eq!(result.p1_strategy, [0.5, 0.5]);
     assert_eq!(result.p2_strategy, [0.5, 0.5]);
 }
@@ -586,9 +591,10 @@ fn tiny_paralysis_branch_reaches_backup_as_unknown_mass() {
         let retained = result.outcomes.iter().map(|o| o.prob).sum::<f64>();
         assert!((retained - (1. - p)).abs() <= f64::EPSILON);
     }
-    let (mut solver, root, _) = prepare(ctx, state, options(100, 1e-6));
-    search(&mut solver, root, |_| {});
-    let result = solver.build_result(0., 0.);
+    let (solver, root, limits) = prepare(ctx, state, options(100, 1e-6));
+    let solver = Advance::new(&solver, limits);
+    search(&solver, root, |_| {});
+    let result = solver.build_result(0., 0., solver.stop_reason());
     let matrix = solver
         .arena
         .get(solver.root_id)

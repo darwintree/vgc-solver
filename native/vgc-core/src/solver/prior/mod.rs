@@ -7,7 +7,7 @@ mod rollout;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use crate::solver::search::SharedSolver;
+use crate::solver::search::Advance;
 use crate::state::{BattlePhase, PersistentState, SideAction};
 
 #[derive(Clone, Debug)]
@@ -42,7 +42,7 @@ fn budget(m: usize, n: usize, ms: u64) -> Option<Duration> {
 }
 
 pub(crate) fn build(
-    solver: &SharedSolver,
+    solver: &Advance,
     state: &PersistentState,
     rows: &[SideAction],
     cols: &[SideAction],
@@ -50,7 +50,7 @@ pub(crate) fn build(
     if !matches!(state.phase, BattlePhase::Turn) || solver.is_converged() {
         return None;
     }
-    let cap = budget(rows.len(), cols.len(), solver.options.max_search_ms)?;
+    let cap = budget(rows.len(), cols.len(), solver.limits.max_search_ms)?;
     let start = Instant::now();
     let deadline = start + cap;
     if solver.deadline.is_some_and(|end| deadline >= end) {

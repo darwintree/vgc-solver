@@ -211,6 +211,7 @@ pub struct CellEquivClass {
     pub dirty: bool,
     pub needs_sync: bool,
     pub next_outcome_uid: u32,
+    pub(crate) backing_bytes: usize,
     pub coords: SmallVec<[CellCoord; 4]>,
 }
 
@@ -236,13 +237,14 @@ impl CellEquivClass {
             dirty: false,
             needs_sync: false,
             next_outcome_uid: 1,
+            backing_bytes: 0,
             coords: SmallVec::new(),
         }
     }
 
     pub fn alloc_outcome_uid(&mut self) -> u32 {
         let uid = self.next_outcome_uid;
-        self.next_outcome_uid = self.next_outcome_uid.wrapping_add(1).max(1);
+        self.next_outcome_uid = uid.checked_add(1).expect("outcome UID exhausted");
         uid
     }
 }
@@ -263,6 +265,7 @@ pub struct SparseSupport {
 /// Row-major matrix of equivalence groups for one search node.
 #[derive(Debug)]
 pub struct NodeMatrix {
+    pub(crate) memory: Option<Arc<crate::solver::memory_budget::MemoryBudget>>,
     pub m: usize,
     pub n: usize,
     pub(crate) cells: CellStorage,
@@ -341,6 +344,7 @@ impl NodeMatrix {
         Self {
             m,
             n,
+            memory: None,
             cells: CellStorage::new(m, n, root),
             groups: Vec::new(),
             populated_coords: Vec::new(),
@@ -457,7 +461,11 @@ impl NodeMatrix {
         }
         let gid = self.groups.len() as CellGroupId;
         let group = CellEquivClass::new(gid, i as u16, j as u16);
+        let before = self.groups.capacity();
         self.groups.push(group);
+        if let Some(memory) = &self.memory {
+            memory.add((self.groups.capacity() - before) * size_of::<CellEquivClass>());
+        }
         self.fold_equivalent_cell(gid, i, j);
         (gid, true)
     }
@@ -466,7 +474,11 @@ impl NodeMatrix {
         let group = self.group_mut(gid);
         if !group.dirty {
             group.dirty = true;
+            let before = self.dirty_groups.capacity();
             self.dirty_groups.push(gid);
+            if let Some(memory) = &self.memory {
+                memory.add((self.dirty_groups.capacity() - before) * size_of::<CellGroupId>());
+            }
         }
     }
 
@@ -486,6 +498,22 @@ impl NodeMatrix {
 
     /// Folds an unpopulated cell (i, j) into group gid. Returns true when newly attached.
     pub fn fold_equivalent_cell(&mut self, gid: CellGroupId, i: usize, j: usize) -> bool {
+        let before = self.coord_bytes(gid);
+        if !self.attach_coord(gid, i, j) {
+            return false;
+        }
+        if let Some(memory) = &self.memory {
+            memory.resize(before, self.coord_bytes(gid));
+        } else {
+            self.cells.promote(&self.populated_coords, None);
+        }
+        if self.group(gid).coords.len() > 1 {
+            self.mark_group_dirty(gid);
+        }
+        true
+    }
+
+    pub(super) fn attach_coord(&mut self, gid: CellGroupId, i: usize, j: usize) -> bool {
         let idx = self.idx(i, j);
         if self.group_id_at(idx).is_some() {
             return false;
@@ -495,7 +523,7 @@ impl NodeMatrix {
             j: j as u16,
             probes: AtomicU32::new(0),
         };
-        let is_sibling = {
+        {
             let group = self.group_mut(gid);
             group.coords.push(coord);
             group.pp_cost = None;
@@ -503,13 +531,9 @@ impl NodeMatrix {
             if sibling {
                 group.needs_sync = true;
             }
-            sibling
         };
         self.populated_coords.push((i as u16, j as u16, gid));
         self.cells.attach(idx, &self.populated_coords);
-        if is_sibling {
-            self.mark_group_dirty(gid);
-        }
         true
     }
 }

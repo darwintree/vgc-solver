@@ -294,6 +294,9 @@ impl DominanceIndex {
             .joint_sig
             .set(analyzer.joint_mono_pp_signature(ctx, &node.state));
 
+        arena
+            .memory
+            .add(crate::solver::memory_report::signature_bytes(node));
         let start = node.bound_snapshot();
         let pulls = [
             self.pp.register(arena, root_id, node_id),

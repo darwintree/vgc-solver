@@ -27,6 +27,7 @@ pub(crate) struct DenseCells {
 pub(crate) struct SparseCells {
     // Zero or a one-based index into both populated_coords and synced.
     pages: Box<[Option<Box<[u32; PAGE]>>]>,
+    allocated_pages: usize,
     synced: Vec<[f64; 2]>,
     row_counts: Box<[u32]>,
     col_counts: Box<[u32]>,
@@ -139,6 +140,7 @@ impl CellStorage {
         }
         Self::Sparse(SparseCells {
             pages: (0..count.div_ceil(PAGE)).map(|_| None).collect(),
+            allocated_pages: 0,
             synced: Vec::new(),
             row_counts: vec![0; m].into_boxed_slice(),
             col_counts: vec![0; n].into_boxed_slice(),
@@ -159,7 +161,7 @@ impl CellStorage {
             }
             Self::Sparse(s) => {
                 size_of_val(&*s.pages)
-                    + s.pages.iter().flatten().count() * size_of::<[u32; PAGE]>()
+                    + s.allocated_pages * size_of::<[u32; PAGE]>()
                     + vec_bytes(&s.synced)
                     + size_of_val(&*s.row_counts)
                     + size_of_val(&*s.col_counts)
@@ -219,17 +221,55 @@ impl CellStorage {
             Self::Sparse(s) => s,
         };
         debug_assert_eq!(s.synced.len() + 1, coords.len());
-        let page = s.pages[idx / PAGE].get_or_insert_with(|| Box::new([0; PAGE]));
+        let page = s.pages[idx / PAGE].get_or_insert_with(|| {
+            s.allocated_pages += 1;
+            Box::new([0; PAGE])
+        });
         page[idx % PAGE] = u32::try_from(coords.len()).expect("cell slot overflow");
         s.synced.push(UNKNOWN);
         s.row_counts[i as usize] += 1;
         s.col_counts[j as usize] += 1;
+    }
 
+    pub(super) fn growth(&self, coords: impl Iterator<Item = usize>) -> usize {
+        let Self::Sparse(s) = self else { return 0 };
+        let mut missing = rustc_hash::FxHashSet::default();
+        let mut count = 0;
+        for idx in coords {
+            count += 1;
+            if s.pages[idx / PAGE].is_none() {
+                missing.insert(idx / PAGE);
+            }
+        }
+        missing.len() * size_of::<[u32; PAGE]>() + super::publication::growth(&s.synced, count)
+    }
+
+    pub(crate) fn promote(
+        &mut self,
+        coords: &[Coord],
+        budget: Option<&crate::solver::search::Advance>,
+    ) {
+        let Self::Sparse(s) = self else { return };
         let n = s.col_counts.len();
         let count = s.row_counts.len() * n;
         if coords.len() * 5 >= count * 2 {
             // Copy publications, never the pending group endpoints. Dirty
             // groups and atomic guards belong to separate storage.
+            if let Some(run) = budget {
+                let before = size_of_val(&*s.pages)
+                    + s.allocated_pages * size_of::<[u32; PAGE]>()
+                    + vec_bytes(&s.synced)
+                    + size_of_val(&*s.row_counts)
+                    + size_of_val(&*s.col_counts);
+                let after = count * (size_of::<u32>() + 2 * size_of::<f64>());
+                if after > before {
+                    if !run.admit(after - before) {
+                        return;
+                    }
+                } else {
+                    run.memory.resize(before, after);
+                }
+            }
             let mut dense = DenseCells::new(count);
             for (&(i, j, gid), &bounds) in coords.iter().zip(&s.synced) {
                 let idx = i as usize * n + j as usize;

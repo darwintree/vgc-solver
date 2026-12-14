@@ -11,7 +11,20 @@ use crate::state::{fx_hash, shard_for_hash, PersistentState, PreHashedBucketMap}
 
 use super::{ExactWakeEvent, MAX_EXACT_WATCHERS_PER_STATE, NUM_SHARDS};
 
-type StateMap = PreHashedBucketMap<Arc<PersistentState>, Vec<ExactWatcher>>;
+use crate::solver::memory_report::{arc_bytes, state_bytes, vec_bytes};
+type StateMap = PreHashedBucketMap<Arc<PersistentState>, WatchList>;
+#[derive(Default)]
+struct WatchList {
+    watchers: Vec<ExactWatcher>,
+    // Concrete keys borrow a published lazy allocation. A canonical
+    // box corner exists only in this index and owns its state charge.
+    key_bytes: usize,
+}
+impl WatchList {
+    fn bytes(&self) -> usize {
+        self.key_bytes + vec_bytes(&self.watchers)
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct ExactWatcher {
@@ -24,6 +37,7 @@ struct ExactWatcher {
 pub(crate) struct ExactWatcherStore {
     shards: Box<[RwLock<StateMap>]>,
     total: AtomicUsize,
+    pub(crate) memory: Arc<crate::solver::memory_budget::MemoryBudget>,
 }
 
 impl ExactWatcherStore {
@@ -34,6 +48,7 @@ impl ExactWatcherStore {
     ) -> usize {
         use crate::solver::memory_report::{shard_bytes, vec_bytes};
         shard_bytes(&self.shards, |state, watchers| {
+            let watchers = &watchers.watchers;
             *count += watchers.len();
             seen.state_bytes(state) + vec_bytes(watchers)
         })
@@ -46,6 +61,7 @@ impl ExactWatcherStore {
         Self {
             shards,
             total: AtomicUsize::new(0),
+            memory: Default::default(),
         }
     }
 
@@ -71,7 +87,14 @@ impl ExactWatcherStore {
         let hash = fx_hash(&*state);
         let mut map = self.write_hash(hash);
         let state_ref = &*state;
-        let list = map.get_or_insert_with(hash, state_ref, || Arc::clone(&state), Vec::new);
+        let old = map.storage_at(hash);
+        let item =
+            map.get_or_insert_with(hash, state_ref, || Arc::clone(&state), WatchList::default);
+        let before = old + item.bytes();
+        let list = &mut item.watchers;
+        if list.is_empty() && kind != 0 {
+            item.key_bytes = arc_bytes(&state) + state_bytes(&state);
+        }
         if list.len() >= MAX_EXACT_WATCHERS_PER_STATE {
             return false;
         }
@@ -81,6 +104,8 @@ impl ExactWatcherStore {
             outcome_idx,
             kind,
         });
+        let bytes = item.bytes();
+        self.memory.resize(before, map.storage_at(hash) + bytes);
         self.total.fetch_add(1, Ordering::AcqRel);
         true
     }
@@ -95,7 +120,11 @@ impl ExactWatcherStore {
         let hash = fx_hash(state);
         let removed = {
             let mut map = self.write_hash(hash);
-            map.remove(hash, state).unwrap_or_default()
+            let before = map.storage_at(hash);
+            let removed = map.remove(hash, state).unwrap_or_default();
+            self.memory
+                .resize(before + removed.bytes(), map.storage_at(hash));
+            removed.watchers
         };
         for w in &removed {
             out.push(ExactWakeEvent {

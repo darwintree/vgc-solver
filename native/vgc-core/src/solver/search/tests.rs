@@ -448,7 +448,7 @@ fn pure_chain_backup_has_zero_width_drift_past_ten_plies() {
         vec![poke(b"b", 100, 90, 80, vec![hit])],
     );
     let base = make_state(&ctx);
-    let (solver, _, _) = super::prepare(ctx, base.clone(), options(100, 1e-3));
+    let (solver, _, _) = prepare(ctx, base.clone(), options(100, 1e-3));
     let root = solver.root_id;
     let mut nodes = vec![root];
     for depth in 1..16u16 {
@@ -491,6 +491,27 @@ fn pure_chain_backup_has_zero_width_drift_past_ten_plies() {
 
 mod certificates;
 mod lazy;
-mod switches;
 mod probability;
 mod sparse;
+mod switches;
+
+use super::{Advance, AdvanceOptions, SharedSolver, SolverSession};
+fn prepare(
+    ctx: StaticContext,
+    mut state: PersistentState,
+    o: BoundedSolveOptions,
+) -> (SharedSolver, PersistentState, AdvanceOptions) {
+    state.canonicalize_in_place(&ctx);
+    (SharedSolver::new(ctx, o.into()), state, o.into())
+}
+fn search(
+    solver: &Advance,
+    state: PersistentState,
+    on_action: impl FnMut(crate::solver::frontier::FrontierAction),
+) {
+    let id = super::ops::intern_state(solver, state, &mut Default::default()).unwrap();
+    super::ops::initialize_node(solver, id);
+    solver.run(&mut vec![id], on_action);
+}
+mod budget;
+mod session;

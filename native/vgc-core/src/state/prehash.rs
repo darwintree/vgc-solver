@@ -92,6 +92,16 @@ impl<K, V> PreHashedBucketMap<K, V> {
         }
     }
 
+    /// Table capacity and the one collision buffer an insertion/removal
+    /// can change. Differences give the allocation delta without a shard scan.
+    pub(crate) fn storage_at(&self, hash: u64) -> usize {
+        self.inner.capacity() * size_of::<(u64, Bucket<K, V>)>()
+            + match self.inner.get(&hash) {
+                Some(Bucket::Many(items)) => items.capacity() * size_of::<(K, V)>(),
+                _ => 0,
+            }
+    }
+
     /// Capacity of the hash/bucket pairs and collision buffers, plus the
     /// allocations owned by each live entry. The map header lives in its shard.
     pub(crate) fn heap_bytes(&self, mut entry: impl FnMut(&K, &V) -> usize) -> usize {

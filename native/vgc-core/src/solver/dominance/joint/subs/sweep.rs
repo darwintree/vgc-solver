@@ -104,8 +104,7 @@ impl JointGroup {
         }
         let (scanned, removed) = self.sweep_stale(arena);
         if removed == 0 && scanned >= MIN_BACKOFF_SCAN {
-            let backoff = (scanned.saturating_mul(4))
-                .min(MAX_EMPTY_SWEEP_BACKOFF as usize) as u32;
+            let backoff = (scanned.saturating_mul(4)).min(MAX_EMPTY_SWEEP_BACKOFF as usize) as u32;
             self.sweep_backoff.store(backoff, Ordering::Relaxed);
         }
         drop(_guard);
@@ -135,14 +134,18 @@ impl JointGroup {
         let mut removed = 0;
         {
             let list = &mut *self.concrete.lock().unwrap_or_else(|e| e.into_inner());
+            let before = list.retained();
             removed += prune(&mut list.hot, &mut list.cold, &stale);
+            arena.memory.resize(before, list.retained());
             if removed != 0 {
                 list.rebuild(&self.concrete_meta);
             }
         }
         for (lock, meta) in corners {
             let list = &mut *lock.lock().unwrap_or_else(|e| e.into_inner());
+            let before = list.retained();
             let n = prune(&mut list.hot, &mut list.cold, &stale);
+            arena.memory.resize(before, list.retained());
             if n > 0 {
                 list.ext = match list.side {
                     Side::Lower => list.hot.iter().fold(DEFAULT_UPPER, |v, h| v.min(h.eff)),

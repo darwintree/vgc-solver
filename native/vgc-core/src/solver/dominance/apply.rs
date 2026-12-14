@@ -328,6 +328,13 @@ fn apply_one_exact_locked(
         }
         outcome.child = Some(wake.target);
         outcome.lazy_snapshot = None;
+        let group = matrix.group_mut(wake.group_id);
+        if group.backing_bytes != 0 {
+            let bytes =
+                crate::solver::memory_budget::backing_bytes(group.outcomes.as_ref().unwrap());
+            arena.memory.resize(group.backing_bytes, bytes);
+            group.backing_bytes = bytes;
+        }
     }
     matrix.mark_group_dirty(wake.group_id);
     true
@@ -376,6 +383,12 @@ pub fn apply_exact_wakes(
         if !pending.is_empty() {
             for a in &pending {
                 arena.get(a.wake.target).link_parent(id, a.wake.group_id);
+            }
+            // A backup between attachment and linking may have consumed
+            // the dirty bit before an intervening child update became visible.
+            let mut matrix = lock.write().unwrap_or_else(|e| e.into_inner());
+            for a in &pending {
+                matrix.mark_group_dirty(a.wake.group_id);
             }
             applied += pending.len() as u64;
             parent.mark_dirty();

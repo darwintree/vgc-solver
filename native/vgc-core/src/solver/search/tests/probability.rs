@@ -241,10 +241,11 @@ fn gale_wings_priority_depends_on_the_initial_full_hp_event() {
 #[test]
 fn rounded_midpoint_covers_a_three_quarter_ulp_payoff() {
     use crate::solver::backup::BackupScratch;
-    use crate::solver::search::{ops, prepare};
+    use crate::solver::search::ops;
 
     let ctx = certificates::damage_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(10, 0.));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(10, 0.));
+    let solver = Advance::new(&solver, limits);
     let id = ops::intern_state(&solver, root, &mut BackupScratch::new()).unwrap();
     let lo = 0.25;
     let hi = lo + 2_f64.powi(-54);
@@ -253,7 +254,7 @@ fn rounded_midpoint_covers_a_three_quarter_ulp_payoff() {
         Some((hi, 0, 0, false)),
         false,
     );
-    let result = solver.build_result(0., 0.);
+    let result = solver.build_result(0., 0., solver.stop_reason());
     assert_eq!(result.value, lo);
     // A payoff of lo + 3 * 2^-56 is farther than the half-width 2^-55.
     assert!(result.value_error_bound >= 3.0 * 2_f64.powi(-56));
@@ -265,15 +266,17 @@ fn box_format_and_split_defer_underflowed_hp_mass() {
     use crate::engine::StepOutcome;
     use crate::solver::arena::BoundedOutcome;
     use crate::solver::backup::{backup_from, BackupScratch};
-    use crate::solver::search::{ops, prepare};
+    use crate::solver::search::ops;
     use crate::solver::signatures::{
         box_outcome::make_box_or_singleton, format_step_outcomes, AxisMonoMode, MultiHpAxis,
         SolverTransitionOutcome, SplitTarget,
     };
 
     let ctx = certificates::damage_position();
-    let (mut solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(10, 1e-6));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(10, 1e-6));
+    let mut solver = solver;
     solver.analyzer.any_axis_allowed = false;
+    let solver = Advance::new(&solver, limits);
     let mut state = root.clone();
     distribute(&mut state.sides[0].pokemon[0], 60, 100, f64::from_bits(1));
     let entries = *state.sides[0].pokemon[0].hp_dist.clone().unwrap();
@@ -321,11 +324,12 @@ fn box_format_and_split_defer_underflowed_hp_mass() {
         id,
         gid,
         0,
+        0,
         SplitTarget::Any,
         &mut scratch
     ));
     assert!(lock.read().unwrap().group(gid).remaining_probability > 0.);
     backup_from(&solver, &[id], &mut scratch, false);
-    let result = solver.build_result(0., 0.);
+    let result = solver.build_result(0., 0., solver.stop_reason());
     assert!(result.converged && !result.exact);
 }

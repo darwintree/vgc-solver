@@ -1,7 +1,7 @@
 use super::*;
 use crate::solver::arena::{storage::CellStorage, BoundedOutcome, NodeId, NodeMatrix};
 use crate::solver::backup::{refresh_node, BackupScratch};
-use crate::solver::search::{prepare, search, SharedSolver};
+
 use std::sync::{atomic::Ordering, RwLock};
 
 #[test]
@@ -38,9 +38,10 @@ fn doubles_with_sparse_descendants_certifies_the_same_interval_on_one_and_eight_
         let mut opts = options(10_000, 1e-9);
         opts.threads = threads;
         opts.lazy_cells = false;
-        let (mut solver, root, _) = prepare(ctx.clone(), make_state(&ctx), opts);
-        search(&mut solver, root, |_| {});
-        let result = solver.build_result(0., 0.);
+        let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), opts);
+        let solver = Advance::new(&solver, limits);
+        search(&solver, root, |_| {});
+        let result = solver.build_result(0., 0., solver.stop_reason());
         assert!(result.converged, "{threads}: {:?}", result.stop_reason);
         assert_eq!((result.lower_bound, result.upper_bound), (1., 1.));
         assert_eq!(result.payoff_matrix_lower.len(), 256);

@@ -3,7 +3,7 @@ use super::*;
 use crate::solver::arena::{BoundedOutcome, NodeId};
 use crate::solver::backup::BackupScratch;
 use crate::solver::pp_domain::{PpDomainId, Requirements, Roster};
-use crate::solver::search::{ops, prepare, SharedSolver};
+use crate::solver::search::ops;
 
 // Seed only the PP index, so registration still has to bridge to HP and Joint.
 fn seed(solver: &SharedSolver, witness: NodeId, both: bool) -> PpDomainId {
@@ -50,7 +50,8 @@ fn lazy_hp_box(
 #[test]
 fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
     let ctx = damage_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let parent = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
     ops::initialize_node(&solver, parent);
@@ -87,6 +88,7 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
         gid,
         0,
         0,
+        0,
         &mut scratch
     ));
     assert_eq!(solver.arena.len(), 3);
@@ -109,6 +111,7 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
         gid,
         0,
         0,
+        0,
         &mut scratch
     ));
     let child = lock.read().unwrap().outcome(gid, 0).unwrap().child.unwrap();
@@ -119,7 +122,8 @@ fn lazy_requery_tightens_siblings_and_attaches_tt_hits_before_allocating() {
 #[test]
 fn registration_backs_up_both_lazy_wakes_and_improved_peers() {
     let ctx = large_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let parent = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
     ops::initialize_node(&solver, parent);
@@ -174,7 +178,8 @@ fn registration_backs_up_both_lazy_wakes_and_improved_peers() {
 #[test]
 fn backup_publishes_distinct_composed_cell_and_matrix_endpoints() {
     let ctx = damage_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let parent = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
     ops::initialize_node(&solver, parent);
@@ -239,7 +244,8 @@ fn backup_publishes_distinct_composed_cell_and_matrix_endpoints() {
 #[test]
 fn repeated_child_domain_intersects_live_depletion_and_ko_separately() {
     let ctx = large_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(100, 0.04));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let parent = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
     ops::initialize_node(&solver, parent);
@@ -292,7 +298,8 @@ fn check_strict_frontier(kind: u8) {
     };
     use crate::solver::search::frontier_config;
     let ctx = damage_position();
-    let (solver, root, _) = prepare(ctx.clone(), make_state(&ctx), options(100, 1e-10));
+    let (solver, root, limits) = prepare(ctx.clone(), make_state(&ctx), options(100, 1e-10));
+    let solver = Advance::new(&solver, limits);
     let mut scratch = BackupScratch::new();
     let id = ops::intern_state(&solver, root.clone(), &mut scratch).unwrap();
     ops::initialize_node(&solver, id);
@@ -330,6 +337,7 @@ fn check_strict_frontier(kind: u8) {
         node: id,
         group_id: gid,
         outcome_idx: 0,
+        outcome_uid: 0,
         kind,
     });
     assert_eq!(
@@ -344,6 +352,7 @@ fn check_strict_frontier(kind: u8) {
         &solver,
         id,
         gid,
+        0,
         0,
         kind,
         &mut scratch

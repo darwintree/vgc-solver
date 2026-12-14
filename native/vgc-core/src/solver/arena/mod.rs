@@ -1,4 +1,4 @@
-//! Zero-unsafe concurrent solver arena: nodes, sharded transposition table,
+//! Concurrent solver arena with nodes, a sharded transposition table,
 //! seqlock bounds, cell equivalence classes and the PP template cache.
 //!
 //! Mirrors the bounded-solver constants and monotone update rules in
@@ -8,6 +8,7 @@ pub mod cell;
 pub(crate) mod concurrency;
 pub mod node;
 pub mod pp_cache;
+mod publication;
 pub mod seqlock;
 pub(crate) mod storage;
 

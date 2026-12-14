@@ -17,7 +17,7 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ConcurrencyPage {
     state: [AtomicU8; PAGE],
     in_flight: [AtomicU16; PAGE],
@@ -36,6 +36,7 @@ enum Counters {
 
 #[derive(Debug)]
 pub struct CellConcurrency {
+    pub(crate) memory: Option<std::sync::Arc<crate::solver::memory_budget::MemoryBudget>>,
     m: usize,
     n: usize,
     counters: Counters,
@@ -103,7 +104,12 @@ impl CellConcurrency {
                 pages: (0..count.div_ceil(PAGE)).map(|_| OnceLock::new()).collect(),
             }
         };
-        Self { m, n, counters }
+        Self {
+            m,
+            n,
+            counters,
+            memory: None,
+        }
     }
 
     pub(crate) fn heap_bytes(&self) -> usize {
@@ -137,6 +143,9 @@ impl CellConcurrency {
                 let slot = &pages[idx / PAGE];
                 let page = if INIT {
                     slot.get_or_init(|| {
+                        if let Some(memory) = &self.memory {
+                            memory.add(size_of::<ConcurrencyPage>());
+                        }
                         Box::new(ConcurrencyPage {
                             state: [const { AtomicU8::new(CELL_UNEXPANDED) }; PAGE],
                             in_flight: [const { AtomicU16::new(0) }; PAGE],
@@ -160,6 +169,27 @@ impl CellConcurrency {
     pub fn get_in_flight(&self, i: usize, j: usize) -> u16 {
         self.cell::<false>(i, j)
             .map_or(0, |(_, f)| f.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn ensure_page(
+        &self,
+        i: usize,
+        j: usize,
+        run: &crate::solver::search::Advance,
+    ) -> bool {
+        if let Counters::Sparse { pages } = &self.counters {
+            let slot = &pages[(i * self.n + j) / PAGE];
+            if slot.get().is_none() {
+                let size = size_of::<ConcurrencyPage>();
+                if !run.admit(size) {
+                    return false;
+                }
+                if slot.set(Box::new(ConcurrencyPage::default())).is_err() {
+                    run.memory.resize(size, 0);
+                }
+            }
+        }
+        true
     }
 
     pub fn try_claim_expand(&self, i: usize, j: usize) -> bool {

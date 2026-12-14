@@ -6,7 +6,7 @@ use std::sync::{atomic::Ordering, Arc};
 use crate::solver::arena::{BoundedOutcome, CellGroupId, NodeId};
 use crate::solver::backup::BackupScratch;
 use crate::solver::dominance::{apply_lazy_wakes, ExactWakeEvent, LazyWakeEvent};
-use crate::solver::search::SharedSolver;
+use crate::solver::search::Advance;
 use crate::solver::signatures::MonotoneBoxData;
 use crate::state::PersistentState;
 use std::borrow::Cow;
@@ -17,7 +17,7 @@ enum LeafState {
 }
 
 impl LeafState {
-    fn resolve(&self, solver: &SharedSolver) -> Option<Cow<'_, PersistentState>> {
+    fn resolve(&self, solver: &Advance) -> Option<Cow<'_, PersistentState>> {
         match self {
             Self::Concrete(state) => Some(Cow::Borrowed(state)),
             Self::Corner(data, lower) => data.canonical_corner(&solver.ctx, *lower).map(Cow::Owned),
@@ -59,7 +59,7 @@ impl Leaf {
 
     fn attach(
         &self,
-        solver: &SharedSolver,
+        solver: &Advance,
         parent: NodeId,
         group_id: CellGroupId,
         target: NodeId,
@@ -78,7 +78,7 @@ impl Leaf {
     fn requery(
         &self,
         state: &PersistentState,
-        solver: &SharedSolver,
+        solver: &Advance,
         parent: NodeId,
         group_id: CellGroupId,
         scratch: &mut BackupScratch,
@@ -125,10 +125,11 @@ enum Resolution {
 }
 
 pub fn materialize_lazy(
-    solver: &SharedSolver,
+    solver: &Advance,
     node_id: NodeId,
     group_id: CellGroupId,
     outcome_idx: usize,
+    expected_uid: u32,
     kind: u8,
     scratch: &mut BackupScratch,
 ) -> bool {
@@ -139,6 +140,7 @@ pub fn materialize_lazy(
         let matrix = lock.read().unwrap_or_else(|e| e.into_inner());
         matrix
             .outcome(group_id, outcome_idx)
+            .filter(|o| o.uid == expected_uid)
             .and_then(|o| Leaf::read(o, outcome_idx, kind))
     };
     let Some(leaf) = selected else { return false };
@@ -173,7 +175,7 @@ pub fn materialize_lazy(
         }
         Resolution::Pending => {}
     }
-    let Some(child) = super::intern_state(solver, state.into_owned(), scratch) else {
+    let Ok(child) = super::intern_state(solver, state.into_owned(), scratch) else {
         return false;
     };
     // Registration may already have attached this leaf through its exact
@@ -181,7 +183,7 @@ pub fn materialize_lazy(
     leaf.attach(solver, node_id, group_id, child, scratch);
     let node = solver.arena.get(child);
     if !node.is_initialized()
-        && node.bound.read().width() > crate::solver::frontier::min_gap(solver.options.tolerance)
+        && node.bound.read().width() > crate::solver::frontier::min_gap(solver.tolerance())
     {
         super::initialize_node(solver, child);
         scratch.dirty_parents.push(child);

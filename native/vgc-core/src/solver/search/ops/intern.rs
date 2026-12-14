@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use crate::solver::arena::{BoundedOutcome, CellGroupId, NodeId, DEFAULT_LOWER, DEFAULT_UPPER};
 use crate::solver::backup::BackupScratch;
-use crate::solver::search::SharedSolver;
+use crate::solver::search::Advance;
 use crate::solver::signatures::{JointMonoPpSignature, MonotoneBoxData, SolverTransitionOutcome};
 use crate::state::PersistentState;
 
-use super::{intern_canonical, intern_state};
+use super::{intern_canonical, intern_state, InternResult};
 
 /// A lazy outcome that must be subscribed to dominance wakeups.
 pub(super) struct LazyWatch {
@@ -26,10 +26,16 @@ pub(super) struct LazyWatch {
 
 impl LazyWatch {
     /// Registers the watcher. Must run after the parent matrix lock is dropped.
-    pub(super) fn register(self, solver: &SharedSolver, parent: NodeId, group_id: CellGroupId) {
+    pub(super) fn register(
+        self,
+        solver: &Advance,
+        parent: NodeId,
+        group_id: CellGroupId,
+        scratch: &mut BackupScratch,
+    ) {
         solver.dominance.register_lazy_watchers(
             &solver.arena,
-            self.state,
+            self.state.clone(),
             self.joint_sig.as_ref(),
             parent,
             group_id,
@@ -40,13 +46,21 @@ impl LazyWatch {
             self.lower,
             self.upper,
         );
+        // Close the gap between the initial TT miss and subscription.
+        if let Some(child) = solver.tt.get(&self.state) {
+            let mut wakes = Vec::new();
+            solver
+                .dominance
+                .on_node_interned(&self.state, child, &mut wakes);
+            solver.apply_interned_wakes(&wakes, scratch);
+        }
     }
 }
 
 /// Interns or lazily records one concrete child.
 #[allow(clippy::too_many_arguments)]
 fn concrete_outcome(
-    solver: &SharedSolver,
+    solver: &Advance,
     prob: f64,
     state: Arc<PersistentState>,
     faint_mask: u16,
@@ -54,7 +68,7 @@ fn concrete_outcome(
     local_idx: usize,
     watches: &mut Vec<LazyWatch>,
     scratch: &mut BackupScratch,
-) -> Option<BoundedOutcome> {
+) -> InternResult<BoundedOutcome> {
     if !use_lazy {
         return intern_state(solver, Arc::unwrap_or_clone(state), scratch)
             .map(|id| BoundedOutcome::concrete_interned(prob, id, faint_mask));
@@ -62,7 +76,7 @@ fn concrete_outcome(
     let query = solver.query_lazy(&state, (0, false, 0, false));
     if let Some(id) = query.node {
         solver.stats.memo_hits.fetch_add(1, Ordering::Relaxed);
-        return Some(BoundedOutcome::concrete_interned(prob, id, faint_mask));
+        return Ok(BoundedOutcome::concrete_interned(prob, id, faint_mask));
     }
     let mut outcome = BoundedOutcome::concrete_lazy(prob, state.clone(), faint_mask);
     outcome.write_lazy_both(&query);
@@ -79,13 +93,13 @@ fn concrete_outcome(
             upper: query.upper,
         });
     }
-    Some(outcome)
+    Ok(outcome)
 }
 
 /// Resolves one box corner into the outcome's child slot or a lazy watcher.
 #[allow(clippy::too_many_arguments)]
 fn resolve_corner(
-    solver: &SharedSolver,
+    solver: &Advance,
     outcome: &mut BoundedOutcome,
     is_lower: bool,
     state: Option<PersistentState>,
@@ -94,9 +108,9 @@ fn resolve_corner(
     local_idx: usize,
     watches: &mut Vec<LazyWatch>,
     scratch: &mut BackupScratch,
-) {
+) -> InternResult<()> {
     let Some(state) = state else {
-        return;
+        return Ok(());
     };
     let req = if is_lower {
         (req_faint, req_drain, 0, false)
@@ -111,17 +125,16 @@ fn resolve_corner(
         } else {
             outcome.upper_child = Some(id);
         }
-        return;
+        return Ok(());
     }
     if crate::engine::terminal_utility(&state).is_some() {
-        if let Some(id) = intern_canonical(solver, state, scratch) {
-            if is_lower {
-                outcome.child = Some(id);
-            } else {
-                outcome.upper_child = Some(id);
-            }
+        let id = intern_canonical(solver, state, scratch)?;
+        if is_lower {
+            outcome.child = Some(id);
+        } else {
+            outcome.upper_child = Some(id);
         }
-        return;
+        return Ok(());
     }
     if is_lower {
         outcome.write_lazy_lower(&query);
@@ -146,17 +159,17 @@ fn resolve_corner(
             upper: query.upper,
         });
     }
+    Ok(())
 }
-
 /// Turns a monotone box into a bounded outcome with interned or lazy corners.
 fn box_outcome(
-    solver: &SharedSolver,
+    solver: &Advance,
     data: Arc<MonotoneBoxData>,
     use_lazy: bool,
     local_idx: usize,
     watches: &mut Vec<LazyWatch>,
     scratch: &mut BackupScratch,
-) -> BoundedOutcome {
+) -> InternResult<BoundedOutcome> {
     let (prob, faint_mask) = (data.prob, data.faint_mask);
     let lo_req = (data.lower_req_no_faint_mask, data.lower_req_no_drain);
     let hi_req = (data.upper_req_no_faint_mask, data.upper_req_no_drain);
@@ -177,30 +190,33 @@ fn box_outcome(
                 local_idx,
                 watches,
                 scratch,
-            );
+            )?;
         }
     } else {
-        outcome.child = lower_state.and_then(|state| intern_canonical(solver, state, scratch));
-        outcome.upper_child =
-            upper_state.and_then(|state| intern_canonical(solver, state, scratch));
+        outcome.child = lower_state
+            .map(|state| intern_canonical(solver, state, scratch))
+            .transpose()?;
+        outcome.upper_child = upper_state
+            .map(|state| intern_canonical(solver, state, scratch))
+            .transpose()?;
     }
-    match outcome.child {
+    Ok(match outcome.child {
         Some(child) if !has_cond && outcome.child == outcome.upper_child => {
             BoundedOutcome::concrete_interned(prob, child, faint_mask)
         }
         _ => outcome,
-    }
+    })
 }
 
 pub(super) fn intern_outcome(
-    solver: &SharedSolver,
+    solver: &Advance,
     outcome: SolverTransitionOutcome,
     use_lazy: bool,
     local_idx: usize,
     watches: &mut Vec<LazyWatch>,
     scratch: &mut BackupScratch,
-) -> Option<BoundedOutcome> {
-    Some(match outcome {
+) -> InternResult<BoundedOutcome> {
+    Ok(match outcome {
         SolverTransitionOutcome::Terminal {
             prob,
             utility,
@@ -214,7 +230,7 @@ pub(super) fn intern_outcome(
             solver, prob, state, faint_mask, use_lazy, local_idx, watches, scratch,
         )?,
         SolverTransitionOutcome::MonotoneBox(data) => {
-            box_outcome(solver, data, use_lazy, local_idx, watches, scratch)
+            box_outcome(solver, data, use_lazy, local_idx, watches, scratch)?
         }
     })
 }

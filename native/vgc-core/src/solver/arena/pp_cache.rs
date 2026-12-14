@@ -13,9 +13,7 @@ use smallvec::SmallVec;
 use crate::context::StaticContext;
 use crate::engine::{terminal_utility, ActionObservation, StepOutcome, StepResult};
 use crate::solver::signatures::canonical_masked_state;
-use crate::state::{
-    shard_for_hash, BattlePhase, PersistentState, PreHashedBucketMap, SideAction,
-};
+use crate::state::{shard_for_hash, BattlePhase, PersistentState, PreHashedBucketMap, SideAction};
 
 /// Per-Pokemon PP deltas. None means "leave the template slot untouched".
 pub type PpDelta = Option<[i8; 4]>;
@@ -61,6 +59,7 @@ pub struct PpTemplateEntry {
 /// Sharded template store with a per-shard cap.
 #[derive(Debug)]
 pub struct PpTemplateCache {
+    pub(crate) memory: std::sync::Arc<crate::solver::memory_budget::MemoryBudget>,
     shards: Box<[RwLock<PreHashedBucketMap<PpTemplateKey, PpTemplateEntry>>]>,
 }
 
@@ -72,26 +71,45 @@ impl PpTemplateCache {
         let shards = (0..Self::NUM_SHARDS)
             .map(|_| RwLock::new(PreHashedBucketMap::new()))
             .collect();
-        Self { shards }
+        Self {
+            shards,
+            memory: Default::default(),
+        }
     }
 
     pub(crate) fn heap_bytes(
         &self,
         counts: &mut crate::solver::memory_report::MemoryCounts,
     ) -> usize {
-        use crate::solver::memory_report::{shard_bytes, spill, state_bytes, vec_bytes};
-        shard_bytes(&self.shards, |key, template| {
+        crate::solver::memory_report::shard_bytes(&self.shards, |key, template| {
             counts.pp_cache_entries += 1;
             counts.pp_cache_outcomes += template.entries.len();
-            let mut bytes = state_bytes(&key.masked_state)
-                + spill(&key.p1)
-                + spill(&key.p2)
-                + vec_bytes(&template.entries);
-            for outcome in &template.entries {
-                bytes += state_bytes(&outcome.state) + outcome.dpp.iter().map(spill).sum::<usize>();
-            }
-            bytes
+            Self::entry_bytes(key, template)
         })
+    }
+
+    fn entry_bytes(key: &PpTemplateKey, template: &PpTemplateEntry) -> usize {
+        use crate::solver::memory_report::{spill, state_bytes, vec_bytes};
+        let mut bytes = state_bytes(&key.masked_state)
+            + spill(&key.p1)
+            + spill(&key.p2)
+            + vec_bytes(&template.entries);
+        for outcome in &template.entries {
+            bytes += state_bytes(&outcome.state) + outcome.dpp.iter().map(spill).sum::<usize>();
+        }
+        bytes
+    }
+
+    fn clear_shard(&self, map: &mut PreHashedBucketMap<PpTemplateKey, PpTemplateEntry>) {
+        let before = map.heap_bytes(Self::entry_bytes);
+        map.clear();
+        self.memory.resize(before, map.storage_at(0));
+    }
+
+    pub fn clear(&self) {
+        for shard in &self.shards {
+            self.clear_shard(&mut shard.write().unwrap_or_else(|e| e.into_inner()));
+        }
     }
 
     #[inline]
@@ -115,8 +133,9 @@ impl PpTemplateCache {
         let shard = self.shards[shard_for_hash(hash, Self::NUM_SHARDS)]
             .read()
             .unwrap_or_else(|e| e.into_inner());
-        let entry =
-            shard.get_by(hash, |k| k.p1 == *p1 && k.p2 == *p2 && k.masked_state == *masked_state)?;
+        let entry = shard.get_by(hash, |k| {
+            k.p1 == *p1 && k.p2 == *p2 && k.masked_state == *masked_state
+        })?;
         let mut outcomes = Vec::with_capacity(entry.entries.len());
         for cached in &entry.entries {
             let state = instantiate_state(&cached.state, in_state, &cached.dpp)?;
@@ -144,7 +163,7 @@ impl PpTemplateCache {
         self.lookup_by_ref(&key.masked_state, &key.p1, &key.p2, in_state)
     }
 
-    /// Stores a template entry, cloning key parts only when actually inserting.
+    /// Stores a template entry from borrowed key parts.
     pub fn store_by_ref(
         &self,
         masked_state: &PersistentState,
@@ -154,45 +173,15 @@ impl PpTemplateCache {
         result: &StepResult,
         complete: bool,
     ) {
-        let hash = Self::hash_parts(masked_state, p1, p2);
-        let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
-        if !complete {
-            let map = shard.read().unwrap_or_else(|e| e.into_inner());
-            if map
-                .get_by(hash, |k| {
-                    k.p1 == *p1 && k.p2 == *p2 && k.masked_state == *masked_state
-                })
-                .is_some_and(|existing| existing.complete)
-            {
-                return;
-            }
-        }
-        let Some(entries) = build_entries(in_state, result) else {
-            return;
-        };
-        let key = PpTemplateKey {
-            masked_state: masked_state.clone(),
-            p1: p1.clone(),
-            p2: p2.clone(),
-        };
-        let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = map.get(hash, &key) {
-            if existing.complete && !complete {
-                return;
-            }
-        }
-        if map.len() >= Self::PER_SHARD_LIMIT {
-            map.clear();
-        }
-        map.insert(
-            hash,
-            key,
-            PpTemplateEntry {
-                entries,
-                remaining_mass: result.remaining_mass,
-                complete,
-                obs: result.obs,
+        self.store(
+            PpTemplateKey {
+                masked_state: masked_state.clone(),
+                p1: p1.clone(),
+                p2: p2.clone(),
             },
+            in_state,
+            result,
+            complete,
         );
     }
 
@@ -203,36 +192,59 @@ impl PpTemplateCache {
         result: &StepResult,
         complete: bool,
     ) {
+        self.store_limited(key, in_state, result, complete, 0);
+    }
+
+    pub(crate) fn store_limited(
+        &self,
+        key: PpTemplateKey,
+        in_state: &PersistentState,
+        result: &StepResult,
+        complete: bool,
+        cap: usize,
+    ) -> bool {
         let hash = Self::hash_parts(&key.masked_state, &key.p1, &key.p2);
         let shard = &self.shards[shard_for_hash(hash, Self::NUM_SHARDS)];
         if !complete {
             let map = shard.read().unwrap_or_else(|e| e.into_inner());
-            if map.get(hash, &key).is_some_and(|existing| existing.complete) {
-                return;
+            if map
+                .get(hash, &key)
+                .is_some_and(|existing| existing.complete)
+            {
+                return true;
             }
         }
         let Some(entries) = build_entries(in_state, result) else {
-            return;
+            return true;
         };
         let mut map = shard.write().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = map.get(hash, &key) {
             if existing.complete && !complete {
-                return;
+                return true;
             }
         }
         if map.len() >= Self::PER_SHARD_LIMIT {
-            map.clear();
+            self.clear_shard(&mut map);
         }
-        map.insert(
-            hash,
-            key,
-            PpTemplateEntry {
-                entries,
-                remaining_mass: result.remaining_mass,
-                complete,
-                obs: result.obs,
-            },
-        );
+        let entry = PpTemplateEntry {
+            entries,
+            remaining_mass: result.remaining_mass,
+            complete,
+            obs: result.obs,
+        };
+        let before = map.storage_at(hash);
+        let old = map
+            .get(hash, &key)
+            .map_or(0, |v| Self::entry_bytes(&key, v));
+        let bytes = Self::entry_bytes(&key, &entry);
+        let growth = bytes.saturating_sub(old);
+        if !self.memory.admit(growth, cap) {
+            return false;
+        }
+        map.insert(hash, key, entry);
+        self.memory
+            .resize(before + old + growth, map.storage_at(hash) + bytes);
+        true
     }
 
     pub fn len(&self) -> usize {

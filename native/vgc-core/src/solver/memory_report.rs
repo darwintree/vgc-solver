@@ -164,30 +164,37 @@ impl SharedAllocations {
             0
         }
     }
+
+    pub(crate) fn box_bytes(&mut self, data: &Arc<MonotoneBoxData>) -> Option<(usize, usize)> {
+        if !self.first(data) {
+            return None;
+        }
+        let mut payload = arc_bytes(data)
+            + self.state_bytes(&data.base_state)
+            + vec_bytes(&data.axes)
+            + self.distribution_bytes(&data.axes);
+        let mut items = 0;
+        if let Some(tail) = &data.tail {
+            let backing = &tail.data;
+            if self.first(backing) {
+                // A cursor retains the consumed prefix as well.
+                items = arc_bytes(backing) + size_of_val(&*backing.items);
+                payload += size_of_val(&*backing.axes) + self.distribution_bytes(&backing.axes);
+                for item in &backing.items {
+                    payload += self.state_bytes(&item.base);
+                }
+            }
+        }
+        Some((payload, items))
+    }
 }
 
 impl MemoryReport {
     fn record_box(&mut self, data: &Arc<MonotoneBoxData>, seen: &mut SharedAllocations) {
-        if !seen.first(data) {
-            return;
-        }
-        self.counts.total_boxes += 1;
-        self.lazy_snapshots_and_boxes += arc_bytes(data)
-            + seen.state_bytes(&data.base_state)
-            + vec_bytes(&data.axes)
-            + seen.distribution_bytes(&data.axes);
-        if let Some(tail) = &data.tail {
-            let backing = &tail.data;
-            if seen.first(backing) {
-                // A cursor retains the consumed prefix as well.
-                self.matrix_groups_and_outcomes +=
-                    arc_bytes(backing) + size_of_val(&*backing.items);
-                self.lazy_snapshots_and_boxes +=
-                    size_of_val(&*backing.axes) + seen.distribution_bytes(&backing.axes);
-                for item in &backing.items {
-                    self.lazy_snapshots_and_boxes += seen.state_bytes(&item.base);
-                }
-            }
+        if let Some((payload, items)) = seen.box_bytes(data) {
+            self.counts.total_boxes += 1;
+            self.lazy_snapshots_and_boxes += payload;
+            self.matrix_groups_and_outcomes += items;
         }
     }
 
@@ -228,19 +235,7 @@ impl MemoryReport {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .heap_bytes();
-        if let Some(Some(sig)) = node.mono_sig.get() {
-            self.arena_node_signatures += state_bytes(&sig.group_key) + spill(&sig.vec);
-        }
-        if let Some(Some(sig)) = node.pp_sig.get() {
-            self.arena_node_signatures += state_bytes(&sig.group_key);
-        }
-        if let Some(Some(sig)) = node.joint_sig.get() {
-            self.arena_node_signatures += state_bytes(&sig.group_key.state)
-                + spill(&sig.vec)
-                + spill(&sig.sides)
-                + spill(&sig.bits)
-                + spill(&sig.modes);
-        }
+        self.arena_node_signatures += signature_bytes(node);
         if let Some(Some(info)) = node.protect_info.get() {
             self.arena_actions_and_meta += state_bytes(&info.base_key);
         }
@@ -266,21 +261,33 @@ impl MemoryReport {
     }
 }
 
+pub(crate) fn signature_bytes(node: &SearchNode) -> usize {
+    let mut bytes = 0;
+    if let Some(Some(sig)) = node.mono_sig.get() {
+        bytes += state_bytes(&sig.group_key) + spill(&sig.vec);
+    }
+    if let Some(Some(sig)) = node.pp_sig.get() {
+        bytes += state_bytes(&sig.group_key);
+    }
+    if let Some(Some(sig)) = node.joint_sig.get() {
+        bytes += state_bytes(&sig.group_key.state)
+            + spill(&sig.vec)
+            + spill(&sig.sides)
+            + spill(&sig.bits)
+            + spill(&sig.modes);
+    }
+    bytes
+}
 impl SharedSolver {
-    /// Call after all workers have joined. Only this traversal builds the
-    /// pointer set. Matrix snapshots take precedence over shared watcher keys.
+    /// Call after all workers have joined. This traversal deduplicates shared
+    /// allocations across the entire graph. Matrix snapshots take precedence over shared watcher keys.
     pub fn memory_report(&self) -> MemoryReport {
         let mut seen = SharedAllocations::default();
         let mut report = MemoryReport {
             solver_and_context: size_of_val(self)
+                + arc_bytes(&self.memory)
                 + self.analyzer.heap_bytes()
-                + vec_bytes(&self.ctx.struggle_move.secondaries)
-                + self
-                    .stop_reason
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .map_or(0, String::capacity),
+                + vec_bytes(&self.ctx.struggle_move.secondaries),
             arena_node_structs: self.arena.storage_bytes(),
             tt_table: self.tt.heap_bytes(),
             dominance_monotone: self.dominance.monotone.heap_bytes(),
