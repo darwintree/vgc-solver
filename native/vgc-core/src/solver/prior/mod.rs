@@ -35,9 +35,9 @@ fn budget(m: usize, n: usize, ms: u64) -> Option<Duration> {
         return None;
     }
     Some(Duration::from_millis(if ms == 0 {
-        24
+        36
     } else {
-        (ms / 25).min(24)
+        (ms / 25).min(36)
     }))
 }
 
@@ -62,8 +62,11 @@ pub(crate) fn build(
         rows,
         cols,
     };
+    let est_deadline = deadline
+        .checked_sub(Duration::from_millis(3))
+        .unwrap_or(deadline);
     let prior = position
-        .estimate(solver.options.threads, deadline - Duration::from_millis(3))
+        .estimate(solver.options.threads, est_deadline)
         .and_then(|cells| {
             let (row, col, value) = pcfr::solve(&cells, rows.len(), cols.len(), deadline)?;
             Some(Prior {

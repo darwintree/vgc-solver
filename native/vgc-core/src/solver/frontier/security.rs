@@ -17,13 +17,39 @@ use super::scan::{
 use super::{Candidate, FrontierConfig, FrontierScratch, SelectionPolicy};
 
 /// A mixed solution on a partially revealed matrix can concentrate every
-/// worker on one reply. While just one endpoint is flat, the pilot and even
-/// workers keep probing pure certificates. Odd workers retain auto selection.
-pub(super) fn probe_pure(config: &FrontierConfig, bound: BoundSnapshot, large: bool) -> bool {
-    large
+/// worker on one reply. While just one endpoint is flat, or while the interval
+/// is still wide (`> 1.0`) with one side mixed and the opposite side still pure,
+/// the pilot and even workers keep probing pure certificates. Odd workers retain
+/// auto selection.
+pub(super) fn probe_pure(
+    config: &FrontierConfig,
+    matrix: &NodeMatrix,
+    bound: BoundSnapshot,
+    large: bool,
+) -> bool {
+    if !(large
         && config.selection_policy == SelectionPolicy::Auto
-        && config.worker_id.is_multiple_of(2)
-        && ((bound.lower <= DEFAULT_LOWER + EPSILON) != (bound.upper >= DEFAULT_UPPER - EPSILON))
+        && config.worker_id.is_multiple_of(2))
+    {
+        return false;
+    }
+    let flat_lower = bound.lower <= DEFAULT_LOWER + EPSILON;
+    let flat_upper = bound.upper >= DEFAULT_UPPER - EPSILON;
+    if flat_lower != flat_upper {
+        return true;
+    }
+    if bound.width() <= 1.0 {
+        return false;
+    }
+    let lower_mixed = matrix
+        .lower_solution
+        .as_ref()
+        .is_some_and(|s| s.value > matrix.best_pure_row_floor + 1e-3);
+    let upper_mixed = matrix
+        .upper_solution
+        .as_ref()
+        .is_some_and(|s| s.value < matrix.best_pure_col_ceil - 1e-3);
+    lower_mixed != upper_mixed
 }
 
 struct Axis<'a> {
@@ -104,9 +130,13 @@ impl<'a> Axis<'a> {
         }
     }
 
-    fn ranks_above(&self, a: usize, b: usize) -> bool {
+    fn ranks_above(&self, a: usize, b: usize, ignore_mean: bool) -> bool {
         let floor = self.signed(self.floor[a] - self.floor[b]);
-        let mean = self.signed(self.sum[a] - self.sum[b]) / self.responses as f64;
+        let mean = if ignore_mean {
+            0.0
+        } else {
+            self.signed(self.sum[a] - self.sum[b]) / self.responses as f64
+        };
         if floor.abs() <= TIE && mean.abs() <= TIE {
             if let Some(p) = self.prior.filter(|p| p.guide_axes) {
                 let weights = if self.lower { &p.row } else { &p.col };
@@ -134,12 +164,21 @@ impl<'a> Axis<'a> {
             && self
                 .prior
                 .is_some_and(|p| p.guide_axes && self.signed(p.value) > 0.65);
+        let hedge_warmup = stuck
+            && self.responses >= 16
+            && self.matrix.prior.as_ref().is_some_and(|p| p.guide_axes);
         for a in 0..self.floor.len() {
             let opt = self.signed(self.optimistic[a]);
             if opt <= self.incumbent + TIE {
                 continue;
             }
             let proven = self.signed(self.floor[a]) > DEFAULT_LOWER + EPSILON;
+            // A pure action whose certified floor is already within 0.25 of the
+            // opposite bound (and still able to close the root) should finish
+            // tightening its remaining replies before rotating to unexpanded lines.
+            let near_closed = proven
+                && opt >= self.target - width.max(TIE)
+                && self.target - self.signed(self.floor[a]) <= 0.25;
 
             let close = self.large
                 && ((focus && opt > self.incumbent + 0.4)
@@ -150,7 +189,9 @@ impl<'a> Axis<'a> {
                 if !proven && self.signed(self.sum[a]) <= -(self.responses as f64) + EPSILON {
                     round += self.opaque[a].load(Ordering::Relaxed) >> 5;
                 }
-                let probes_per_reply = if focus {
+                let probes_per_reply = if near_closed {
+                    64
+                } else if focus {
                     32
                 } else if proven {
                     8
@@ -160,21 +201,35 @@ impl<'a> Axis<'a> {
                 let step = (self.responses * probes_per_reply).max(64);
                 round += self.stalls[a].load(Ordering::Relaxed) / step as i32;
             }
-            // L5.3: among promising actions in this exploration round, finish
-            // the one with fewest responses still pinning the certificate.
-            let blockers = if stuck { self.blockers[a] } else { 0 };
-            let rank = (close, -round, usize::MAX - blockers);
-            if best
-                .is_none_or(|b| rank > best_rank || (rank == best_rank && self.ranks_above(a, b)))
-            {
+            // L5.3: finish the line with fewest blockers; on prior-guided roots
+            // require 8 cleared replies before a 1-cell race pulls hedging workers.
+            let cleared = self.responses.saturating_sub(self.blockers[a]);
+            let progress = if !stuck || (hedge_warmup && cleared < 8) {
+                0
+            } else {
+                cleared
+            };
+            let rank = (close, -round, progress);
+            let ignore_mean = hedge_warmup && progress == 0;
+            if best.is_none_or(|b| {
+                rank > best_rank || (rank == best_rank && self.ranks_above(a, b, ignore_mean))
+            }) {
                 best = Some(a);
                 best_rank = rank;
             }
         }
         let chosen = best.unwrap_or_else(|| {
-            (1..self.floor.len()).fold(0, |b, a| if self.ranks_above(a, b) { a } else { b })
+            (1..self.floor.len()).fold(
+                0,
+                |b, a| if self.ranks_above(a, b, false) { a } else { b },
+            )
         });
+        let chosen_near_closed = self.large
+            && self.signed(self.floor[chosen]) > DEFAULT_LOWER + EPSILON
+            && self.signed(self.optimistic[chosen]) >= self.target - width.max(TIE)
+            && self.target - self.signed(self.floor[chosen]) <= 0.25;
         if !self.focused
+            && !chosen_near_closed
             && root_turn.is_some_and(|turn| turn > 16 && turn & 3 == if self.lower { 3 } else { 2 })
         {
             return self.alternative(chosen, width).unwrap_or(chosen);
@@ -383,7 +438,7 @@ pub(crate) fn choose(
             .as_ref()
             .is_some_and(|s| s.value < matrix.best_pure_col_ceil - eps)
     };
-    if mixed && !probe_pure(config, bound, axis.large) {
+    if mixed && !probe_pure(config, matrix, bound, axis.large) {
         return joint::choose_unexpanded(config, matrix, false, conc, scratch);
     }
     let a = axis.select(
@@ -432,188 +487,5 @@ pub(crate) fn note_stall(matrix: &NodeMatrix, i: usize, j: usize, step_lower: bo
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::solver::frontier::policy::{choose_direction, refresh_axis_stats};
-
-    #[test]
-    fn alternative_requires_a_majority_against_the_current_incumbent() {
-        for lower in [true, false] {
-            let mut matrix = NodeMatrix::new(7, 7);
-            // The first line has a higher sum but only three useful replies.
-            for (a, values) in [(1, &[1., 1., 1.][..]), (2, &[-0.2; 4]), (3, &[0.1; 4])] {
-                for (b, &v) in values.iter().enumerate() {
-                    if lower {
-                        matrix.lower_matrix[a * 7 + b] = v;
-                    } else {
-                        matrix.upper_matrix[b * 7 + a] = -v;
-                    }
-                }
-            }
-            refresh_axis_stats(&mut matrix);
-            let mut bound = BoundSnapshot::default_unbounded();
-            let pick = |b| Axis::new(&matrix, b, lower, None).alternative(0, 0.04);
-            assert_eq!(pick(bound), Some(3));
-            if lower {
-                bound.lower = 0.2;
-            } else {
-                bound.upper = -0.2;
-            }
-            assert_eq!(pick(bound), None);
-        }
-    }
-
-    #[test]
-    fn one_sided_focus_preserves_counter_probes() {
-        for lower in [true, false] {
-            let mut matrix = NodeMatrix::new(6, 6);
-            matrix.prior = Some(Box::new(crate::solver::prior::Prior {
-                guide_axes: true,
-                row: vec![1. / 6.; 6],
-                col: vec![1. / 6.; 6],
-                value: if lower { 0.9 } else { -0.9 },
-                cells: vec![0.; 36],
-            }));
-            let mut bound = BoundSnapshot::default_unbounded();
-            assert!(!Axis::new(&matrix, bound, lower, None).focused);
-            if lower {
-                bound.lower = 0.1;
-            } else {
-                bound.upper = -0.1;
-            }
-            assert!(!Axis::new(&matrix, bound, lower, None).focused);
-            let prior = matrix.prior.as_mut().unwrap();
-            let weights = if lower {
-                &mut prior.row
-            } else {
-                &mut prior.col
-            };
-            weights.fill(0.08);
-            weights[0] = 0.6;
-            let mut scratch = FrontierScratch::new();
-            let cfg = FrontierConfig::default();
-            for t in 1..=16 {
-                scratch.begin_turn();
-                assert_eq!(
-                    choose_direction(&cfg, &matrix, bound, &mut scratch),
-                    lower ^ (t == 16)
-                );
-            }
-            assert!(Axis::new(&matrix, bound, lower, None).focused);
-            assert!(!Axis::new(&matrix, bound, !lower, None).focused);
-            if lower {
-                bound.lower = -0.1;
-            } else {
-                bound.upper = 0.1;
-            }
-            assert!(!Axis::new(&matrix, bound, lower, None).focused);
-        }
-    }
-
-    #[test]
-    fn large_matrix_virtual_loss_prefers_idle_refutation_and_diversifies_busy_cells() {
-        for lower in [true, false] {
-            let arena = ChunkedArena::new();
-            let mut matrix = NodeMatrix::new(6, 6);
-            if lower {
-                // Row 0 has a narrow refutation reply at col 1 ([-1.0, -0.84], gap = 0.16).
-                matrix.upper_matrix[1] = -0.84;
-            } else {
-                // Col 0 has a narrow refutation reply at row 1 ([0.84, 1.0], gap = 0.16).
-                matrix.lower_matrix[6] = 0.84;
-            }
-            refresh_axis_stats(&mut matrix);
-            let bound = BoundSnapshot::default_unbounded();
-            let axis = Axis::new(&matrix, bound, lower, None);
-            let conc = CellConcurrency::new(6, 6);
-            let cfg = FrontierConfig {
-                virtual_loss: true,
-                worker_id: 1,
-                ..FrontierConfig::default()
-            };
-
-            let empty = FxHashSet::default();
-            let target = if lower { (0, 1) } else { (1, 0) };
-            let idle = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
-            assert_eq!((idle.i, idle.j), target);
-
-            {
-                let _busy = conc.enter_in_flight(target.0, target.1);
-                let diverted = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
-                assert_ne!((diverted.i, diverted.j), target);
-            }
-
-            assert!(conc.try_claim_expand(target.0, target.1));
-            let diverted_expand = axis.response(&arena, &cfg, Some(&conc), 0, &empty).unwrap();
-            assert_ne!((diverted_expand.i, diverted_expand.j), target);
-        }
-    }
-
-    #[test]
-    fn capped_incumbent_on_flat_opposite_bound_reserves_counter_probes() {
-        for lower in [true, false] {
-            let mut matrix = NodeMatrix::new(6, 6);
-            if lower {
-                // Row 0 is the incumbent with floor -0.3 and optimistic cap -0.1 (< +1.0).
-                for j in 0..6 {
-                    matrix.lower_matrix[j] = -0.3;
-                }
-                matrix.upper_matrix[0] = -0.1;
-            } else {
-                // Col 0 is the incumbent with ceil 0.3 and optimistic cap 0.1 (> -1.0).
-                for i in 0..6 {
-                    matrix.upper_matrix[i * 6] = 0.3;
-                }
-                matrix.lower_matrix[0] = 0.1;
-            }
-            refresh_axis_stats(&mut matrix);
-            let mut bound = BoundSnapshot::default_unbounded();
-            if lower {
-                bound.lower = -0.3;
-            } else {
-                bound.upper = 0.3;
-            }
-            let cfg = FrontierConfig {
-                scheduler_width: 0.04,
-                ..FrontierConfig::default()
-            };
-            let mut scratch = FrontierScratch::new();
-            for t in 1..=24 {
-                scratch.begin_turn();
-                let expected = if t <= 16 {
-                    lower
-                } else {
-                    lower ^ (t & 3 == 0)
-                };
-                assert_eq!(choose_direction(&cfg, &matrix, bound, &mut scratch), expected);
-            }
-        }
-    }
-
-    #[test]
-    fn small_matrix_breaks_flat_ties_by_optimistic_cap() {
-        // Upper proof on a 2x4 matrix: all columns have flat ceil=1.0, but col 1 has a lower optimistic cap.
-        let mut matrix = NodeMatrix::new(2, 4);
-        matrix.lower_matrix[0] = 0.94;
-        matrix.lower_matrix[1] = 0.90;
-        matrix.lower_matrix[2] = 0.94;
-        matrix.lower_matrix[3] = 0.94;
-        refresh_axis_stats(&mut matrix);
-        let mut bound = BoundSnapshot::default_unbounded();
-        bound.lower = 0.90;
-        let axis = Axis::new(&matrix, bound, false, None);
-        assert_eq!(axis.select(0.04, Some(1)), 1);
-
-        // Lower proof mirror on a 4x2 matrix: all rows have flat floor=-1.0, row 1 has higher optimistic cap.
-        let mut matrix = NodeMatrix::new(4, 2);
-        matrix.upper_matrix[0] = -0.94;
-        matrix.upper_matrix[2] = -0.90;
-        matrix.upper_matrix[4] = -0.94;
-        matrix.upper_matrix[6] = -0.94;
-        refresh_axis_stats(&mut matrix);
-        let mut bound = BoundSnapshot::default_unbounded();
-        bound.upper = -0.90;
-        let axis = Axis::new(&matrix, bound, true, None);
-        assert_eq!(axis.select(0.04, Some(1)), 1);
-    }
-}
+#[path = "tests_security.rs"]
+mod tests;

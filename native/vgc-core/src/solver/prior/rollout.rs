@@ -6,10 +6,13 @@
 //! Phase 2 evaluates the exact non-additive `K x K` submatrix over the top
 //! candidates with two independent CRN streams so PCFR+ sees real interactions.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, RwLock};
+use std::time::Instant;
+
 use crate::context::StaticContext;
 use crate::engine::{action_order::greedy_action, terminal_utility, turn::sample_phase};
 use crate::state::{BattlePhase, PersistentState, SideAction, TurnScratch};
-use std::time::Instant;
 
 const PRIMARY_SEED: u64 = 42;
 const SECOND_SEED: u64 = 997;
@@ -57,7 +60,12 @@ pub(super) fn pick_best_unused(scores: &[f32], used: &[bool], maximize: bool) ->
     best.map(|(idx, _)| idx)
 }
 
-pub(super) fn top_candidates(anchors: &[usize], sums: &[f32], limit: usize, maximize: bool) -> Vec<usize> {
+pub(super) fn top_candidates(
+    anchors: &[usize],
+    sums: &[f32],
+    limit: usize,
+    maximize: bool,
+) -> Vec<usize> {
     let cap = limit.min(sums.len());
     let mut out = Vec::with_capacity(cap);
     let mut in_set = vec![false; sums.len()];
@@ -82,6 +90,153 @@ pub(super) fn top_candidates(anchors: &[usize], sums: &[f32], limit: usize, maxi
         }
     }
     out
+}
+
+struct WaveState {
+    generation: u64,
+    remaining_helpers: usize,
+    shutdown: bool,
+}
+
+struct SharedPool {
+    wave: Mutex<WaveState>,
+    wake_helpers: Condvar,
+    wake_main: Condvar,
+    tasks: RwLock<Vec<(usize, usize, u64)>>,
+    out: Vec<AtomicU32>,
+    next_task: AtomicUsize,
+    aborted: AtomicBool,
+}
+
+struct HelperWaveGuard<'a>(&'a SharedPool);
+
+impl Drop for HelperWaveGuard<'_> {
+    fn drop(&mut self) {
+        let mut w = self.0.wave.lock().unwrap_or_else(|e| e.into_inner());
+        w.remaining_helpers = w.remaining_helpers.saturating_sub(1);
+        if w.remaining_helpers == 0 {
+            self.0.wake_main.notify_one();
+        }
+    }
+}
+
+impl SharedPool {
+    fn new(max_tasks: usize) -> Self {
+        Self {
+            wave: Mutex::new(WaveState {
+                generation: 0,
+                remaining_helpers: 0,
+                shutdown: false,
+            }),
+            wake_helpers: Condvar::new(),
+            wake_main: Condvar::new(),
+            tasks: RwLock::new(Vec::with_capacity(max_tasks)),
+            out: (0..max_tasks).map(|_| AtomicU32::new(0)).collect(),
+            next_task: AtomicUsize::new(0),
+            aborted: AtomicBool::new(false),
+        }
+    }
+
+    fn work_wave(&self, pos: &Position<'_>, deadline: Instant, scratch: &mut TurnScratch) {
+        let tasks = self.tasks.read().unwrap_or_else(|e| e.into_inner());
+        let len = tasks.len();
+        loop {
+            if self.aborted.load(Ordering::Relaxed) {
+                return;
+            }
+            let idx = self.next_task.fetch_add(1, Ordering::Relaxed);
+            if idx >= len {
+                return;
+            }
+            if Instant::now() >= deadline {
+                self.aborted.store(true, Ordering::Relaxed);
+                return;
+            }
+            let (i, j, seed) = tasks[idx];
+            match pos.play(i, j, seed, scratch, deadline) {
+                Some(v) => self.out[idx].store(v.to_bits(), Ordering::Relaxed),
+                None => {
+                    self.aborted.store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn helper_loop(&self, pos: &Position<'_>, deadline: Instant) {
+        let mut scratch = TurnScratch::new();
+        let mut seen_gen = 0u64;
+        loop {
+            {
+                let mut w = self.wave.lock().unwrap_or_else(|e| e.into_inner());
+                while !w.shutdown && w.generation == seen_gen {
+                    w = self.wake_helpers.wait(w).unwrap_or_else(|e| e.into_inner());
+                }
+                if w.shutdown {
+                    return;
+                }
+                seen_gen = w.generation;
+            }
+            let _done = HelperWaveGuard(self);
+            self.work_wave(pos, deadline, &mut scratch);
+        }
+    }
+
+    fn dispatch(
+        &self,
+        pos: &Position<'_>,
+        batch: &[(usize, usize, u64)],
+        dst: &mut [f32],
+        helpers: usize,
+        deadline: Instant,
+        main_scratch: &mut TurnScratch,
+    ) -> Option<()> {
+        if batch.is_empty() {
+            return Some(());
+        }
+        if helpers == 0 {
+            for (&(i, j, seed), slot) in batch.iter().zip(dst.iter_mut()) {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                *slot = pos.play(i, j, seed, main_scratch, deadline)?;
+            }
+            return Some(());
+        }
+        {
+            let mut tasks = self.tasks.write().unwrap_or_else(|e| e.into_inner());
+            tasks.clear();
+            tasks.extend_from_slice(batch);
+        }
+        self.next_task.store(0, Ordering::Release);
+        self.aborted.store(false, Ordering::Release);
+        {
+            let mut w = self.wave.lock().unwrap_or_else(|e| e.into_inner());
+            w.generation += 1;
+            w.remaining_helpers = helpers;
+            self.wake_helpers.notify_all();
+        }
+        self.work_wave(pos, deadline, main_scratch);
+        {
+            let mut w = self.wave.lock().unwrap_or_else(|e| e.into_inner());
+            while w.remaining_helpers > 0 {
+                w = self.wake_main.wait(w).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        if self.aborted.load(Ordering::Acquire) {
+            return None;
+        }
+        for (idx, slot) in dst.iter_mut().enumerate() {
+            *slot = f32::from_bits(self.out[idx].load(Ordering::Relaxed));
+        }
+        Some(())
+    }
+
+    fn shutdown(&self) {
+        let mut w = self.wave.lock().unwrap_or_else(|e| e.into_inner());
+        w.shutdown = true;
+        self.wake_helpers.notify_all();
+    }
 }
 
 impl Position<'_> {
@@ -123,45 +278,37 @@ impl Position<'_> {
         Some((payoff * (1. - 0.04 * turns as f64)) as f32)
     }
 
-    fn run_batch(
-        &self,
-        tasks: &[(usize, usize, u64)],
-        out: &mut [f32],
-        workers: usize,
-        deadline: Instant,
-    ) -> Option<()> {
-        if tasks.is_empty() {
-            return Some(());
-        }
-        let chunk = tasks.len().div_ceil(workers);
+    pub(crate) fn estimate(&self, threads: usize, deadline: Instant) -> Option<Vec<f32>> {
+        let (m, n) = (self.rows.len(), self.cols.len());
+        let max_batch = (m + n).max(SUBMATRIX_K * SUBMATRIX_K + DOUBLE_SEED_K * DOUBLE_SEED_K);
+        let workers = threads.clamp(1, 64);
+        let helpers = workers - 1;
+        let pool = SharedPool::new(max_batch);
+        let mut main_scratch = TurnScratch::new();
+
         std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for (part, slice) in out.chunks_mut(chunk).enumerate() {
-                let start = part * chunk;
-                let mut task = move || {
-                    let mut scratch = TurnScratch::new();
-                    for (offset, dst) in slice.iter_mut().enumerate() {
-                        if Instant::now() >= deadline {
-                            return None;
-                        }
-                        let (i, j, seed) = tasks[start + offset];
-                        *dst = self.play(i, j, seed, &mut scratch, deadline)?;
-                    }
-                    Some(())
-                };
-                if workers == 1 {
-                    return task();
+            let mut spawned = 0usize;
+            for _ in 0..helpers {
+                if std::thread::Builder::new()
+                    .spawn_scoped(scope, || pool.helper_loop(self, deadline))
+                    .is_ok()
+                {
+                    spawned += 1;
                 }
-                handles.push(std::thread::Builder::new().spawn_scoped(scope, task).ok()?);
             }
-            for handle in handles {
-                handle.join().expect("rollout worker panicked")?;
-            }
-            Some(())
+            let result = self.run_estimate_waves(&pool, spawned, deadline, &mut main_scratch);
+            pool.shutdown();
+            result
         })
     }
 
-    pub(crate) fn estimate(&self, threads: usize, deadline: Instant) -> Option<Vec<f32>> {
+    fn run_estimate_waves(
+        &self,
+        pool: &SharedPool,
+        helpers: usize,
+        deadline: Instant,
+        main_scratch: &mut TurnScratch,
+    ) -> Option<Vec<f32>> {
         let (m, n) = (self.rows.len(), self.cols.len());
         let mut sums = vec![0f32; m * n];
         let mut counts = vec![0u8; m * n];
@@ -173,7 +320,6 @@ impl Position<'_> {
         let mut anchor_cols = Vec::with_capacity(MAX_CROSSES);
         let mut tasks = Vec::with_capacity(m + n);
         let mut samples = vec![0f32; m + n];
-        let workers = threads.clamp(1, 64);
 
         let mut next_r = 0usize;
         let mut next_c = 0usize;
@@ -190,8 +336,15 @@ impl Position<'_> {
             for j in 0..n {
                 tasks.push((r, j, PRIMARY_SEED));
             }
-            if self
-                .run_batch(&tasks, &mut samples[..m + n], workers, deadline)
+            if pool
+                .dispatch(
+                    self,
+                    &tasks,
+                    &mut samples[..m + n],
+                    helpers,
+                    deadline,
+                    main_scratch,
+                )
                 .is_none()
             {
                 break;
@@ -265,8 +418,8 @@ impl Position<'_> {
             }
             if !tasks.is_empty() {
                 let mut sub_out = vec![0f32; tasks.len()];
-                if self
-                    .run_batch(&tasks, &mut sub_out, workers, deadline)
+                if pool
+                    .dispatch(self, &tasks, &mut sub_out, helpers, deadline, main_scratch)
                     .is_some()
                 {
                     for (&(i, j, _), &v) in tasks.iter().zip(sub_out.iter()) {

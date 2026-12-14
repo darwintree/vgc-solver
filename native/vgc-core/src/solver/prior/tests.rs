@@ -6,7 +6,7 @@ fn root_budget_is_bounded_and_skips_small_or_short_searches() {
     assert_eq!(budget(48, 60, 3000), None);
     assert_eq!(budget(100, 96, 199), None);
     assert_eq!(budget(100, 96, 200), Some(Duration::from_millis(8)));
-    assert_eq!(budget(120, 120, 0), Some(Duration::from_millis(24)));
+    assert_eq!(budget(120, 120, 0), Some(Duration::from_millis(36)));
 }
 
 #[test]

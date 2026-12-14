@@ -81,7 +81,7 @@ pub(super) fn plan_node(
     }
     let bound = cur.bound.read();
     let node_policy = match config.selection_policy {
-        SelectionPolicy::Auto if security::probe_pure(config, bound, is_large) => {
+        SelectionPolicy::Auto if security::probe_pure(config, &matrix, bound, is_large) => {
             if at_root {
                 scratch.auto_joint = false;
             }

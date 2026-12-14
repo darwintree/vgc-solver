@@ -254,6 +254,20 @@ pub(crate) fn choose_direction(
         }
         return true;
     }
+    if is_large && root_bound.width() > 1.0 && !at_upper && !at_lower {
+        let lower_mixed = matrix
+            .lower_solution
+            .as_ref()
+            .is_some_and(|s| s.value > matrix.best_pure_row_floor + 1e-3);
+        let upper_mixed = matrix
+            .upper_solution
+            .as_ref()
+            .is_some_and(|s| s.value < matrix.best_pure_col_ceil - 1e-3);
+        if lower_mixed != upper_mixed {
+            let pure_is_lower = upper_mixed;
+            return pure_is_lower ^ (scratch.proof_turn & 3 == 0);
+        }
+    }
     proof_turn_direction(scratch)
 }
 
