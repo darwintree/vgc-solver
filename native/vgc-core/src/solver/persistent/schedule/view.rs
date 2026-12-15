@@ -7,6 +7,7 @@ use sparse::Candidate;
 
 #[derive(Clone, Copy)]
 pub(super) struct Cell {
+    pub group: u32,
     pub bounds: Interval,
     pub more: bool,
     best: [Option<Candidate>; 2],
@@ -18,6 +19,7 @@ pub(super) struct Cell {
 impl Cell {
     pub fn from_group(g: &sparse::Selection<'_>) -> Self {
         Self {
+            group: g.keys[0],
             bounds: g.bounds,
             more: g.more,
             best: g.best,
@@ -59,6 +61,7 @@ pub(in crate::solver::persistent) struct View {
     pub(super) pure_complement: u64,
     pub(super) pressure: Vec<u128>,
     pub(super) covered: Vec<usize>,
+    pub(super) positive: Vec<usize>,
     pub(super) col_floor: Vec<u64>,
     upper_changed: bool,
     changed: Vec<usize>,
@@ -78,28 +81,33 @@ impl View {
         let (r, c) = rev.weights();
         arithmetic::total(r)?;
         arithmetic::total(c)?;
-        let mut v = Self {
-            rows: r.len(),
-            cols: c.len(),
-            cells: FxHashMap::default(),
-            row_upper: vec![Score::ONE; r.len()],
-            col_lower: vec![Score::ZERO; c.len()],
-            blocked: [false; 2],
-            lower: vec![0; c.len()],
-            complement: vec![0; r.len()],
-            pure_lower: 0,
-            pure_complement: 0,
-            pressure: vec![0; c.len()],
-            covered: vec![0; c.len()],
-            col_floor: vec![0; c.len()],
-            upper_changed: false,
-            changed: vec![],
-            lower_changed: false,
-        };
+        let mut v = Self::empty(r.len(), c.len());
         for key in rev.keys() {
             v.refresh(store, rev, key, &allowed)?;
         }
         Ok(v)
+    }
+
+    pub(super) fn empty(rows: usize, cols: usize) -> Self {
+        Self {
+            rows,
+            cols,
+            cells: FxHashMap::default(),
+            row_upper: vec![Score::ONE; rows],
+            col_lower: vec![Score::ZERO; cols],
+            blocked: [false; 2],
+            lower: vec![0; cols],
+            complement: vec![0; rows],
+            pure_lower: 0,
+            pure_complement: 0,
+            pressure: vec![0; cols],
+            covered: vec![0; cols],
+            positive: vec![0; rows],
+            col_floor: vec![0; cols],
+            upper_changed: false,
+            changed: vec![],
+            lower_changed: false,
+        }
     }
 
     fn refresh(
@@ -136,6 +144,9 @@ impl View {
             let hi = (old.upper.ticks() - new.upper.ticks()) as u128;
             self.lower_changed |= lo > 0;
             self.upper_changed |= hi > 0;
+            if old.lower == Score::ZERO && new.lower > Score::ZERO {
+                self.positive[i] += 1;
+            }
             if old.upper == Score::ONE && new.upper < Score::ONE {
                 self.covered[j] += 1;
             }
@@ -171,6 +182,7 @@ impl View {
 
     pub(super) fn at(&self, k: usize) -> Cell {
         self.cells.get(&k).copied().unwrap_or(Cell {
+            group: k as u32,
             bounds: Interval::UNKNOWN,
             more: true,
             best: [None; 2],

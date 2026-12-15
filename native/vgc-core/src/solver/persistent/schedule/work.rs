@@ -41,8 +41,9 @@ fn mark_spent(store: &mut Store, id: NodeId, spent: [bool; 2]) -> Result<()> {
 // available on the next rung, or as fallback if all campaigns are refuted.
 fn local_choice(
     view: &View,
-    order: &[usize],
-    replies: &[usize],
+    trail: &Trail,
+    order: &mut [usize],
+    replies: &mut [usize],
     class: Class,
     target: Score,
 ) -> Option<usize> {
@@ -61,42 +62,76 @@ fn local_choice(
             .find(|&t| t > secured)
             .unwrap_or(S)
     };
-    let mut fallback = None;
-    for refuted in [false, true] {
-        for &x in outer {
-            if (view.potential(x, upper) < goal) != refuted {
-                continue;
-            }
-            let mut deficient = None;
-            for &y in inner {
-                let (r, c) = if upper { (y, x) } else { (x, y) };
-                let k = r * view.cols + c;
-                let cell = view.at(k);
-                if !cell.live(class) {
-                    continue;
-                }
-
-                let gain = if upper {
-                    S - cell.bounds.upper.ticks()
-                } else {
-                    cell.bounds.lower.ticks()
-                };
-                if gain == 0 {
-                    return Some(k);
-                }
-                if gain < goal && deficient.is_none_or(|(g, _)| gain < g) {
-                    deficient = Some((gain, k));
-                }
-                if fallback.is_none_or(|(g, _)| gain < g) {
-                    fallback = Some((gain, k));
-                }
-            }
-            if let Some((_, k)) = deficient {
-                return Some(k);
+    // Complete the most covered viable pure action, using tactical
+    // order to break ties. Never reorder the axes used by the proof.
+    let coverage = if upper { &view.covered } else { &view.positive };
+    outer.sort_by_key(|&x| (view.potential(x, upper) < goal, Reverse(coverage[x])));
+    // Continue the sweep past the last cold group, even on axes
+    // wider than the retained history of partial turns.
+    if let Some(k) = trail.last_stall() {
+        let (r, c) = (k as usize / view.cols, k as usize % view.cols);
+        let (x, y) = if upper { (c, r) } else { (r, c) };
+        if outer[0] == x {
+            if let Some(pos) = inner.iter().position(|&i| i == y) {
+                inner.rotate_left(pos + 1);
             }
         }
     }
-    fallback.map(|(_, k)| k)
+    let index = |x, y| {
+        if upper {
+            y * view.cols + x
+        } else {
+            x * view.cols + y
+        }
+    };
+    let gain = |cell: view::Cell| {
+        if upper {
+            S - cell.bounds.upper.ticks()
+        } else {
+            cell.bounds.lower.ticks()
+        }
+    };
+    let mut fallback = None;
+    for &x in outer.iter() {
+        let mut deficient = None;
+        for &y in inner.iter() {
+            let k = index(x, y);
+            let cell = view.at(k);
+            if !cell.live(class) {
+                continue;
+            }
+            let g = gain(cell);
+            if g >= goal {
+                fallback.get_or_insert(k);
+                continue;
+            }
+            let penalty = trail.penalty(cell.group);
+            if g == 0 && penalty == 0 {
+                return Some(k);
+            }
+            let rank = (g != 0, penalty, g);
+            if deficient.is_none_or(|(best, _, _)| rank < best) {
+                deficient = Some((rank, k, y));
+            }
+        }
+        if let Some(((_, penalty, _), k, y)) = deficient {
+            // Once the binding reply has stalled, try another action
+            // against that same reply. The existing uniform mixture can
+            // certify complementary gains even if no pure action wins.
+            if penalty > 0 {
+                for &other in outer.iter() {
+                    let alt = index(other, y);
+                    let cell = view.at(alt);
+                    if cell.live(class) && gain(cell) < goal && trail.penalty(cell.group) < penalty
+                    {
+                        return Some(alt);
+                    }
+                }
+            }
+            return Some(k);
+        }
+    }
+    fallback
 }
 
 impl Scheduler {
@@ -140,6 +175,7 @@ impl Scheduler {
         if trail.raise_at != 0 && account.units >= trail.raise_at {
             trail.raise();
         }
+        let expired = trail.preempt();
         let probe = !trail.frames().is_empty() && account.units >= account.probe;
         if probe {
             let top = view.at(k);
@@ -186,11 +222,13 @@ impl Scheduler {
             local = Revision::load(store, s)?;
             local_view = View::filtered(store, &local, |child| trail.allows(child))?;
             let region = store.region(id)?;
-            let rows = game.action_order(&region, 0, local_view.rows)?;
-            let cols = game.action_order(&region, 1, local_view.cols)?;
+            let mut rows = game.action_order(&region, 0, local_view.rows)?;
+            let mut cols = game.action_order(&region, 1, local_view.cols)?;
             validate(&rows, local_view.rows)?;
             validate(&cols, local_view.cols)?;
-            let Some(choice) = local_choice(&local_view, &rows, &cols, class, self.target) else {
+            let Some(choice) =
+                local_choice(&local_view, trail, &mut rows, &mut cols, class, self.target)
+            else {
                 if local_view.blocked(class) {
                     trail.defer_branch(account.units, false);
                 } else {
@@ -200,19 +238,29 @@ impl Scheduler {
                 return Ok(depth);
             };
             let cell = local_view.at(choice);
+            if s.n_rows > 1
+                || s.n_cols > 1
+                || (local_view.cells.contains_key(&choice)
+                    && (cell.more || cell.multiple[class.lane()]))
+            {
+                trail.select(cell.group);
+            }
             (&mut local, choice, cell)
         };
         // Interleave discovery with exploitation. Fresh children are
         // initialized before extending an already large Cartesian product.
-        let candidate = if probe && id == ROOT {
+        // If the only useful group is still the same, give its
+        // least-visited outcome a turn, including at internal chance nodes.
+        let revisit = expired == Some((id, cell.group));
+        let candidate = if (probe && id == ROOT) || revisit {
             cell.overdue(class)
                 .filter(|&(id, _)| trail.allows(id))
                 .or(cell.child(class))
         } else {
             cell.child(class)
         };
-        let request =
-            cell.more && candidate.is_none_or(|(_, fresh)| !fresh && account.units % 4 == 3);
+        let request = cell.more
+            && candidate.is_none_or(|(_, fresh)| !fresh && (revisit || account.units % 4 == 3));
         // A high-mass child may win the normal ranking while a smaller
         // sibling is still unvisited. Spend a widening turn on it first.
         let sibling = cell
@@ -332,5 +380,32 @@ impl Scheduler {
         let depth = self.descend(store, game, class, k, root)?;
         self.bill(class, k, depth);
         Ok(true)
+    }
+}
+
+#[test]
+fn cold_sweep_outlives_history_and_charges_all_ancestors() {
+    // No evidence changes. The tactical cross must still get a full
+    // sweep, even though it is wider than the per-trail history.
+    let view = View::empty(64, 80);
+    for class in [Upper, Lower, Repair] {
+        let mut path = Trail::default();
+        path.push(NodeId(2), false);
+        let expected = if class == Upper { 64 } else { 80 };
+        for reply in 0..expected {
+            let mut rows: Vec<_> = (0..64).rev().collect();
+            let mut cols: Vec<_> = (0..80).rev().collect();
+            let k = local_choice(&view, &path, &mut rows, &mut cols, class, Score::ONE).unwrap();
+            let stride = if class == Upper { 80 } else { 1 };
+            assert_eq!(k, 64 * 80 - 1 - reply * stride);
+            path.select(k as u32);
+            path.push(NodeId(3 + reply as u64), true);
+            path.select(0);
+            for _ in 0..31 {
+                assert_eq!(path.preempt(), None);
+            }
+            assert_eq!(path.preempt(), Some((NodeId(2), k as u32)));
+            assert_eq!(path.focus(), NodeId(2));
+        }
     }
 }

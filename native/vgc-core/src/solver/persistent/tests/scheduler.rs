@@ -768,3 +768,163 @@ fn upper_escapes_a_parked_counter_and_widens_past_three_columns() -> Result<()> 
     assert_eq!(audit.anomalies, 0);
     Ok(())
 }
+
+// One exact successor, then a 64-reply decision. The first pair leads
+// to twenty layers of forks: deferring at the nearest fork alone never
+// comes back to the wide decision in time. The other action covers
+// reply zero, while only the tactical action covers replies 1..63.
+struct Tunnel {
+    upper: bool,
+    refuted: bool,
+}
+
+impl Tunnel {
+    fn pair(&self, action: usize, reply: usize) -> (usize, usize) {
+        if self.upper {
+            (reply, action)
+        } else {
+            (action, reply)
+        }
+    }
+}
+
+impl Game for Tunnel {
+    fn expand(&self, r: &Region) -> Result<Expansion> {
+        let (n_rows, n_cols) = self.pair(2, 64);
+        let good = if self.upper { Score::ZERO } else { Score::ONE };
+        let bad = if self.upper { Score::ONE } else { Score::ZERO };
+        Ok(match number(r) {
+            0 => Expansion::Sparse {
+                n_rows: 1,
+                n_cols: 1,
+            },
+            1 => Expansion::Sparse { n_rows, n_cols },
+            2 => Expansion::Terminal(good),
+            3 | 84.. => Expansion::Terminal(bad),
+            _ => Expansion::Sparse {
+                n_rows: 2,
+                n_cols: 2,
+            },
+        })
+    }
+
+    fn open_cell(&self, r: &Region, row: usize, col: usize) -> Result<Chance> {
+        let (action, reply) = self.pair(row, col);
+        let child = match number(r) {
+            0 => 1,
+            1 if self.refuted => {
+                if action == 0 {
+                    3
+                } else {
+                    2
+                }
+            }
+            1 => match (action, reply) {
+                (0, 0) => 4,
+                (0, _) | (1, 0) => 2,
+                _ => 3,
+            },
+            n => (n / 4 + 1) * 4 + (2 * row + col) as u32,
+        };
+        Ok(Chance {
+            rows: vec![row],
+            cols: vec![col],
+            data: child.to_le_bytes().to_vec(),
+            total: 1,
+        })
+    }
+
+    fn materialize(&self, _: &Region, data: &[u8], _: u64, count: usize) -> Result<Vec<Outcome>> {
+        assert_eq!(count, 1);
+        Ok(vec![edge(
+            u32::from_le_bytes(data.try_into().unwrap()),
+            Score::ONE,
+        )])
+    }
+}
+
+fn preempt_tunnel(upper: bool) -> Result<()> {
+    let game = Tunnel {
+        upper,
+        refuted: false,
+    };
+    let full = Temp::new();
+    let split = Temp::new();
+    let decision = NodeId(2);
+    for (dir, parts) in [(&full, &[128][..]), (&split, &[17, 16, 3, 47, 45][..])] {
+        for &units in parts {
+            let mut g = dir.open();
+            assert_eq!(g.advance(&game, units)?, units);
+            if g.generation().0 == 33 {
+                assert!(g.progress()?.max_depth >= 5);
+                assert!(g.cell_info(decision, 0, 0)?.is_some());
+            }
+            if g.generation().0 == 36 {
+                let summary = g.summary(decision)?;
+                assert!(sparse::Revision::load(&mut g.store, summary)?.group_count() >= 2);
+            }
+            g.checkpoint()?;
+        }
+        let mut g = dir.open();
+        assert_eq!(g.cell_info(ROOT, 0, 0)?.unwrap().total, 1);
+        let b = g.summary(ROOT)?.bounds;
+        assert!(g.progress()?.max_depth < 20);
+        let internal = g.summary(decision)?.bounds;
+        assert!(
+            if upper {
+                b.upper <= half() && internal.upper <= half()
+            } else {
+                b.lower >= half() && internal.lower >= half()
+            },
+            "{:?}",
+            g.progress()?
+        );
+        for y in 0..64 {
+            let (r, c) = game.pair(usize::from(y == 0), y);
+            assert!(g.cell_info(decision, r, c)?.is_some(), "reply {y}");
+        }
+        drop(g);
+        let report = dir.audit()?;
+        assert_eq!(report.anomalies, 0);
+        assert_eq!(report.bounds, b);
+    }
+    assert_eq!(full.audit()?, split.audit()?);
+    for file in ["facts.seg", "proofs.seg", "summary.pages", "queue"] {
+        assert!(
+            fs::read(full.0.join(file))? == fs::read(split.0.join(file))?,
+            "{file}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn deterministic_child_preempts_upper_tunnel_and_covers_every_row() -> Result<()> {
+    preempt_tunnel(true)
+}
+
+#[test]
+fn deterministic_child_preempts_lower_tunnel_and_covers_every_column() -> Result<()> {
+    preempt_tunnel(false)
+}
+
+#[test]
+fn internal_lower_switches_to_a_pure_row_after_refutation() -> Result<()> {
+    let dir = Temp::new();
+    let mut g = dir.open();
+    g.advance(
+        &Tunnel {
+            upper: false,
+            refuted: true,
+        },
+        256,
+    )?;
+    assert!(g.cell_info(NodeId(2), 0, 0)?.is_some());
+    assert_eq!(g.summary(NodeId(2))?.bounds, point(Score::ONE));
+    g.checkpoint()?;
+    drop(g);
+    let audit = dir.audit()?;
+    assert_eq!(audit.bounds, point(Score::ONE));
+    assert_eq!(audit.anomalies, 0);
+    Ok(())
+}

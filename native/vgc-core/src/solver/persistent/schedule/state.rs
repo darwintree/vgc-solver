@@ -6,7 +6,8 @@ use crate::solver::persistent::codec::{Decoder, Encoder};
 const LEGACY: u32 = 10;
 const TRAILS: u32 = 11;
 const SHARED: u32 = 12;
-const TAG: u32 = 13;
+const LANES: u32 = 13;
+const TAG: u32 = 14;
 
 impl Scheduler {
     fn encode(&self, cache: [u64; 2]) -> Result<Vec<u8>> {
@@ -67,6 +68,15 @@ impl Scheduler {
                     e.u64(id.0);
                     e.u32(fork as u32);
                 }
+                for turns in [trail.active.as_slice(), trail.history.as_slice()] {
+                    e.count(turns.len())?;
+                    for turn in turns {
+                        e.u64(turn.id.0);
+                        e.u32(turn.group);
+                        e.u64(turn.units);
+                        e.u32(turn.rounds);
+                    }
+                }
                 let mut deferred: Vec<_> = trail.deferred.iter().copied().collect();
                 deferred.sort_unstable();
                 e.count(deferred.len())?;
@@ -85,7 +95,7 @@ impl Scheduler {
         }
         let mut d = Decoder::checked(&data)?;
         let tag = d.tag()?;
-        if !matches!(tag, TAG | SHARED | TRAILS | LEGACY) {
+        if !matches!(tag, TAG | LANES | SHARED | TRAILS | LEGACY) {
             return Err(Error::Corrupt("schedule version"));
         }
         let mut state = Self {
@@ -165,7 +175,7 @@ impl Scheduler {
             };
             let mask = match tag {
                 LEGACY => 0,
-                TAG => d.u32()?,
+                TAG | LANES => d.u32()?,
                 _ => 1 << SHARED_LANE,
             };
             if mask > 15 {
@@ -190,6 +200,25 @@ impl Scheduler {
                     }
                     trail.push(id, fork != 0);
                 }
+                if tag >= TAG {
+                    let mut frames = trail.frames().iter().map(|&(id, _)| id);
+                    let mut active = Vec::new();
+                    for _ in 0..d.count(24)? {
+                        let turn = decode_turn(&mut d, store.nodes())?;
+                        if !frames.any(|id| id == turn.id) {
+                            return Err(Error::Corrupt("decision stack"));
+                        }
+                        active.push(turn);
+                    }
+                    trail.active = active;
+                    let count = d.count(24)?;
+                    if count > trail::HISTORY {
+                        return Err(Error::Corrupt("decision history"));
+                    }
+                    for _ in 0..count {
+                        trail.history.push(decode_turn(&mut d, store.nodes())?);
+                    }
+                }
                 for _ in 0..d.count(8)? {
                     let id = NodeId(d.u64()?);
                     if id <= ROOT
@@ -199,6 +228,11 @@ impl Scheduler {
                     {
                         return Err(Error::Corrupt("deferred child"));
                     }
+                }
+                if tag < TAG {
+                    // Old paths lack the selected internal actions.
+                    // Re-enter from ROOT at the saved horizon.
+                    trail.rewind();
                 }
                 state.trails.insert((k, lane), trail);
             }
@@ -215,4 +249,17 @@ impl Scheduler {
     pub(in crate::solver::persistent) fn save(&self, store: &mut Store) -> Result<()> {
         store.stage_schedule(&self.encode(self.counters(store))?)
     }
+}
+
+fn decode_turn(d: &mut Decoder<'_>, nodes: u64) -> Result<trail::Turn> {
+    let id = NodeId(d.u64()?);
+    if id <= ROOT || id.0 > nodes {
+        return Err(Error::Corrupt("decision node"));
+    }
+    Ok(trail::Turn {
+        id,
+        group: d.u32()?,
+        units: d.u64()?,
+        rounds: d.u32()?,
+    })
 }
