@@ -22,3 +22,6 @@ mod matrix_tests;
 
 #[cfg(test)]
 mod worker_tests;
+
+#[cfg(test)]
+mod hp_set;
