@@ -153,6 +153,8 @@ export function compileContextFromBattle(battle: Battle): StaticBattleContext {
   const truncBits = battle.trunc !== Math.trunc;
 
   let featureMask = FeatureBit.NONE;
+  let hasUnnerve = false;
+  let hasUpdateBerry = false;
   if (ruleset.megaEvolutionEnabled) featureMask |= FeatureBit.MEGA;
 
   const itemSpecCache = new Map<string, import('./effects/items').CompiledItemSpec>();
@@ -167,6 +169,7 @@ export function compileContextFromBattle(battle: Battle): StaticBattleContext {
     const fStats = battle.spreadModify(ms.baseStats, set);
     const fAbName = ms.abilities[0] || '';
     const fAbSpec = compileAbilitySpec(fAbName);
+    hasUnnerve ||= !!fAbSpec.unnerve;
     return {
       speciesId: toID(ms.id),
       name: ms.name,
@@ -194,6 +197,8 @@ export function compileContextFromBattle(battle: Battle): StaticBattleContext {
       cacheItem(itemSpec.id, itemSpec);
 
       featureMask |= abilitySpec.featureBits | itemSpec.featureBits;
+      hasUnnerve ||= !!abilitySpec.unnerve || p.ability === 'unnerve';
+      hasUpdateBerry ||= itemSpec.optTraits.hpThresholdBerry || itemSpec.archetype === 'status-berry';
 
       // Compile Mega Evolution target forme using the battle's EXACT statModify (works for both Champions Stat Points and mainline EV/IV!)
       let megaForme: StaticMegaFormeData | null = null;
@@ -277,6 +282,8 @@ export function compileContextFromBattle(battle: Battle): StaticBattleContext {
   const allTeamMoves = (s: 0 | 1) => sides[s].team.flatMap(p => p.moves);
   const allTeamAbilities = (s: 0 | 1) =>
     sides[s].team.flatMap(p => [p.abilitySpec, ...(p.megaForme ? [p.megaForme.abilitySpec] : [])]);
+  // Include the bench and possible formes. Abilities and items can change sides.
+  if (hasUnnerve && hasUpdateBerry) featureMask |= FeatureBit.UNNERVE_BERRIES;
   const hasTransformAny = [0, 1].some(s =>
     allTeamMoves(s as 0 | 1).some(m => m.specialKind === 'transform' || m.specialKind === 'copycat') ||
     allTeamAbilities(s as 0 | 1).some(a => a.imposter)
@@ -353,7 +360,7 @@ export function compileContextFromBattle(battle: Battle): StaticBattleContext {
     gameType,
     activeCount,
     truncBits,
-    featureMask,
+    featureMask: featureMask >>> 0,
     trackSpaBoost,
     trackSpdBoost,
     sides,

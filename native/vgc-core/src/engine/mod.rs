@@ -8,6 +8,7 @@
 
 pub mod action_order;
 pub mod actions;
+mod berries;
 pub mod branch;
 pub mod damage;
 pub mod effects;
@@ -304,6 +305,7 @@ fn is_move_special_kind_admitted(sk: MoveSpecialKind) -> bool {
             | M::TriAttack
             | M::LeechSeed
             | M::Yawn
+            | M::GastroAcid
             | M::Snore
             | M::RagingBull
             | M::MagnetRise

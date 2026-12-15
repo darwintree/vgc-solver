@@ -1198,18 +1198,19 @@ fn execute_damaging_targets(
                 continue;
             }
 
+            // Accuracy roll
+            let acc = accuracy_probability(
+                ctx,
+                &mb.state,
+                &mb.transient,
+                actor_side,
+                poke_idx,
+                t.side,
+                t.poke_idx,
+                mv,
+            );
             // Triple Axel: 3 independent accuracy-checked hits at 20/40/60 BP
             if mv.special_kind == MoveSpecialKind::TripleAxel {
-                let acc = accuracy_probability(
-                    ctx,
-                    &mb.state,
-                    &mb.transient,
-                    actor_side,
-                    poke_idx,
-                    t.side,
-                    t.poke_idx,
-                    mv,
-                );
                 let mut cur_ta = vec![(mb, hit_any, true)];
                 for bp in [20u16, 40, 60] {
                     let mut next_ta = Vec::with_capacity(cur_ta.len() * 2);
@@ -1261,17 +1262,6 @@ fn execute_damaging_targets(
                 continue;
             }
 
-            // Accuracy roll
-            let acc = accuracy_probability(
-                ctx,
-                &mb.state,
-                &mb.transient,
-                actor_side,
-                poke_idx,
-                t.side,
-                t.poke_idx,
-                mv,
-            );
             if acc < 1.0 {
                 let mut miss = mb.clone();
                 miss.scale_probability(1.0 - acc);
@@ -1406,6 +1396,11 @@ fn execute_damaging_targets(
             }
         }
         move_branches = next_mb;
+    }
+
+    // Each spread hit has one Update after all targets, before post-move effects.
+    if is_spread && super::berries::enabled(ctx) {
+        move_branches = super::berries::after_spread(ctx, move_branches, scratch);
     }
 
     // Post-move effects

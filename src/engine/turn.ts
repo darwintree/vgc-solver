@@ -37,6 +37,7 @@ import {
   splitBranchByHpPredicate,
 } from './state';
 import {
+  FeatureBit,
   ACTION_OBS_CATEGORY,
   ACTION_OBS_EXACT,
   ACTION_OBS_EXECUTED,
@@ -102,7 +103,7 @@ function sideHasActiveAbility(
   for (const idx of state.sides[sideIdx].active) {
     if (idx < 0) continue;
     const p = state.sides[sideIdx].pokemon[idx];
-    if (!p.fainted && p.abilityActive && check(activeAbilitySpec(ctx.sides[sideIdx].team[idx], p))) {
+    if (!p.fainted && p.abilityActive && !p.gastroAcid && check(activeAbilitySpec(ctx.sides[sideIdx].team[idx], p))) {
       return true;
     }
   }
@@ -1122,9 +1123,11 @@ function maybeTriggerSitrus(
 ): ActiveBranch[] {
   const sp = ctx.sides[sideIdx].team[pokeIdx];
   const p = ab.state.sides[sideIdx].pokemon[pokeIdx];
-  const isSitrus = sp.itemSpec.archetype === 'sitrus-berry';
-  const isOran = sp.itemSpec.archetype === 'oran-berry';
-  if (p.fainted || !isItemEffectActive(ab.state, sp, p) || (!isSitrus && !isOran) || isUnnerved(ctx, ab.state, sideIdx)) {
+  if (p.fainted || !p.itemActive) return [ab];
+  const {archetype} = activeItemSpec(ctx, sp, p);
+  const isSitrus = archetype === 'sitrus-berry';
+  const isOran = archetype === 'oran-berry';
+  if ((!isSitrus && !isOran) || !isItemEffectActive(ab.state, sp, p) || isUnnerved(ctx, ab.state, sideIdx)) {
     return [ab];
   }
   const threshold = Math.floor(sp.maxhp / 2);
@@ -1163,6 +1166,53 @@ function maybeTriggerSitrus(
     });
   }
   return out;
+}
+
+// Showdown's Update visits living actives, including those untouched by the hit.
+// Only HP berries can fork a branch. Keep its pending actions on both sides of the split.
+function updateBerries(ctx: StaticBattleContext, batch: ActiveBranch[], stats: StepStats): ActiveBranch[] {
+  for (const s of [0, 1] as const) {
+    for (let slot = 0; slot < ctx.activeCount; slot++) {
+      let split: ActiveBranch[] | undefined;
+      for (let i = 0; i < batch.length; i++) {
+        const b = batch[i];
+        const idx = b.state.sides[s].active[slot];
+        if (idx >= 0 && b.state.sides[s].pokemon[idx].itemActive) {
+          const item = activeItemSpec(ctx, ctx.sides[s].team[idx], b.state.sides[s].pokemon[idx]);
+          if (item.archetype === 'status-berry') {
+            maybeTriggerStatusBerry(ctx, b.state, s, idx);
+          } else if (item.optTraits.hpThresholdBerry) {
+            const branches = maybeTriggerSitrus(ctx, b, s, idx, stats);
+            if (branches.length > 1) split ??= batch.slice(0, i);
+            if (split) split.push(...branches);
+            else batch[i] = branches[0];
+            continue;
+          }
+        }
+        split?.push(b);
+      }
+      if (split) batch = split;
+    }
+  }
+  return batch;
+}
+
+// A queued switch ends Unnerve before the replacement's SwitchIn (even another
+// Unnerve). resetOnSwitchOut restores the base ability for future switch-ins.
+function endSwitchingUnnerve(
+  ctx: StaticBattleContext, batch: ActiveBranch[], side: 0 | 1, slot: number, stats: StepStats
+): ActiveBranch[] {
+  let ended = false;
+  for (const {state} of batch) {
+    const idx = state.sides[side].active[slot];
+    if (idx < 0) continue;
+    const p = state.sides[side].pokemon[idx];
+    if (!p.fainted && p.abilityActive && activeAbilitySpec(ctx.sides[side].team[idx], p).unnerve) {
+      p.abilityActive = false;
+      ended = true;
+    }
+  }
+  return ended ? updateBerries(ctx, batch, stats) : batch;
 }
 
 function applyHeal(
@@ -3186,8 +3236,14 @@ function executeSingleHitOnTarget(
     }
   }
 
+  let hits = [...afterDisguise, ...afterDamage];
+  // TryEatItem already excludes zero-HP foes before resolveFaints. A spread
+  // hit has only one Update, after all its targets have taken damage.
+  if (!isSpread && (ctx.featureMask & FeatureBit.UNNERVE_BERRIES)) {
+    hits = updateBerries(ctx, hits, stats);
+  }
   return {
-    branches: deferLowProbBranches(mergeActiveBranches(ctx, [...afterDisguise, ...afterDamage], stats), defer),
+    branches: deferLowProbBranches(mergeActiveBranches(ctx, hits, stats), defer),
     anyHitLanded,
   };
 }
@@ -5902,6 +5958,9 @@ function executeMoveAction(
     const sheerForce = p.abilityActive && !!atkAb.sheerForce && (move.secondaries.length > 0 || move.specialKind === 'tri-attack');
     for (const mb of moveBranches) {
       let postBranches: ActiveBranch[] = [mb.ab];
+      if (isSpread && (ctx.featureMask & FeatureBit.UNNERVE_BERRIES)) {
+        postBranches = updateBerries(ctx, postBranches, stats);
+      }
 
       if (!mb.hitAny) {
         for (const b of postBranches) {
@@ -6311,6 +6370,14 @@ function runActionLoop(
           defer,
           obsFlags
         );
+        // After move effects (including recoil and suppression), before a
+        // pivot request or recalculating the next action's speed.
+        if (ctx.featureMask & FeatureBit.UNNERVE_BERRIES) {
+          res.active = updateBerries(ctx, res.active, stats);
+          if (res.paused.length) {
+            res.paused = updateBerries(ctx, res.paused.map(b => ({...b, remainingActions: []})), stats);
+          }
+        }
         nextActive.push(...res.active);
         paused.push(...res.paused);
         ended.push(...res.ended);
@@ -6333,6 +6400,7 @@ function runEndOfTurn(
   stats: StepStats
 ): WeightedState[] {
   const out: WeightedState[] = [];
+  const fieldUpdates = !!(ctx.featureMask & FeatureBit.UNNERVE_BERRIES);
   const damageCache = new DamageBatchCache();
 
   for (const ws of states) {
@@ -6380,7 +6448,7 @@ function runEndOfTurn(
               (isItemEffectActive(b.state, sp, p) && activeItemSpec(ctx, sp, p).archetype === 'safety-goggles');
             if (!immune) {
               const dmg = Math.max(1, Math.trunc(sp.maxhp / 16));
-              next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, true, policy, stats, true));
+              next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, !fieldUpdates, policy, stats, true));
               continue;
             }
           } else if (w === 'rain' && p.abilityActive) {
@@ -6390,13 +6458,15 @@ function runEndOfTurn(
             applyHeal(ctx, b.state, entry.side, entry.pokeIdx, Math.max(1, Math.trunc(sp.maxhp / 16)));
           } else if (w === 'sun' && p.abilityActive && (ab.solarPower || ab.drySkin)) {
             const dmg = Math.max(1, Math.trunc(sp.maxhp / 8));
-            next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, true, policy, stats, true));
+            next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, !fieldUpdates, policy, stats, true));
             continue;
           }
           next.push(b);
         }
         branches = next;
       }
+      // eachEvent('Weather') ends with its own Update, before terrain recovery.
+      if (fieldUpdates) branches = updateBerries(ctx, branches, stats);
     }
 
     // 2. Wish & Future Sight slot conditions
@@ -6489,10 +6559,10 @@ function runEndOfTurn(
           next.push(b);
           continue;
         }
-        const afterDrain = applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, true, policy, stats, true);
+        const afterDrain = applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, !fieldUpdates, policy, stats, true);
         for (const r of afterDrain) {
           if (p.abilityActive && ab.liquidOoze) {
-            next.push(...applyFixedDamageWithThresholds(ctx, r, oppSide, recIdx, dmg, true, policy, stats, true));
+            next.push(...applyFixedDamageWithThresholds(ctx, r, oppSide, recIdx, dmg, !fieldUpdates, policy, stats, true));
           } else {
             applyHeal(ctx, r.state, oppSide, recIdx, dmg);
             next.push(r);
@@ -6516,18 +6586,18 @@ function runEndOfTurn(
         if (p.status === 'brn') {
           const denom = p.abilityActive && ab.heatproof ? 32 : 16;
           const dmg = Math.max(1, Math.trunc(sp.maxhp / denom));
-          next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, true, policy, stats, true));
+          next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, !fieldUpdates, policy, stats, true));
         } else if (p.status === 'psn' || p.status === 'tox') {
           if (p.abilityActive && ab.poisonHeal) {
             applyHeal(ctx, b.state, entry.side, entry.pokeIdx, Math.max(1, Math.trunc(sp.maxhp / 8)));
             next.push(b);
           } else if (p.status === 'psn') {
             const dmg = Math.max(1, Math.trunc(sp.maxhp / 8));
-            next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, true, policy, stats, true));
+            next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, !fieldUpdates, policy, stats, true));
           } else {
             p.statusTurns = Math.min(15, (p.statusTurns || 0) + 1);
             const dmg = Math.max(1, Math.trunc(sp.maxhp * p.statusTurns / 16));
-            next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, true, policy, stats, true));
+            next.push(...applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, !fieldUpdates, policy, stats, true));
           }
         } else {
           next.push(b);
@@ -6545,7 +6615,7 @@ function runEndOfTurn(
         const p0 = b.state.sides[entry.side].pokemon[entry.pokeIdx];
         if (!p0.fainted && p0.cursed) {
           const dmg = Math.max(1, Math.trunc(sp.maxhp / 4));
-          curList = applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, true, policy, stats, true);
+          curList = applyFixedDamageWithThresholds(ctx, b, entry.side, entry.pokeIdx, dmg, !fieldUpdates, policy, stats, true);
         }
         const afterPt: ActiveBranch[] = [];
         for (const br of curList) {
@@ -6553,7 +6623,7 @@ function runEndOfTurn(
           if (!p.fainted && p.partialTrapTurns > 0) {
             const dmg = Math.max(1, Math.trunc(sp.maxhp / 8));
             p.partialTrapTurns--;
-            afterPt.push(...applyFixedDamageWithThresholds(ctx, br, entry.side, entry.pokeIdx, dmg, true, policy, stats, true));
+            afterPt.push(...applyFixedDamageWithThresholds(ctx, br, entry.side, entry.pokeIdx, dmg, !fieldUpdates, policy, stats, true));
           } else {
             afterPt.push(br);
           }
@@ -6909,6 +6979,9 @@ function runEndOfTurn(
         }
       }
 
+      // Other residual handlers resolve faints individually, but Update runs
+      // only after the entire residual action, before requesting replacements.
+      if (fieldUpdates) finalBranches = updateBerries(ctx, finalBranches, stats);
       for (const fb of finalBranches) {
         const pendingSlots: {side: 0 | 1; slot: number}[] = [];
         for (const s of [0, 1] as const) {
@@ -7179,8 +7252,12 @@ export function stepBattle(
     }];
 
     for (const sw of switches) {
+      if ((ctx.featureMask & FeatureBit.UNNERVE_BERRIES) && !sw.meta.revive && switchPhase.needsEndOfTurn) {
+        batch = endSwitchingUnnerve(ctx, batch, sw.side, sw.slot, stats);
+      }
       batch = performSwitchIn(ctx, batch, sw.side, sw.slot, sw.benchIndex, policy, stats, sw.meta);
     }
+    if (ctx.featureMask & FeatureBit.UNNERVE_BERRIES) batch = updateBerries(ctx, batch, stats);
 
     if (switchPhase.remainingActions.length > 0) {
       const loopRes = runActionLoop(ctx, batch, policy, stats);
@@ -7303,7 +7380,11 @@ export function stepBattle(
     probability: 1,
     remainingActions: moveQueue,
   }];
+  if (switches.length && (ctx.featureMask & FeatureBit.UNNERVE_BERRIES)) batch = updateBerries(ctx, batch, stats);
   for (const sw of switches) {
+    if (ctx.featureMask & FeatureBit.UNNERVE_BERRIES) {
+      batch = endSwitchingUnnerve(ctx, batch, sw.side, sw.action.slot, stats);
+    }
     batch = performSwitchIn(ctx, batch, sw.side, sw.action.slot, sw.action.benchIndex, policy, stats);
   }
 
@@ -7383,21 +7464,7 @@ export function stepBattle(
       if (mv.specialKind === 'beak-blast') p.beakBlastHeating = true;
     }
   }
-  for (const s of [0, 1] as const) {
-    for (let slot = 0; slot < ctx.activeCount; slot++) {
-      const next: ActiveBranch[] = [];
-      for (const b of batch) {
-        const idx = b.state.sides[s].active[slot];
-        if (idx >= 0) {
-          maybeTriggerStatusBerry(ctx, b.state, s, idx);
-          next.push(...maybeTriggerSitrus(ctx, b, s, idx, stats));
-        } else {
-          next.push(b);
-        }
-      }
-      batch = next;
-    }
-  }
+  batch = updateBerries(ctx, batch, stats);
 
   // 5. Execute moves dynamically in priority + subOrder + post-Mega speed order
   const loopRes = runActionLoop(ctx, batch, policy, stats, obsFlags);

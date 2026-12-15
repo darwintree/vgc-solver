@@ -1070,6 +1070,7 @@ fn execute_targeted_status_move(
     let def = &cur.state.sides[t_side].pokemon[t_idx];
     let def_sp = &ctx.sides[t_side].team[t_idx];
     let def_ab = *active_ability_spec_ctx(ctx, def_sp, def);
+    let def_active = def.ability_active && !def.gastro_acid && !mold_breaker;
     let def_tr = get_slot_trans(&cur.state, &cur.transient, t_side, t_idx);
     let def_types = active_types(def_sp, def, def_tr.roosted);
     let bypass_sub = (mv.flags & move_flag::BYPASS_SUB) != 0
@@ -1093,10 +1094,7 @@ fn execute_targeted_status_move(
         && has_type(def_types, TypeId::Dark);
     let powder_blocked = (mv.flags & move_flag::POWDER) != 0
         && (has_type(def_types, TypeId::Grass)
-            || (def.ability_active
-                && !def.gastro_acid
-                && !mold_breaker
-                && def_ab.has_flag(ability_flag::OVERCOAT))
+            || (def_active && def_ab.has_flag(ability_flag::OVERCOAT))
             || (is_item_effect_active(&cur.state, def_sp, def)
                 && active_item_spec(def_sp, def).archetype == ItemArchetype::SafetyGoggles));
 
@@ -1104,10 +1102,7 @@ fn execute_targeted_status_move(
         || blocked_sub
         || prankster_blocked
         || (!bounced
-            && def.ability_active
-            && !def.gastro_acid
-            && !mold_breaker
-            && def_ab.has_flag(ability_flag::GOOD_AS_GOLD)
+            && def_active && def_ab.has_flag(ability_flag::GOOD_AS_GOLD)
             && t_side != actor_side)
         || powder_blocked
         || (mv.status_inflict != StatusId::None
@@ -1173,6 +1168,11 @@ fn execute_targeted_status_move(
     }
 
     match mv.special_kind {
+        MoveSpecialKind::GastroAcid => {
+            cur.state.sides[actor_side].pokemon[poke_idx].last_move_failed =
+                !super::effects::suppress_ability(ctx, &mut cur.state, t_side, t_idx);
+            active.push(cur);
+        }
         MoveSpecialKind::Defog => {
             cur.state.sides[t_side].reflect_turns = 0;
             cur.state.sides[t_side].light_screen_turns = 0;

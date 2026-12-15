@@ -4,13 +4,11 @@ use smallvec::SmallVec;
 
 use crate::context::{ability_flag, MoveCategory, MoveSpecialKind, StaticContext, StatusId};
 use crate::engine::actions::{can_slot_mega_evolve, check_ended};
+use crate::engine::berries;
 use crate::engine::branch::{
     finalize_outcomes, finalize_outcomes_dist, merge_active_branches, WorkingBranch,
 };
 use crate::engine::damage::{active_ability_spec_ctx, effective_speed};
-use crate::engine::effects::{
-    can_trigger_sitrus, maybe_trigger_sitrus, maybe_trigger_status_berry,
-};
 use crate::engine::invariance::{
     ActionObservation, ACTION_OBS_EXACT, ACTION_OBS_OPP_TARGET_MATTERED,
 };
@@ -267,7 +265,13 @@ fn step_battle_impl(
         }
         batch = next;
     }
+    if !switches.is_empty() && berries::enabled(ctx) {
+        berries::update(ctx, &mut batch, scratch);
+    }
     for (s, sl, bi, _) in switches {
+        if berries::enabled(ctx) {
+            berries::end_switching_unnerve(ctx, &mut batch, s, sl, scratch);
+        }
         batch = perform_switch_in(ctx, batch, s, sl, bi, None, scratch);
     }
 
@@ -389,34 +393,7 @@ fn step_battle_impl(
             }
         }
     }
-    let active_count = (ctx.active_count as usize).min(2);
-    for s in 0..2 {
-        for sl in 0..active_count {
-            let mut any_sitrus = false;
-            for b in &mut batch {
-                let idx = b.state.sides[s].active[sl];
-                if idx >= 0 {
-                    let ui = idx as usize;
-                    maybe_trigger_status_berry(ctx, &mut b.state, s, ui, scratch);
-                    if !any_sitrus && can_trigger_sitrus(ctx, &b.state, s, ui) {
-                        any_sitrus = true;
-                    }
-                }
-            }
-            if any_sitrus {
-                let mut next = Vec::with_capacity(batch.len());
-                for b in batch {
-                    let idx = b.state.sides[s].active[sl];
-                    if idx >= 0 {
-                        next.extend(maybe_trigger_sitrus(ctx, b, s, idx as usize, scratch));
-                    } else {
-                        next.push(b);
-                    }
-                }
-                batch = next;
-            }
-        }
-    }
+    berries::update(ctx, &mut batch, scratch);
 
     // 5. Execute moves dynamically in priority + sub_order + speed order
     let (completed, paused, ended, eval_count) = run_action_loop(ctx, batch, scratch);
@@ -480,6 +457,11 @@ fn step_switch_phase(
 
     let mut batch = vec![root];
     for (ps, bi, _) in switches {
+        if berries::enabled(ctx) && needs_end_of_turn && !ps.revive {
+            berries::end_switching_unnerve(
+                ctx, &mut batch, ps.side as usize, ps.slot as usize, scratch,
+            );
+        }
         batch = perform_switch_in(
             ctx,
             batch,
@@ -491,6 +473,9 @@ fn step_switch_phase(
         );
     }
 
+    if berries::enabled(ctx) {
+        berries::update(ctx, &mut batch, scratch);
+    }
     if !remaining_actions.is_empty() {
         let (completed, paused, ended, eval_count) = run_action_loop(ctx, batch, scratch);
         let mut all_done = if needs_end_of_turn {
@@ -589,7 +574,12 @@ fn run_action_loop(
             }
             for (chosen_b, qa) in order {
                 eval_count = eval_count.saturating_add(1);
-                let res = execute_move_action(ctx, chosen_b, qa, scratch);
+                let mut res = execute_move_action(ctx, chosen_b, qa, scratch);
+                // Update precedes a pivot request and dynamic speed ordering.
+                if berries::enabled(ctx) {
+                    berries::update(ctx, &mut res.active, scratch);
+                    berries::update(ctx, &mut res.paused, scratch);
+                }
                 next_active.extend(res.active);
                 paused.extend(res.paused);
                 ended.extend(res.ended);

@@ -615,3 +615,27 @@ pub fn apply_fixed_damage_with_thresholds(
     }
     out
 }
+
+/// Gastro Acid ends the current ability until switch-out. Of the abilities
+/// admitted by the native engine, only Disguise has cantsuppress.
+pub(super) fn suppress_ability(
+    ctx: &StaticContext,
+    state: &mut PersistentState,
+    side: usize,
+    idx: usize,
+) -> bool {
+    let p = &mut state.sides[side].pokemon[idx];
+    let ab = active_ability_spec_ctx(ctx, &ctx.sides[side].team[idx], p);
+    if p.gastro_acid || ab.has_flag(ability_flag::DISGUISE) {
+        return false;
+    }
+    if ab.has_flag(ability_flag::FLASH_FIRE) && !ctx.ruleset.flash_fire_persists_on_ability_change {
+        p.flash_fire_active = false;
+    }
+    if ab.has_flag(ability_flag::SLOW_START) {
+        p.slow_start_turns = 0;
+    }
+    p.gastro_acid = true;
+    p.ability_active = false;
+    true
+}

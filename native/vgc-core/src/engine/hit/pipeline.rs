@@ -109,13 +109,8 @@ pub fn execute_single_hit_on_target(
                         && atk_ab.has_flag(ability_flag::STALWART))));
         let hit_sub = def.substitute_hp > 0 && !bypass_sub;
 
-        if !hit_sub
-            && !mold_breaker
-            && def.ability_active
-            && !def.gastro_acid
-            && def_ab.has_flag(ability_flag::DISGUISE)
-            && !def.disguise_busted
-        {
+        let def_ok = def.ability_active && !def.gastro_acid && !mold_breaker;
+        if !hit_sub && def_ok && def_ab.has_flag(ability_flag::DISGUISE) && !def.disguise_busted {
             any_hit_landed = true;
             let sheer_force = atk_ab_active && atk_ab.has_flag(ability_flag::SHEER_FORCE);
             b.state.sides[target_side].pokemon[target_idx].disguise_busted = true;
@@ -155,7 +150,6 @@ pub fn execute_single_hit_on_target(
         // 2. Pinch split on attacker + Multiscale / Tera Shell full-HP split on defender
         let (mtype, _) = resolve_move_type(ctx, &b.state, &b.transient, atk_side, atk_idx, mv);
         let has_pinch = atk_ab_active && has_pinch_boost(&atk_ab, mtype);
-        let def_ok = def.ability_active && !def.gastro_acid && !mold_breaker;
         let has_ms = def_ok && def_ab.has_flag(ability_flag::MULTISCALE);
         let has_ts = def_ok && def_ab.has_flag(ability_flag::TERA_SHELL);
 
@@ -265,6 +259,10 @@ pub fn execute_single_hit_on_target(
         }
     }
 
+    // TryEatItem excludes zero-HP foes even before resolveFaints.
+    if !opts.is_spread && crate::engine::berries::enabled(ctx) {
+        crate::engine::berries::update(ctx, &mut all, scratch);
+    }
     HitResult {
         branches: merge_active_branches(ctx, all, scratch),
         any_hit_landed,

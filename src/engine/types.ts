@@ -267,6 +267,7 @@ export const FeatureBit = {
   SIDE0_LAST_MOVE_IDX: 1 << 28,
   SIDE1_LAST_MOVE_IDX: 1 << 29,
   HAZARDS: 1 << 30,
+  UNNERVE_BERRIES: 1 << 31,
 } as const;
 
 export type BoostStat = 'atk' | 'def' | 'spa' | 'spd' | 'spe' | 'acc' | 'eva';

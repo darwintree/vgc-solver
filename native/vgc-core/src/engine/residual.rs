@@ -6,6 +6,7 @@ use crate::context::{
     ability_flag, id_hash, ItemArchetype, StaticContext, StatusId, TerrainId, TypeId, WeatherId,
 };
 use crate::engine::actions::{check_ended, legal_bench_switches};
+use crate::engine::berries;
 use crate::engine::branch::{
     apply_damage_rolls_to_hp, apply_heal_to_hp, is_unnerved, split_branch_by_threshold,
     HpThreshold, TransientSide, WorkingBranch,
@@ -30,7 +31,7 @@ fn indirect_chip(
     dmg: u16,
     scratch: &mut TurnScratch,
 ) -> Vec<WorkingBranch> {
-    apply_fixed_damage_with_thresholds(ctx, b, side, poke, dmg, true, true, scratch)
+    apply_fixed_damage_with_thresholds(ctx, b, side, poke, dmg, !berries::enabled(ctx), true, scratch)
 }
 
 /// Inflicts a status condition with exact Sleep duration branching per `ctx.ruleset.sleep_durations`,
@@ -265,6 +266,10 @@ pub fn run_end_of_turn(
                 }
                 std::mem::swap(&mut branches, &mut next);
             }
+            // Weather has its own Update before terrain recovery.
+            if berries::enabled(ctx) {
+                berries::update(ctx, &mut branches, scratch);
+            }
         }
 
         // 2. Wish & Future Sight / Doom Desire slot conditions
@@ -385,9 +390,9 @@ pub fn run_end_of_turn(
                 }
                 let liquid_ooze = ab_active && ab.has_flag(ability_flag::LIQUID_OOZE);
                 let rec_ui = rec_idx as usize;
-                for mut r in apply_fixed_damage_with_thresholds(ctx, b, entry.side, entry.poke_idx, dmg, true, true, scratch) {
+                for mut r in indirect_chip(ctx, b, entry.side, entry.poke_idx, dmg, scratch) {
                     if liquid_ooze {
-                        next.extend(apply_fixed_damage_with_thresholds(ctx, r, opp_side, rec_ui, dmg, true, true, scratch));
+                        next.extend(indirect_chip(ctx, r, opp_side, rec_ui, dmg, scratch));
                     } else {
                         apply_heal_to_hp(&mut r.state.sides[opp_side].pokemon[rec_ui], ctx.sides[opp_side].team[rec_ui].max_hp, dmg, scratch);
                         next.push(r);
@@ -420,20 +425,20 @@ pub fn run_end_of_turn(
                 match status {
                     StatusId::Brn => {
                         let dmg = (sp.max_hp / if ab_active && heatproof { 32 } else { 16 }).max(1);
-                        next.extend(apply_fixed_damage_with_thresholds(ctx, b, entry.side, entry.poke_idx, dmg, true, true, scratch));
+                        next.extend(indirect_chip(ctx, b, entry.side, entry.poke_idx, dmg, scratch));
                     }
                     StatusId::Psn | StatusId::Tox if ab_active && poison_heal => {
                         apply_heal_to_hp(&mut b.state.sides[entry.side].pokemon[entry.poke_idx], sp.max_hp, (sp.max_hp / 8).max(1), scratch);
                         next.push(b);
                     }
                     StatusId::Psn => {
-                        next.extend(apply_fixed_damage_with_thresholds(ctx, b, entry.side, entry.poke_idx, (sp.max_hp / 8).max(1), true, true, scratch));
+                        next.extend(indirect_chip(ctx, b, entry.side, entry.poke_idx, (sp.max_hp / 8).max(1), scratch));
                     }
                     StatusId::Tox => {
                         let pm = &mut b.state.sides[entry.side].pokemon[entry.poke_idx];
                         pm.status_turns = (pm.status_turns.saturating_add(1)).min(15);
                         let dmg = (((sp.max_hp as u32) * (pm.status_turns as u32)) / 16).max(1) as u16;
-                        next.extend(apply_fixed_damage_with_thresholds(ctx, b, entry.side, entry.poke_idx, dmg, true, true, scratch));
+                        next.extend(indirect_chip(ctx, b, entry.side, entry.poke_idx, dmg, scratch));
                     }
                     _ => next.push(b),
                 }
@@ -461,7 +466,7 @@ pub fn run_end_of_turn(
                 let cur_list = if !b.state.sides[entry.side].pokemon[entry.poke_idx].fainted
                     && b.state.sides[entry.side].pokemon[entry.poke_idx].cursed
                 {
-                    apply_fixed_damage_with_thresholds(ctx, b, entry.side, entry.poke_idx, (sp.max_hp / 4).max(1), true, true, scratch)
+                    indirect_chip(ctx, b, entry.side, entry.poke_idx, (sp.max_hp / 4).max(1), scratch)
                 } else {
                     vec![b]
                 };
@@ -471,7 +476,7 @@ pub fn run_end_of_turn(
                     let pt = br.state.sides[entry.side].pokemon[entry.poke_idx].partial_trap_turns;
                     if !br.state.sides[entry.side].pokemon[entry.poke_idx].fainted && pt > 0 {
                         br.state.sides[entry.side].pokemon[entry.poke_idx].partial_trap_turns = pt - 1;
-                        after_pt.extend(apply_fixed_damage_with_thresholds(ctx, br, entry.side, entry.poke_idx, (sp.max_hp / 8).max(1), true, true, scratch));
+                        after_pt.extend(indirect_chip(ctx, br, entry.side, entry.poke_idx, (sp.max_hp / 8).max(1), scratch));
                     } else {
                         after_pt.push(br);
                     }
@@ -782,29 +787,7 @@ pub fn run_end_of_turn(
             });
 
             if !has_expired_lock {
-                let mut pending_slots: SmallVec<[PendingSwitchSlot; 4]> = SmallVec::new();
-                for s in 0..2 {
-                    let side = &b.state.sides[s];
-                    let mut avail = legal_bench_switches(side).len();
-                    for sl in 0..(ctx.active_count as usize).min(2) {
-                        let idx = side.active[sl];
-                        if (idx < 0 || side.pokemon[idx as usize].fainted) && avail > 0 {
-                            pending_slots.push(PendingSwitchSlot {
-                                side: s as u8, slot: sl as u8, revive: false, baton_pass: false, shed_tail_hp: 0,
-                            });
-                            avail -= 1;
-                        }
-                    }
-                }
-                b.state.phase = if !pending_slots.is_empty() {
-                    BattlePhase::Switch {
-                        pending_slots: pending_slots.into_vec(),
-                        remaining_actions: Vec::new(),
-                        needs_end_of_turn: false,
-                    }
-                } else {
-                    BattlePhase::Turn
-                };
+                request_replacements(ctx, &mut b);
                 out.push(b);
                 continue;
             }
@@ -837,32 +820,40 @@ pub fn run_end_of_turn(
             }
 
             for mut fb in final_branches {
-                let mut pending_slots: SmallVec<[PendingSwitchSlot; 4]> = SmallVec::new();
-                for s in 0..2 {
-                    let side = &fb.state.sides[s];
-                    let mut avail = legal_bench_switches(side).len();
-                    for sl in 0..(ctx.active_count as usize).min(2) {
-                        let idx = side.active[sl];
-                        if (idx < 0 || side.pokemon[idx as usize].fainted) && avail > 0 {
-                            pending_slots.push(PendingSwitchSlot {
-                                side: s as u8, slot: sl as u8, revive: false, baton_pass: false, shed_tail_hp: 0,
-                            });
-                            avail -= 1;
-                        }
-                    }
-                }
-                fb.state.phase = if !pending_slots.is_empty() {
-                    BattlePhase::Switch {
-                        pending_slots: pending_slots.into_vec(),
-                        remaining_actions: Vec::new(),
-                        needs_end_of_turn: false,
-                    }
-                } else {
-                    BattlePhase::Turn
-                };
+                request_replacements(ctx, &mut fb);
                 out.push(fb);
             }
         }
     }
+    // Other residual handlers resolve faints individually but share one Update.
+    if berries::enabled(ctx) {
+        berries::update(ctx, &mut out, scratch);
+    }
     out
+}
+
+fn request_replacements(ctx: &StaticContext, b: &mut WorkingBranch) {
+    let mut pending_slots: SmallVec<[PendingSwitchSlot; 4]> = SmallVec::new();
+    for s in 0..2 {
+        let side = &b.state.sides[s];
+        let mut avail = legal_bench_switches(side).len();
+        for sl in 0..(ctx.active_count as usize).min(2) {
+            let idx = side.active[sl];
+            if (idx < 0 || side.pokemon[idx as usize].fainted) && avail > 0 {
+                pending_slots.push(PendingSwitchSlot {
+                    side: s as u8, slot: sl as u8, revive: false, baton_pass: false, shed_tail_hp: 0,
+                });
+                avail -= 1;
+            }
+        }
+    }
+    b.state.phase = if !pending_slots.is_empty() {
+        BattlePhase::Switch {
+            pending_slots: pending_slots.into_vec(),
+            remaining_actions: Vec::new(),
+            needs_end_of_turn: false,
+        }
+    } else {
+        BattlePhase::Turn
+    };
 }
