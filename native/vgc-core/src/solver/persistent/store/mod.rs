@@ -15,7 +15,7 @@ use std::{
 
 pub(super) const STATE: u32 = 3;
 pub(super) const MODEL: u32 = 4;
-const LINK: u32 = 5;
+pub(super) const LINK: u32 = 5;
 pub(super) const PROOF: u32 = 6;
 // Read compatibility for groups created before cursor reconstruction.
 pub(super) const LEGACY_CURSOR: u32 = 7;
@@ -307,10 +307,11 @@ impl Store {
     // ProofId is the one-based offset in the proof stream. Zero is the
     // universal [0,S] axiom. Edges can only point to earlier frames.
     pub fn proof_bytes(&mut self, id: ProofId) -> Result<Box<[u8]>> {
-        self.by_id(PROOF, id.0)
+        let r = self.reference_by_id(PROOF, id.0)?;
+        self.payload(PROOF, r)
     }
 
-    pub fn by_id(&mut self, tag: u32, id: u64) -> Result<Box<[u8]>> {
+    pub fn reference_by_id(&mut self, tag: u32, id: u64) -> Result<RecordRef> {
         let offset = id.checked_sub(1).ok_or(Error::Corrupt("record id"))?;
         let segment = usize::from(tag == PROOF);
         if self.head.ends[segment].saturating_sub(offset) < 16 {
@@ -318,14 +319,11 @@ impl Store {
         }
         let mut len = [0; 4];
         self.segments[segment].read(offset + 8, &mut len)?;
-        self.payload(
-            tag,
-            RecordRef {
-                segment: segment as u32,
-                offset,
-                len: u32::from_le_bytes(len),
-            },
-        )
+        Ok(RecordRef {
+            segment: segment as u32,
+            offset,
+            len: u32::from_le_bytes(len),
+        })
     }
 
     pub fn region(&mut self, id: NodeId) -> Result<Region> {
@@ -388,6 +386,11 @@ impl Store {
 
     pub fn link(&mut self, child: NodeId, parent: NodeId, key: Option<u32>) -> Result<()> {
         let mut s = self.summary(child)?;
+        // An exact interval cannot tighten again. The forward outcome
+        // still cites this child and its proof, even without a wakeup.
+        if s.bounds.lower == s.bounds.upper {
+            return Ok(());
+        }
         let mut e = Encoder::default();
         e.u64(parent.0);
         e.reference(s.parents);

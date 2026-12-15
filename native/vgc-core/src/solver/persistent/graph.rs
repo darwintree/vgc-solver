@@ -107,13 +107,13 @@ fn weights(d: &mut Decoder<'_>) -> Result<Vec<u64>> {
 pub(super) fn derive(
     store: &mut Store,
     node: NodeSummary,
-    model: &[u8],
     mut child: impl FnMut(&mut Store, NodeId) -> Result<Interval>,
 ) -> Result<Interval> {
     if node.n_rows != 0 {
-        return Revision::decode(node, model)?.derive(store, child);
+        return Revision::load(store, node)?.derive(store, child);
     }
-    let mut d = Decoder(model);
+    let model = store.payload(MODEL, node.model)?;
+    let mut d = Decoder(&model);
     let result = match d.u32()? {
         0 => {
             let score = d.score()?;
@@ -169,10 +169,9 @@ impl NodeSummary {
 
 pub(super) fn backup(store: &mut Store, id: NodeId) -> Result<()> {
     let mut s = store.summary(id)?;
-    let model = store.payload(MODEL, s.model)?;
     let mut dependencies = evidence::Dependencies::default();
     let mut dense = Encoder::default();
-    let bounds = derive(store, s, &model, |store, child| {
+    let bounds = derive(store, s, |store, child| {
         let snapshot = store.summary(child)?;
         if s.n_rows != 0 {
             dependencies.push(snapshot.proof)?;

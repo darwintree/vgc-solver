@@ -262,7 +262,7 @@ impl Scheduler {
                     root.rev.widen(store, game, k / v.cols, k % v.cols, BATCH)?;
                 }
                 if weights_changed {
-                    root.reweight(&self.best)?;
+                    root.reweight(store, &self.best)?;
                 }
                 root.publish(store)?;
             } else {
@@ -291,7 +291,7 @@ impl Scheduler {
             let k = action.map_or(0, |(_, k)| k);
             store.origin = origin(Repair, k)?;
             store.tick();
-            root.reweight(&self.best)?;
+            root.reweight(store, &self.best)?;
             root.publish(store)?;
             self.bill(Repair, k, 0);
             return Ok(true);

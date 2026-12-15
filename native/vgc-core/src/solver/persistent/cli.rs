@@ -10,9 +10,10 @@ use std::{
 
 pub const USAGE:&str = "vgc-proof start --context CTX --state STATE --store DIR [--ram-mib N] (--units N | --budget-seconds T)
 vgc-proof resume --store DIR [--ram-mib N] (--units N | --budget-seconds T)
-vgc-proof inspect --store DIR
+vgc-proof inspect --store DIR [--ram-mib N] [--actions]
 vgc-proof verify --store DIR [--ram-mib N]
 start/resume accept [--target-score 0.05] [--report-every-seconds 10] [--checkpoint-every-seconds 180] [--max-disk-mib N]
+--actions lists up to ten P1 rows and P2 columns by pure guarantee, then coverage (zero-based indices).
 Default RAM budget is 1024 MiB. The disk limit is checked between work units.
 A final work unit and atomic checkpoint can exceed the limit.
 disk_written_mib counts store file writes, including overwritten and compacted bytes.
@@ -56,7 +57,15 @@ pub fn run(mut args: impl Iterator<Item = String>, stop: &AtomicBool) -> Result<
         return Ok(USAGE.into());
     }
     let mut opts = BTreeMap::new();
+    let mut actions = false;
     while let Some(k) = args.next() {
+        if k == "--actions" {
+            if command != "inspect" || actions {
+                return Err(Error::Invalid("--actions"));
+            }
+            actions = true;
+            continue;
+        }
         let v = args.next().ok_or(Error::Invalid("missing flag value"))?;
         if opts.insert(k, v).is_some() {
             return Err(Error::Invalid("duplicate flag"));
@@ -72,7 +81,15 @@ pub fn run(mut args: impl Iterator<Item = String>, stop: &AtomicBool) -> Result<
         .ok_or(Error::Invalid("--ram-mib"))?;
     let root = PersistentGraph::ROOT;
     match command.as_str() {
-        "inspect" if opts.is_empty() => Progress::inspect(&path, bytes)?.line(path),
+        "inspect" if opts.is_empty() => {
+            let progress = Progress::inspect(&path, bytes)?;
+            let mut report = progress.line(path)?;
+            if actions && progress.root.n_rows != 0 {
+                report.push('\n');
+                report.push_str(&progress.action_lines());
+            }
+            Ok(report)
+        }
         "verify" if opts.is_empty() => {
             let a = verify_root_proof(path, root, bytes)?;
             Ok(format!(

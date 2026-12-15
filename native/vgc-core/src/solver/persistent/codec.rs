@@ -109,6 +109,9 @@ impl<'a> Decoder<'a> {
         self.0 = rest;
         Ok(*v)
     }
+    pub fn u8(&mut self) -> Result<u8> {
+        Ok(self.take::<1>()?[0])
+    }
     pub fn u32(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(self.take()?))
     }

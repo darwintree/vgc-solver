@@ -148,12 +148,14 @@ fn replay(
         let data = store.proof_bytes(id)?;
         let mut d = Decoder(&data);
         let claim = Claim::read(&mut d)?;
-        let node = store.summary(claim.owner)?;
+        let mut node = store.summary(claim.owner)?;
         if claim.generation.0 == 0 || (node.n_rows == 0 && node.witness() != Some(claim.witness)) {
             return Err(Error::Corrupt("proof binding"));
         }
         store.region(claim.owner)?;
-        let model = store.by_id(MODEL, claim.witness.0)?;
+        // Resolve the immutable head at publication, even if the live
+        // chain has since been extended, compacted or reweighted.
+        node.model = store.reference_by_id(MODEL, claim.witness.0)?;
         let prior_id = if node.n_rows != 0 {
             ProofId(d.u64()?)
         } else {
@@ -184,7 +186,7 @@ fn replay(
         } else {
             Interval::UNKNOWN
         };
-        let derived = derive(store, node, &model, |store, child| {
+        let derived = derive(store, node, |store, child| {
             let proof = refs.next(store)?;
             dependency(store, child, proof)
         })?

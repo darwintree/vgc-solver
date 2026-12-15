@@ -7,6 +7,7 @@ use super::{
     *,
 };
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 
 /// Adapter-owned immutable factorization. Coordinates outside the exact
 /// equivalence rectangle keep their independent, initially unknown values.
@@ -133,6 +134,19 @@ impl Group {
         })
     }
 
+    fn check_extension(&self, latest: &Self) -> Result<()> {
+        if self.id != latest.id
+            || self.coordinates != latest.coordinates
+            || self.cursor != latest.cursor
+            || self.total != latest.total
+            || self.done > latest.done
+            || self.mass > latest.mass
+        {
+            return Err(Error::Corrupt("delta group binding"));
+        }
+        Ok(())
+    }
+
     fn cursor_data(
         &self,
         store: &mut Store,
@@ -220,7 +234,71 @@ pub(super) struct Selection<'a> {
     pub multiple: bool,
 }
 
+// MODEL kinds 0 and 1 belong to terminal and dense game expansions.
+const LEGACY_SNAPSHOT: u32 = 2;
+const DELTA: u32 = 3;
+const SNAPSHOT: u32 = 4;
+
+// Keep dimensions explicit so each historical witness independently
+// binds the complete legal axes, including actions of weight zero.
+fn encode_axis(e: &mut Encoder, weights: &[u64]) -> Result<()> {
+    e.count(weights.len())?;
+    if weights.iter().all(|&w| w == 1) {
+        e.0.push(0);
+        return Ok(());
+    }
+    let count = weights.iter().filter(|&&w| w != 0).count();
+    if 4 + 12 * count < 8 * weights.len() {
+        e.0.push(1);
+        e.count(count)?;
+        for (i, &weight) in weights.iter().enumerate() {
+            if weight != 0 {
+                e.count(i)?;
+                e.u64(weight);
+            }
+        }
+    } else {
+        e.0.push(2);
+        for &weight in weights {
+            e.u64(weight);
+        }
+    }
+    Ok(())
+}
+
+fn decode_axis(d: &mut Decoder<'_>, width: u32, kind: u32) -> Result<Vec<u64>> {
+    if width == 0 || d.u32()? != width {
+        return Err(Error::Corrupt("witness dimensions"));
+    }
+    let n = width as usize;
+    let mode = if kind == LEGACY_SNAPSHOT { 2 } else { d.u8()? };
+    match mode {
+        0 => Ok(vec![1; n]),
+        1 => {
+            let count = d.count(12)?;
+            if count == 0 || count > n {
+                return Err(Error::Corrupt("sparse weight count"));
+            }
+            let mut weights = vec![0; n];
+            let mut next = 0;
+            for _ in 0..count {
+                let i = d.u32()? as usize;
+                let w = d.u64()?;
+                if i < next || i >= n || w == 0 {
+                    return Err(Error::Corrupt("sparse weight"));
+                }
+                weights[i] = w;
+                next = i + 1;
+            }
+            Ok(weights)
+        }
+        2 => (0..n).map(|_| d.u64()).collect(),
+        _ => Err(Error::Corrupt("weight mode")),
+    }
+}
+
 pub(super) struct Revision {
+    deltas: usize,
     owner: NodeId,
     rows: Vec<u64>,
     cols: Vec<u64>,
@@ -244,7 +322,8 @@ impl Revision {
         {
             return Err(Error::Invalid("matrix dimensions"));
         }
-        let rev = Self {
+        let mut rev = Self {
+            deltas: 0,
             owner: id,
             rows: vec![1; rows],
             cols: vec![1; cols],
@@ -259,39 +338,47 @@ impl Revision {
     }
 
     pub fn load(store: &mut Store, node: NodeSummary) -> Result<Self> {
-        // Working root revisions are single-group deltas. Keep only the
-        // newest image of each touched group, even for very long cursors.
+        // Historical proofs and live summaries use the same immutable
+        // chain. Retain only the newest image per index. Legacy roots can
+        // have long chains, so count actual frames rather than unique keys.
         let mut head = node.model;
+        let mut deltas = 0;
         let mut changes = FxHashMap::default();
         let mut rev = loop {
             let data = store.payload(MODEL, head)?;
             let mut d = Decoder(&data);
-            if d.u32()? != 3 {
-                break Self::decode(node, &data)?;
+            let kind = d.u32()?;
+            if d.u64()? != node.id.0 {
+                return Err(Error::Corrupt("sparse model owner"));
             }
-            if node.id != PersistentGraph::ROOT || d.u64()? != node.id.0 {
-                return Err(Error::Corrupt("root delta owner"));
+            if kind != DELTA {
+                break Self::snapshot(node, kind, d)?;
             }
             let prev = d.reference()?;
-            if prev.offset >= head.offset {
-                return Err(Error::Corrupt("root delta chain"));
+            if prev
+                .offset
+                .checked_add(prev.len as u64)
+                .is_none_or(|end| end > head.offset)
+                || prev.len == 0
+            {
+                return Err(Error::Corrupt("model delta chain"));
             }
             let idx = d.u32()? as usize;
             let group = Group::decode(&mut d, u64::from(node.n_rows) * u64::from(node.n_cols))?;
             d.end()?;
-            changes.entry(idx).or_insert(group);
+            match changes.entry(idx) {
+                Entry::Occupied(entry) => group.check_extension(entry.get())?,
+                Entry::Vacant(entry) => {
+                    entry.insert(group);
+                }
+            }
+            deltas += 1;
             head = prev;
         };
+        rev.deltas = deltas;
         for (i, g) in rev.groups.iter_mut().enumerate() {
             if let Some(latest) = changes.remove(&i) {
-                if g.id != latest.id
-                    || g.coordinates != latest.coordinates
-                    || g.cursor != latest.cursor
-                    || g.total != latest.total
-                    || g.done > latest.done
-                {
-                    return Err(Error::Corrupt("root group binding"));
-                }
+                g.check_extension(&latest)?;
                 *g = latest;
             }
         }
@@ -299,26 +386,24 @@ impl Revision {
             rev.push(g)?;
         }
         if !changes.is_empty() {
-            return Err(Error::Corrupt("root group index"));
+            return Err(Error::Corrupt("delta group index"));
         }
         Ok(rev)
     }
 
-    pub fn decode(node: NodeSummary, data: &[u8]) -> Result<Self> {
-        let mut d = Decoder(data);
-        if d.u32()? != 2 || d.u64()? != node.id.0 {
+    fn snapshot(node: NodeSummary, kind: u32, mut d: Decoder<'_>) -> Result<Self> {
+        let rows = node.n_rows as u64;
+        let cols = node.n_cols as u64;
+        if !matches!(kind, LEGACY_SNAPSHOT | SNAPSHOT)
+            || rows + cols > (MAX_RECORD / 8) as u64
+            || rows * cols > u32::MAX as u64
+        {
             return Err(Error::Corrupt("sparse model binding"));
         }
-        let mut axis = |width: u32| -> Result<Vec<u64>> {
-            let n = d.count(8)?;
-            if n == 0 || n != width as usize {
-                return Err(Error::Corrupt("witness dimensions"));
-            }
-            (0..n).map(|_| d.u64()).collect()
-        };
-        let rows = axis(node.n_rows)?;
-        let cols = axis(node.n_cols)?;
+        let rows = decode_axis(&mut d, node.n_rows, kind)?;
+        let cols = decode_axis(&mut d, node.n_cols, kind)?;
         let mut rev = Self {
+            deltas: 0,
             owner: node.id,
             rows,
             cols,
@@ -343,30 +428,36 @@ impl Revision {
         Ok(())
     }
 
-    // Only full, self-contained MODEL records are used as proof witnesses.
-    // Deltas share the same WAL fence as their batch and links.
-    fn save_delta(&self, store: &mut Store, i: usize) -> Result<()> {
+    // The resident root is rarely reloaded and can be much wider. Amortize
+    // its snapshots over more edits. Checkpoints never change the cadence.
+    fn save_delta(&mut self, store: &mut Store, i: usize) -> Result<()> {
+        let limit = if self.owner == PersistentGraph::ROOT {
+            256
+        } else {
+            64
+        };
+        if self.deltas >= limit {
+            return self.save(store);
+        }
         let mut node = store.summary(self.owner)?;
         let mut e = Encoder::default();
-        e.u32(3);
+        e.u32(DELTA);
         e.u64(self.owner.0);
         e.reference(node.model);
         e.count(i)?;
         self.groups[i].encode(&mut e)?;
         node.model = store.append(MODEL, &e.0)?;
-        store.save(node)
+        store.save(node)?;
+        self.deltas += 1;
+        Ok(())
     }
 
-    pub fn save(&self, store: &mut Store) -> Result<()> {
+    pub fn save(&mut self, store: &mut Store) -> Result<()> {
         let mut e = Encoder::default();
-        e.u32(2);
+        e.u32(SNAPSHOT);
         e.u64(self.owner.0);
-        for weights in [&self.rows, &self.cols] {
-            e.count(weights.len())?;
-            for &w in weights {
-                e.u64(w);
-            }
-        }
+        encode_axis(&mut e, &self.rows)?;
+        encode_axis(&mut e, &self.cols)?;
         e.count(self.groups.len())?;
         for g in &self.groups {
             g.encode(&mut e)?;
@@ -375,7 +466,9 @@ impl Revision {
         node.n_rows = self.rows.len() as u32;
         node.n_cols = self.cols.len() as u32;
         node.model = store.append(MODEL, &e.0)?;
-        store.save(node)
+        store.save(node)?;
+        self.deltas = 0;
+        Ok(())
     }
 
     pub fn update(&mut self, rows: Vec<u64>, cols: Vec<u64>) -> Result<()> {
@@ -557,11 +650,9 @@ impl Revision {
             }
         }
         let info = g.info();
+        self.save_delta(store, idx)?;
         if self.owner == PersistentGraph::ROOT {
-            self.save_delta(store, idx)?;
             store.dirty_root.insert(self.groups[idx].coordinates[0]);
-        } else {
-            self.save(store)?;
         }
         Ok(info)
     }

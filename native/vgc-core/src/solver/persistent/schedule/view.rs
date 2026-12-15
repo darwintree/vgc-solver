@@ -260,7 +260,7 @@ impl Root {
         &self.coverage.as_ref().unwrap().1
     }
 
-    pub(super) fn reweight(&mut self, weights: &[u64]) -> Result<()> {
+    pub(super) fn reweight(&mut self, store: &mut Store, weights: &[u64]) -> Result<()> {
         self.rev
             .update(weights.to_vec(), self.rev.weights().1.to_vec())?;
         self.view.lower.fill(0);
@@ -268,11 +268,11 @@ impl Root {
             self.view.lower[k % self.view.cols] +=
                 weights[k / self.view.cols] as u128 * c.bounds.lower.ticks() as u128;
         }
-        Ok(())
+        self.rev.save(store)
     }
 
     // This filter never certifies a bound. Only a possible improvement
-    // merits freezing a full witness and replaying all its dependencies.
+    // merits replaying the current immutable witness and its dependencies.
     pub(in crate::solver::persistent) fn publish(&mut self, store: &mut Store) -> Result<()> {
         self.sync(store)?;
         let old = store.summary(ROOT)?.bounds;
@@ -284,7 +284,6 @@ impl Root {
         let lo = v.pure_lower.max(mixed(&v.lower, rows)?);
         let hi = S - v.pure_complement.max(mixed(&v.complement, cols)?);
         if lo > old.lower.ticks() || hi < old.upper.ticks() {
-            self.rev.save(store)?;
             graph::backup(store, ROOT)?;
         }
         Ok(())
