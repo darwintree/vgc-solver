@@ -25,6 +25,13 @@ pub(super) const LEGACY_CURSOR: u32 = 7;
 pub(super) const BATCH: u32 = 8;
 const TASK: u64 = 12;
 
+#[derive(Clone, Copy)]
+enum Change {
+    Visit,
+    Spent,
+    Bounds,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeSummary {
     pub id: NodeId,
@@ -40,6 +47,8 @@ pub struct NodeSummary {
     pub spent: [bool; 2],
     pub origin: u32,
     pub visits: u64,
+    /// Scheduling hint only. Cleared by model edits and child publications.
+    pub security_checked: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -399,6 +408,7 @@ impl Store {
             spent: [false; 2],
             origin: 0,
             visits: 0,
+            security_checked: false,
         })?;
         if !self.directed {
             self.enqueue(id)?;
@@ -446,24 +456,28 @@ impl Store {
     }
 
     pub fn wake(&mut self, link: RecordRef) -> Result<()> {
-        self.notify(link, true)
+        self.notify(link, Change::Bounds)
+    }
+
+    pub fn wake_spent(&mut self, link: RecordRef) -> Result<()> {
+        self.notify(link, Change::Spent)
     }
 
     pub fn visit(&mut self, mut child: NodeSummary) -> Result<()> {
         child.visits += 1;
         self.save(child)?;
-        self.notify(child.parents, false)
+        self.notify(child.parents, Change::Visit)
     }
 
     // A transposition can affect several root groups, even when its wake
     // is coalesced. Visits change the chance ranking without requiring backup.
-    fn notify(&mut self, mut link: RecordRef, wake: bool) -> Result<()> {
+    fn notify(&mut self, mut link: RecordRef, change: Change) -> Result<()> {
         while link.len != 0 {
             let data = self.payload(LINK, link)?;
             let mut d = Decoder(&data);
             let parent = NodeId(d.u64()?);
-            if wake {
-                self.enqueue(parent)?;
+            if !matches!(change, Change::Visit) {
+                self.queue_parent(parent, matches!(change, Change::Bounds))?;
             }
             let next = d.reference()?;
             if self.directed && parent == PersistentGraph::ROOT {
@@ -481,7 +495,18 @@ impl Store {
     }
 
     pub fn enqueue(&mut self, id: NodeId) -> Result<()> {
+        self.queue_parent(id, false)
+    }
+
+    fn queue_parent(&mut self, id: NodeId, bounds_changed: bool) -> Result<()> {
         let mut s = self.summary(id)?;
+        // Even a coalesced wake can carry fresh proof evidence.
+        if s.queued && !(bounds_changed && s.security_checked) {
+            return Ok(());
+        }
+        if bounds_changed {
+            s.security_checked = false;
+        }
         if !s.queued {
             let mut e = Encoder::default();
             e.u64(id.0);
@@ -490,9 +515,8 @@ impl Store {
             self.head.back += TASK;
             s.queued = true;
             s.origin = self.origin;
-            self.save(s)?;
         }
-        Ok(())
+        self.save(s)
     }
 
     pub fn pending(&self) -> bool {

@@ -30,9 +30,67 @@ fn mark_spent(store: &mut Store, id: NodeId, spent: [bool; 2]) -> Result<()> {
     if s.spent != spent {
         s.spent = spent;
         store.save(s)?;
-        store.wake(s.parents)?;
+        store.wake_spent(s.parents)?;
     }
     Ok(())
+}
+
+// The marker is scheduling metadata, never proof evidence. Set it before
+// backup so that even a self-edge can invalidate it on publication.
+fn checked(store: &mut Store, id: NodeId) -> Result<()> {
+    let mut node = store.summary(id)?;
+    node.security_checked = true;
+    store.save(node)
+}
+
+fn certify_internal(
+    store: &mut Store,
+    node: NodeSummary,
+    rev: &mut Revision,
+    view: &View,
+) -> Result<bool> {
+    debug_assert_ne!(node.id, ROOT);
+    if node.security_checked || node.bounds.lower == node.bounds.upper {
+        return Ok(false);
+    }
+    // Incomplete coverage has ceiling zero. Even with coverage, don't
+    // solve an axis that cannot possibly reach the next publication.
+    let ceilings = [view.ceiling(false), view.ceiling(true)];
+    let possible = security::due(node.bounds, rev.group_count(), ceilings);
+    if !possible.contains(&true) {
+        return Ok(false);
+    }
+
+    let (x, y) = rev.weights();
+    let lower = if possible[0] {
+        view.security(false, x)?
+    } else {
+        None
+    };
+    let upper = if possible[1] {
+        view.security(true, y)?
+    } else {
+        None
+    };
+    let floors = [
+        lower.as_ref().map_or(0, |w| w.floor),
+        upper.as_ref().map_or(0, |w| w.floor),
+    ];
+    let due = security::due(node.bounds, rev.group_count(), floors);
+    if !due.contains(&true) {
+        checked(store, node.id)?;
+        return Ok(false);
+    }
+    let rows = lower.as_ref().filter(|_| due[0]).map_or(x, |w| &w.weights);
+    let cols = upper.as_ref().filter(|_| due[1]).map_or(y, |w| &w.weights);
+    if rows != x || cols != y {
+        rev.update(rows.to_vec(), cols.to_vec())?;
+        rev.save_weights(store)?;
+    }
+    checked(store, node.id)?;
+    // Replay the immutable model with all replies and support edges.
+    backup(store, node.id)?;
+    Ok(true)
 }
 
 // Both directions ask for a minimum certified gain against every
@@ -46,6 +104,7 @@ fn local_choice(
     replies: &mut [usize],
     class: Class,
     target: Score,
+    weights: &[u64],
 ) -> Option<usize> {
     let upper = class == Upper;
     let (outer, inner, secured) = if upper {
@@ -53,6 +112,9 @@ fn local_choice(
     } else {
         (order, replies, view.pure_lower)
     };
+    if let Some(k) = view.mixed_choice(trail, outer, inner, class, weights) {
+        return Some(k);
+    }
     let goal = if secured < target.ticks() {
         target.ticks()
     } else {
@@ -202,8 +264,7 @@ impl Scheduler {
         }
         let depth = trail.frames().len() as u64;
         let mut local;
-        let local_view;
-        let (rev, selection, cell) = if id == ROOT {
+        let (rev, selection, cell, local_view) = if id == ROOT {
             let mut cell = view.at(k);
             if cell.child(class).is_some_and(|(id, _)| !trail.allows(id)) {
                 let g = root
@@ -217,18 +278,35 @@ impl Scheduler {
                     trail.raise();
                 }
             }
-            (&mut root.rev, k, cell)
+            (&mut root.rev, k, cell, None)
         } else {
             local = Revision::load(store, s)?;
-            local_view = View::filtered(store, &local, |child| trail.allows(child))?;
+            let local_view = View::filtered(store, &local, |child| trail.allows(child))?;
+            // Filtering removes cyclic candidates, never their evidence.
+            // Legacy summaries start unchecked. Spend a separate generation
+            // on a successful publication before following another edge.
+            if certify_internal(store, s, &mut local, &local_view)? {
+                trail.improved(id);
+                return Ok(depth);
+            }
             let region = store.region(id)?;
             let mut rows = game.action_order(&region, 0, local_view.rows)?;
             let mut cols = game.action_order(&region, 1, local_view.cols)?;
             validate(&rows, local_view.rows)?;
             validate(&cols, local_view.cols)?;
-            let Some(choice) =
-                local_choice(&local_view, trail, &mut rows, &mut cols, class, self.target)
-            else {
+            let Some(choice) = local_choice(
+                &local_view,
+                trail,
+                &mut rows,
+                &mut cols,
+                class,
+                self.target,
+                if class == Upper {
+                    local.weights().1
+                } else {
+                    local.weights().0
+                },
+            ) else {
                 if local_view.blocked(class) {
                     trail.defer_branch(account.units, false);
                 } else {
@@ -245,7 +323,7 @@ impl Scheduler {
             {
                 trail.select(cell.group);
             }
-            (&mut local, choice, cell)
+            (&mut local, choice, cell, Some(local_view))
         };
         // Interleave discovery with exploitation. Fresh children are
         // initialized before extending an already large Cartesian product.
@@ -267,14 +345,24 @@ impl Scheduler {
             .overdue(class)
             .filter(|&(id, fresh)| fresh && trail.allows(id));
         if request && sibling.is_none() {
-            widen(rev, store, game, selection)?;
-            if id == ROOT {
-                root.certify(store)?;
-            } else {
-                backup(store, id)?;
-                if store.summary(id)?.bounds != s.bounds {
-                    trail.improved(id);
+            if let Some(mut local_view) = local_view {
+                let was_checked = store.summary(id)?.security_checked;
+                widen(rev, store, game, selection)?;
+                local_view.refresh(store, rev, selection as u32, |_| true)?;
+                if local_view.at(selection).bounds == cell.bounds {
+                    // A new prefix of unknown children changed only ranking.
+                    if was_checked {
+                        checked(store, id)?;
+                    }
+                } else {
+                    let node = store.summary(id)?;
+                    if certify_internal(store, node, rev, &local_view)? {
+                        trail.improved(id);
+                    }
                 }
+            } else {
+                widen(rev, store, game, selection)?;
+                root.certify(store)?;
             }
             return Ok(depth);
         }
@@ -344,18 +432,19 @@ impl Scheduler {
                     let model = game.expand(&store.region(id)?)?;
                     expand(store, id, model)?;
                 }
-                backup(store, id)?;
-                if s.n_rows != 0 {
-                    if store.summary(id)?.bounds != s.bounds {
+                if s.n_rows == 0 {
+                    backup(store, id)?;
+                } else {
+                    let mut rev = Revision::load(store, s)?;
+                    let view = View::read(store, &rev)?;
+                    if certify_internal(store, s, &mut rev, &view)? {
                         for lane in 0..=SHARED_LANE {
                             if let Some(trail) = self.trails.get_mut(&(k, lane)) {
                                 trail.improved(id);
                             }
                         }
                     }
-                    let r = Revision::load(store, s)?;
-                    let spent = View::read(store, &r)?.spent();
-                    mark_spent(store, id, spent)?;
+                    mark_spent(store, id, view.spent())?;
                 }
             }
             self.bill(class, k, u64::from(id != ROOT));
@@ -395,7 +484,8 @@ fn cold_sweep_outlives_history_and_charges_all_ancestors() {
         for reply in 0..expected {
             let mut rows: Vec<_> = (0..64).rev().collect();
             let mut cols: Vec<_> = (0..80).rev().collect();
-            let k = local_choice(&view, &path, &mut rows, &mut cols, class, Score::ONE).unwrap();
+            let k =
+                local_choice(&view, &path, &mut rows, &mut cols, class, Score::ONE, &[]).unwrap();
             let stride = if class == Upper { 80 } else { 1 };
             assert_eq!(k, 64 * 80 - 1 - reply * stride);
             path.select(k as u32);

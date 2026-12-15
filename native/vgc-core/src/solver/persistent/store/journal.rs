@@ -32,6 +32,8 @@ impl NodeSummary {
         });
         e.u32(self.origin);
         e.u64(self.visits);
+        // Reserved zero padding in earlier pages means check on first use.
+        e.u32(self.security_checked as u32);
         e.page()
     }
 
@@ -59,6 +61,11 @@ impl NodeSummary {
             },
             origin: d.u32()?,
             visits: d.u64()?,
+            security_checked: match d.u32()? {
+                0 => false,
+                1 => true,
+                _ => return Err(Error::Corrupt("security marker")),
+            },
         })
     }
 }

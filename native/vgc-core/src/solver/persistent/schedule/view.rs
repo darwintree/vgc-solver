@@ -110,7 +110,7 @@ impl View {
         }
     }
 
-    fn refresh(
+    pub(super) fn refresh(
         &mut self,
         store: &mut Store,
         rev: &Revision,
@@ -178,6 +178,51 @@ impl View {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn mixed_choice(
+        &self,
+        trail: &Trail,
+        outer: &[usize],
+        inner: &[usize],
+        class: Class,
+        weights: &[u64],
+    ) -> Option<usize> {
+        if class == Fair
+            || weights.iter().all(|&w| w == 1)
+            || weights.iter().filter(|&&w| w != 0).nth(1).is_none()
+        {
+            return None;
+        }
+        let upper = class == Upper;
+        // All reply numerators share the same denominator. A cold slice
+        // yields to other support cells, with tactical order breaking ties.
+        let gains = if upper { &self.complement } else { &self.lower };
+        let binding = *gains.iter().min().unwrap();
+        let mut best = None;
+        let mut can_raise = false;
+        for &x in outer.iter().filter(|&&x| weights[x] != 0) {
+            for &y in inner.iter() {
+                let k = if upper {
+                    y * self.cols + x
+                } else {
+                    x * self.cols + y
+                };
+                let cell = self.at(k);
+                if !cell.live(class) {
+                    continue;
+                }
+                can_raise |= gains[y] == binding;
+                let gap = cell.bounds.upper.ticks() - cell.bounds.lower.ticks();
+                let impact = u128::from(weights[x]) * u128::from(gap);
+                let rank = (trail.penalty(cell.group), gains[y], Reverse(impact));
+                if best.is_none_or(|(prev, _)| rank < prev) {
+                    best = Some((rank, k));
+                }
+            }
+        }
+        // If every binding support cell is exhausted, discover alternatives.
+        best.filter(|_| can_raise).map(|(_, k)| k)
     }
 
     pub(super) fn at(&self, k: usize) -> Cell {
@@ -330,22 +375,14 @@ impl Root {
     // and the last certified interval. Accumulate small changes against that
     // interval across checkpoints. Each side measures its own positive gain.
     pub(super) fn improvement(&self, bounds: Interval) -> Option<Class> {
-        let old_lo = bounds.lower.ticks();
-        let old_hi_gain = S - bounds.upper.ticks();
-        let lo = self.lower.as_ref().map_or(0, |w| w.floor).max(old_lo);
-        let hi_gain = self.upper.as_ref().map_or(0, |w| w.floor).max(old_hi_gain);
-        // Include contradictions so the integer backup always audits them.
-        let immediate = self.rev.group_count() <= 64 || lo >= S - hi_gain;
-        let due = |old: u64, new: u64| {
-            let delta = new - old;
-            delta > 0 && (immediate || delta >= (old >> 6).max(1) || delta >= S / 10_000)
-        };
-        if due(old_lo, lo) {
-            Some(Lower)
-        } else if due(old_hi_gain, hi_gain) {
-            Some(Upper)
-        } else {
-            None
+        let floors = [
+            self.lower.as_ref().map_or(0, |w| w.floor),
+            self.upper.as_ref().map_or(0, |w| w.floor),
+        ];
+        match security::due(bounds, self.rev.group_count(), floors) {
+            [true, _] => Some(Lower),
+            [_, true] => Some(Upper),
+            _ => None,
         }
     }
 
@@ -411,5 +448,30 @@ impl Root {
             graph::backup(store, ROOT)?;
         }
         Ok(())
+    }
+}
+
+#[test]
+fn mixed_internal_choice_tracks_binding_support_and_rotates_on_stall() {
+    let mut view = View::empty(3, 3);
+    view.lower = vec![11, 9, 10];
+    view.complement = vec![8, 7, 6];
+    let axis = [0, 1, 2];
+    for class in [Lower, Repair, Upper] {
+        let mut trail = Trail::default();
+        trail.push(NodeId(2), false);
+        let choose = |path: &Trail, w: &[u64]| view.mixed_choice(path, &axis, &axis, class, w);
+        assert_eq!(choose(&trail, &[1, 1, 1]), None);
+        assert_eq!(choose(&trail, &[0, 1, 0]), None);
+        // Action 0 is first tactically and has no support. The heavier
+        // action 2 gets the first slice on the weakest opposing reply.
+        let (first, second) = if class == Upper { (8, 7) } else { (7, 4) };
+        let weights = [0, 1, 3];
+        assert_eq!(choose(&trail, &weights), Some(first));
+        trail.select(first as u32);
+        for _ in 0..32 {
+            trail.preempt();
+        }
+        assert_eq!(choose(&trail, &weights), Some(second));
     }
 }

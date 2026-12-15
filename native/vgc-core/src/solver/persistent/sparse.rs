@@ -499,6 +499,7 @@ impl Revision {
             Delta::Weights => self.encode_weights(&mut e)?,
         }
         node.model = store.append(MODEL, &e.0)?;
+        node.security_checked = false;
         store.save(node)?;
         self.deltas += 1;
         Ok(())
@@ -526,6 +527,7 @@ impl Revision {
         node.n_rows = self.rows.len() as u32;
         node.n_cols = self.cols.len() as u32;
         node.model = store.append(MODEL, &e.0)?;
+        node.security_checked = false;
         store.save(node)?;
         self.deltas = 0;
         Ok(())

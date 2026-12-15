@@ -4,6 +4,10 @@
 mod progress;
 pub use progress::Progress;
 mod security;
+#[cfg(test)]
+thread_local! {
+    pub(super) static SECURITY_SOLVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 use security::Security;
 mod state;
 mod trail;

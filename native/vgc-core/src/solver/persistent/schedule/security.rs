@@ -1,4 +1,4 @@
-//! Root maximin proposals. The two games use L and transposed S-U.
+//! Maximin proposals. The two games use L and transposed S-U.
 //! Only the integer replay over every legal reply can justify publication.
 use super::*;
 use crate::solver::matrix::{solve_zero_sum_matrix, MatrixScratch};
@@ -9,20 +9,35 @@ pub(super) struct Security {
     pub floor: u64,
 }
 
+// Same evidence and last published interval give the same decision,
+// independent of visits and checkpoint boundaries. Audit crossings too.
+pub(super) fn due(bounds: Interval, groups: usize, floors: [u64; 2]) -> [bool; 2] {
+    let old = [bounds.lower.ticks(), S - bounds.upper.ticks()];
+    let immediate = groups <= 64 || floors[0].max(old[0]) >= S - floors[1].max(old[1]);
+    [0, 1].map(|i| {
+        let delta = floors[i].saturating_sub(old[i]);
+        delta > 0 && (immediate || delta >= (old[i] >> 6).max(1) || delta >= S / 10_000)
+    })
+}
+
 impl View {
+    // Every mixture is bounded by the weakest reply's best individual gain.
+    // Zero means incomplete coverage, including any unopened reply.
+    pub(super) fn ceiling(&self, upper: bool) -> u64 {
+        if upper {
+            S - self.row_upper.iter().max().unwrap().ticks()
+        } else {
+            self.col_lower.iter().min().unwrap().ticks()
+        }
+    }
+
     pub(super) fn security(&self, upper: bool, stored: &[u64]) -> Result<Option<Security>> {
         let (n, m) = if upper {
             (self.cols, self.rows)
         } else {
             (self.rows, self.cols)
         };
-        // Every mixture's floor is bounded by the weakest reply's
-        // best individual gain. This also detects uncovered replies.
-        let ceiling = if upper {
-            S - self.row_upper.iter().max().unwrap().ticks()
-        } else {
-            self.col_lower.iter().min().unwrap().ticks()
-        };
+        let ceiling = self.ceiling(upper);
         if ceiling == 0 {
             return Ok(None);
         }
@@ -92,6 +107,8 @@ impl View {
             for v in &mut matrix {
                 *v /= scale;
             }
+            #[cfg(test)]
+            SECURITY_SOLVES.set(SECURITY_SOLVES.get() + 1);
             if let Ok(solution) = solve_zero_sum_matrix(&matrix, n, m, &mut MatrixScratch::new()) {
                 // Try small integer ratios as well as a high-precision grid.
                 // E.g. 1:2 is exact and avoids losing a tick at a binding tie.

@@ -783,3 +783,205 @@ fn small_roots_and_manual_openings_publish_even_a_single_tick() -> Result<()> {
     }
     Ok(())
 }
+
+// One forced root edge, then [[3/4, 0], [0, 1/4]]. Pure actions give [0, 1/4].
+// Both optimal security strategies are exactly 1:3.
+struct Asymmetric;
+
+impl Game for Asymmetric {
+    fn expand(&self, r: &Region) -> Result<Expansion> {
+        Ok(match number(r) {
+            0 => Expansion::Sparse {
+                n_rows: 1,
+                n_cols: 1,
+            },
+            1 => Expansion::Sparse {
+                n_rows: 2,
+                n_cols: 2,
+            },
+            2 => Expansion::Terminal(Score::new(3 * (S / 4))?),
+            3 => Expansion::Terminal(Score::new(S / 4)?),
+            _ => Expansion::Terminal(Score::ZERO),
+        })
+    }
+    fn open_cell(&self, r: &Region, row: usize, col: usize) -> Result<Chance> {
+        let child = match (number(r), row, col) {
+            (0, _, _) => 1,
+            (1, 0, 0) => 2,
+            (1, 1, 1) => 3,
+            _ => 4,
+        };
+        Ok(Chance {
+            rows: vec![row],
+            cols: vec![col],
+            data: vec![child],
+            total: 1,
+        })
+    }
+    fn materialize(
+        &self,
+        r: &Region,
+        data: &[u8],
+        start: u64,
+        count: usize,
+    ) -> Result<Vec<Outcome>> {
+        Matrix(2, 2).materialize(r, data, start, count)
+    }
+}
+
+#[test]
+fn scheduled_visit_harvests_existing_uniform_child_and_replays_both_proofs() -> Result<()> {
+    let full = Temp::new();
+    let split = Temp::new();
+    let id = NodeId(2);
+    let exact = point(Score::new(3 * (S / 16))?);
+    for dir in [&full, &split] {
+        let mut g = dir.open();
+        g.advance(&Asymmetric, 3)?;
+        close_terminal(&mut g, 2, Score::new(3 * (S / 4))?)?;
+        close_terminal(&mut g, 3, Score::new(S / 4)?)?;
+        close_terminal(&mut g, 4, Score::ZERO)?;
+        for r in 0..2 {
+            for c in 0..2 {
+                g.open_cell(&Asymmetric, id, r, c, 1)?;
+            }
+        }
+        g.update_witness(id, vec![1, 1], vec![1, 1])?;
+        g.update_witness(ROOT, vec![1], vec![1])?;
+        let old = [g.summary(id)?, g.summary(ROOT)?];
+        let uniform = Interval::new(Score::new(S / 8)?, Score::new(S / 4)?)?;
+        assert!(old.iter().all(|s| s.bounds == uniform));
+        let nodes = g.node_count();
+        if dir.0 == split.0 {
+            for _ in 0..8 {
+                g.checkpoint()?;
+                drop(g);
+                g = dir.open();
+                g.advance(&Asymmetric, 1)?;
+            }
+        } else {
+            g.advance(&Asymmetric, 8)?;
+        }
+        assert_eq!(nodes, g.node_count());
+        let child = g.summary(id)?;
+        let rev = sparse::Revision::load(&mut g.store, child)?;
+        assert_eq!(rev.weights(), (&[1, 3][..], &[1, 3][..]));
+        assert!(child.security_checked);
+        let payload = g.store.payload(store::MODEL, child.model)?;
+        assert_eq!(codec::Decoder(&payload).u32()?, 5); // WEIGHTS_DELTA
+        let latest = [child, g.summary(ROOT)?];
+        assert!(latest.iter().all(|s| s.bounds == exact));
+        g.checkpoint()?;
+        drop(g);
+        for s in old.into_iter().chain(latest) {
+            let report = verify_proof(&dir.0, s.id, s.proof, CACHE)?;
+            assert_eq!(report.bounds, s.bounds);
+            assert_eq!(report.anomalies, 0);
+        }
+        assert_eq!(dir.audit()?.bounds, exact);
+    }
+    for file in ["facts.seg", "proofs.seg", "summary.pages", "queue"] {
+        assert!(full.image(file)? == split.image(file)?, "{file}");
+    }
+    Ok(())
+}
+
+#[test]
+fn internal_mixture_closes_from_scheduled_widenings_and_reverse_wakes() -> Result<()> {
+    let full = Temp::new();
+    let split = Temp::new();
+    for (dir, parts) in [(&full, &[64][..]), (&split, &[4, 3, 2, 1, 1, 2, 3, 48][..])] {
+        for &n in parts {
+            let mut g = dir.open();
+            g.advance(&Asymmetric, n)?;
+            g.checkpoint()?;
+        }
+        let report = dir.audit()?;
+        assert_eq!(report.bounds, point(Score::new(3 * (S / 16))?));
+        assert_eq!(report.anomalies, 0);
+    }
+    for file in ["facts.seg", "proofs.seg", "summary.pages", "queue"] {
+        assert!(full.image(file)? == split.image(file)?, "{file}");
+    }
+    Ok(())
+}
+
+// Each cell has one certified event and one unresolved forced chain.
+// Neither side can secure any pure gain, even with all four cells open.
+struct PartialMix;
+
+impl Game for PartialMix {
+    fn expand(&self, r: &Region) -> Result<Expansion> {
+        match number(r) {
+            0 | 1 => Asymmetric.expand(r),
+            2 => Ok(Expansion::Terminal(Score::ONE)),
+            3 => Ok(Expansion::Terminal(Score::ZERO)),
+            _ => Ok(Expansion::Sparse {
+                n_rows: 1,
+                n_cols: 1,
+            }),
+        }
+    }
+    fn open_cell(&self, r: &Region, row: usize, col: usize) -> Result<Chance> {
+        Ok(Chance {
+            rows: vec![row],
+            cols: vec![col],
+            total: if number(r) == 1 { 2 } else { 1 },
+            data: vec![row as u8, col as u8],
+        })
+    }
+    fn materialize(&self, r: &Region, data: &[u8], _: u64, count: usize) -> Result<Vec<Outcome>> {
+        if number(r) != 1 {
+            return Ok(vec![edge(number(r) + 1, Score::ONE)]);
+        }
+        assert_eq!(count, 2);
+        let p = if data[0] == 0 { 3 * (S / 4) } else { S / 4 };
+        let child = if data[0] == data[1] { 2 } else { 3 };
+        Ok(vec![
+            edge(child, Score::new(p)?),
+            edge(4, Score::new(S - p)?),
+        ])
+    }
+}
+
+#[test]
+fn unchanged_internal_security_skips_both_solves_across_restart() -> Result<()> {
+    let dir = Temp::new();
+    let mut g = dir.open();
+    let id = NodeId(2);
+    g.advance(&PartialMix, 3)?;
+    close_terminal(&mut g, 2, Score::ONE)?;
+    close_terminal(&mut g, 3, Score::ZERO)?;
+    for row in 0..2 {
+        for col in 0..2 {
+            g.open_cell(&PartialMix, id, row, col, 2)?;
+        }
+    }
+    assert_eq!(schedule::SECURITY_SOLVES.get(), 0);
+    g.advance(&PartialMix, 8)?;
+    let child = g.summary(id)?;
+    let gain = 3 * (S / 16);
+    let expected = Interval::new(Score::new(gain)?, Score::new(S - gain)?)?;
+    assert_eq!(child.bounds, expected);
+    assert_eq!(g.summary(ROOT)?.bounds, expected);
+    assert_eq!(schedule::SECURITY_SOLVES.get(), 2);
+    g.checkpoint()?;
+    drop(g);
+    let mut g = dir.open();
+    assert!(g.summary(id)?.security_checked);
+    // Give the decision several extra visits and spent-only wakes.
+    for _ in 0..4 {
+        let unresolved = g.summary(NodeId(5))?;
+        g.store.wake_spent(unresolved.parents)?;
+        assert_eq!(g.advance(&PartialMix, 12)?, 12);
+    }
+    assert_eq!(schedule::SECURITY_SOLVES.get(), 2);
+    let after = g.summary(id)?;
+    assert_eq!((after.proof, after.model), (child.proof, child.model));
+    g.checkpoint()?;
+    drop(g);
+    let audit = dir.audit()?;
+    assert_eq!(audit.anomalies, 0);
+    assert_eq!(audit.bounds, expected);
+    Ok(())
+}
