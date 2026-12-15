@@ -1,4 +1,7 @@
+mod blocks;
 mod cache;
+mod compress;
+use blocks::Segment;
 mod index;
 mod journal;
 mod pending;
@@ -65,9 +68,10 @@ pub(super) struct Store {
     written: u64,
     fixed_size: u64,
     window: usize,
+    codec_scratch: usize,
     dirty: usize,
     pages: File,
-    segments: [Stream; 2],
+    segments: [Segment; 2],
     queue: Stream,
     index: Stream,
     table: index::Resident,
@@ -135,7 +139,27 @@ impl Store {
         // sort scratch all come out of the supplied cache budget.
         let capacity = (bytes / 64).min(2 << 20);
         let window = (bytes / 32 / PAGE * PAGE).clamp(PAGE, 2 << 20);
-        let available = bytes - 6 * capacity - 2 * window;
+        // Reserve both active tails and decoded-block pools up front.
+        // Tiny caches use the staging slots for overflow, with small
+        // locality windows instead of resident full blocks. Codec scratch lasts one call only.
+        let tail = if bytes >= 1 << 20 {
+            compress::BLOCK
+        } else {
+            bytes / 32
+        };
+        let pool = if bytes >= 1 << 20 {
+            bytes / 4
+        } else {
+            bytes / 8
+        };
+        // Include transient codec input/output and hash storage for
+        // CLI budgets. Sub-MiB test budgets cap retained cache only.
+        let codec_scratch = if bytes >= 1 << 20 {
+            3 * compress::BLOCK + 1024
+        } else {
+            0
+        };
+        let available = bytes - 6 * capacity - 2 * window - 2 * tail - pool - codec_scratch;
         let index = (available / 4).max(208);
         let summary = available / 2;
         let payload = available - summary - index;
@@ -164,11 +188,12 @@ impl Store {
             written: 0,
             fixed_size: 0,
             window,
+            codec_scratch,
             dirty: 0,
             pages: file("summary.pages")?,
             segments: [
-                Stream::new(file("facts.seg")?, capacity)?,
-                Stream::new(file("proofs.seg")?, capacity)?,
+                Segment::new(file("facts.seg")?, capacity)?,
+                Segment::new(file("proofs.seg")?, capacity)?,
             ],
             queue: Stream::new(file("queue")?, capacity)?,
             index: Stream::new(file("index")?, capacity)?,
@@ -185,7 +210,7 @@ impl Store {
         if store.summaries.capacity() == 0 {
             return Err(Error::Invalid("summary cache budget"));
         }
-        store.recover(read_only)?;
+        store.recover(path, read_only, tail, pool)?;
         for entry in fs::read_dir(path)? {
             let entry = entry?;
             let meta = entry.metadata()?;
@@ -193,6 +218,10 @@ impl Store {
                 continue;
             }
             match entry.file_name().to_str() {
+                Some(
+                    "facts.blocks" | "proofs.blocks" | "facts.tail.0" | "facts.tail.1"
+                    | "facts.tail.2" | "proofs.tail.0" | "proofs.tail.1" | "proofs.tail.2",
+                ) if store.head.slot.is_some() => (),
                 Some(
                     "facts.seg" | "proofs.seg" | "queue" | "wal" | "index" | "summary.pages"
                     | "schedule.seg" | "undo.0" | "undo.1" | "manifest.0" | "manifest.1",
@@ -208,12 +237,21 @@ impl Store {
         Ok(store)
     }
 
+    #[cfg(test)]
+    pub fn logical(&mut self, i: usize) -> Result<Vec<u8>> {
+        let mut bytes = vec![0; self.head.ends[i] as usize];
+        self.segments[i].read(0, &mut bytes)?;
+        Ok(bytes)
+    }
+
     pub fn stats(&self) -> CacheStats {
         CacheStats {
             summary_bytes: self.summaries.used,
             payload_bytes: self.cold.used + self.cursors.used,
             index_bytes: self.table.bytes,
-            buffer_bytes: self.window * 2
+            buffer_bytes: self.segments.iter().map(Segment::memory).sum::<usize>()
+                + self.codec_scratch
+                + self.window * 2
                 + 6 * self.wal.capacity()
                 + self.summaries.capacity() * size_of::<NodeId>(),
             disk_written_bytes: self.written,
@@ -231,7 +269,11 @@ impl Store {
         self.fixed_size
             + 2 * PAGE as u64
             + self.undo_bytes.iter().sum::<u64>()
-            + self.head.ends.iter().sum::<u64>()
+            + self
+                .segments
+                .iter()
+                .map(|s| s.disk_bytes(self.head.ends != self.committed.ends))
+                .sum::<u64>()
             + self.head.back
             + self.head.index
             + self.head.wal

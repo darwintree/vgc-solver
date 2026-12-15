@@ -112,10 +112,7 @@ fn directional_paths_single_mass_and_legacy_batches_resume_identically() -> Resu
         assert_eq!(audit.anomalies, 0);
     }
     for file in ["summary.pages", "facts.seg", "proofs.seg", "queue"] {
-        assert!(
-            fs::read(full.0.join(file))? == fs::read(split.0.join(file))?,
-            "{file}"
-        );
+        assert!(full.image(file)? == split.image(file)?, "{file}");
     }
     Ok(())
 }
@@ -446,10 +443,7 @@ fn native_partial_boxes_rebuild_the_same_prefix_and_reject_other_engine_keys() -
     }
     assert_eq!(full.audit()?, split.audit()?);
     for name in ["facts.seg", "proofs.seg", "queue", "summary.pages"] {
-        assert!(
-            fs::read(full.0.join(name))? == fs::read(split.0.join(name))?,
-            "{name}"
-        );
+        assert!(full.image(name)? == split.image(name)?, "{name}");
     }
     Ok(())
 }

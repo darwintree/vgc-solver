@@ -133,16 +133,13 @@ fn cursor_eviction_and_restart_replay_the_same_fact_and_proof_bytes() -> Result<
         g.advance(&game, 12)?;
         g.checkpoint()?;
         drop(g);
-        check_facts(&fs::read(dir.0.join("facts.seg"))?)?;
+        check_facts(&dir.logical(0)?)?;
         let audit = dir.audit()?;
         assert_eq!(audit.bounds, point(half()));
         assert_eq!(audit.anomalies, 0);
     }
     for name in ["facts.seg", "proofs.seg", "queue", "summary.pages"] {
-        assert!(
-            fs::read(full.0.join(name))? == fs::read(split.0.join(name))?,
-            "{name}"
-        );
+        assert!(full.image(name)? == split.image(name)?, "{name}");
     }
     Ok(())
 }

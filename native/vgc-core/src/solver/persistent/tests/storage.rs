@@ -92,7 +92,9 @@ fn interrupted_install_is_replayable_in_place_and_read_only() -> Result<()> {
             codec::write_at(&mut f, 0, &[0; 63])?;
         } else if phase == 3 {
             // A committed append stream is shorter than the new fence.
-            let f = File::options().write(true).open(dir.0.join("proofs.seg"))?;
+            let f = File::options()
+                .write(true)
+                .open(dir.tail("proofs", true)?)?;
             f.set_len(f.metadata()?.len() - 1)?;
         }
         let expected = if phase == 0 || phase == 3 { old } else { next };
@@ -160,7 +162,10 @@ fn full_history_log_migrates_once_without_mutating_a_read_only_audit() -> Result
     g.checkpoint()?;
     let expected = g.summary(ROOT)?;
     drop(g);
-    // Build the v1 commit layout, which stored a full history in the WAL.
+    // Build the v1 commit layout, with plain segments and a full history WAL.
+    for (i, name) in ["facts.seg", "proofs.seg"].into_iter().enumerate() {
+        fs::write(dir.0.join(name), dir.logical(i)?)?;
+    }
     let pages = fs::read(dir.0.join("summary.pages"))?;
     let mut bytes = fs::read(dir.0.join("manifest.0"))?;
     bytes.truncate(124);
@@ -182,5 +187,148 @@ fn full_history_log_migrates_once_without_mutating_a_read_only_audit() -> Result
     g.checkpoint()?;
     drop(g);
     assert!(dir.audit()?.bounds.lower > expected.bounds.lower);
+    Ok(())
+}
+
+fn physical(dir: &Temp) -> u64 {
+    fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|f| f.unwrap().metadata().unwrap().len())
+        .sum()
+}
+
+#[test]
+fn block_images_are_independent_of_checkpoint_boundaries_and_cache_size() -> Result<()> {
+    let full = Temp::new();
+    let split = Temp::new();
+    for (dir, budget, parts) in [
+        (&full, 4 << 20, &[2401][..]),
+        (&split, CACHE, &[199, 311, 487, 505, 899][..]),
+    ] {
+        for &units in parts {
+            let mut g = PersistentGraph::open(&dir.0, state(0), budget)?;
+            assert_eq!(g.advance(&Chain(1200), units)?, units);
+            g.checkpoint()?;
+            let stats = g.cache_stats();
+            assert!(
+                stats.buffer_bytes + stats.payload_bytes + stats.index_bytes + stats.summary_bytes
+                    <= budget
+            );
+            assert_eq!(g.store.disk_bytes(), physical(dir));
+            assert!(stats.disk_written_bytes >= physical(dir));
+        }
+        let before = physical(dir);
+        let audit = dir.audit()?;
+        assert_eq!(audit.anomalies, 0);
+        assert_eq!(audit.bounds, point(half()));
+        assert_eq!(audit.proofs_checked, 1201);
+        assert_eq!(physical(dir), before);
+    }
+    for name in ["facts.seg", "proofs.seg"] {
+        let parts = full.image(name)?;
+        assert!(
+            parts.iter().all(|v| !v.is_empty()),
+            "{name} lengths {:?}",
+            parts.iter().map(Vec::len).collect::<Vec<_>>()
+        );
+        assert!(parts == split.image(name)?, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn incomplete_block_or_index_rolls_back_and_discards_unfenced_suffix() -> Result<()> {
+    for file in ["facts.seg", "facts.blocks"] {
+        for committed in [false, true] {
+            let dir = Temp::new();
+            let mut g = dir.open();
+            g.advance(&Loop, 5)?;
+            g.checkpoint()?;
+            let old = g.summary(ROOT)?;
+            let first = g.store.logical(0)?;
+            let record = g.store.append(store::MODEL, &vec![17; 3 * 65536 + 731])?;
+            g.advance(&Loop, 2)?;
+            assert_eq!(
+                g.store.payload(store::MODEL, record)?.len(),
+                3 * 65536 + 731
+            );
+            if committed {
+                g.checkpoint()?;
+            } else {
+                g.store.flush_streams()?;
+            }
+            drop(g);
+            let f = File::options().write(true).open(dir.0.join(file))?;
+            f.set_len(f.metadata()?.len() - 1)?;
+            let torn = physical(&dir);
+            assert_eq!(dir.audit()?.bounds, old.bounds);
+            assert_eq!(torn, physical(&dir));
+            let mut g = dir.open();
+            assert_eq!(g.summary(ROOT)?, old);
+            assert_eq!(g.store.logical(0)?, first);
+            assert_eq!(len(&dir, "facts.blocks"), 0);
+            assert_eq!(len(&dir, "facts.seg"), 0);
+            g.advance(&Loop, 3)?;
+            g.checkpoint()?;
+            drop(g);
+            assert_eq!(dir.audit()?.anomalies, 0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn native_spread_states_compress_with_indices_and_tail_included() -> Result<()> {
+    use crate::{
+        context::GameType,
+        engine::legal_side_actions,
+        solver::search::tests::{deterministic_ko, make_state},
+        state::SlotAction,
+    };
+    let (mut ctx, _) = deterministic_ko();
+    ctx.game_type = GameType::Doubles;
+    ctx.active_count = 2;
+    for (s, side) in ctx.sides.iter_mut().enumerate() {
+        let p = &mut side.team[0];
+        p.max_hp = 600;
+        p.stats.spe = 150 - 30 * s as u16;
+        p.stats.atk = 150;
+        p.moves[0].base_power = 120;
+        p.moves[0].opt_hp_monotone = 3;
+        let mut partner = p.clone();
+        partner.stats.spe -= 10;
+        side.team.push(partner);
+    }
+    let st = make_state(&ctx);
+    let action = |side| {
+        legal_side_actions(&ctx,&st,side).iter().position(|a|a.iter().all(|slot|
+        matches!(*slot,SlotAction::Move{slot,target_side:Some(s),target_slot:Some(t),..} if s as usize!=side && slot==t))).unwrap()
+    };
+    let (r, c) = (action(0), action(1));
+    let game = NativeGame::new(ctx)?;
+    let dir = Temp::new();
+    let mut g = PersistentGraph::open(&dir.0, game.region(st)?, 4 << 20)?;
+    g.advance(&game, 1)?;
+    g.open_cell(&game, ROOT, r, c, 2048)?;
+    g.advance(&game, 48)?;
+    g.checkpoint()?;
+    let logical = g.store.logical(0)?.len() + g.store.logical(1)?.len();
+    let disk = fs::read_dir(&dir.0)?
+        .map(|f| f.unwrap())
+        .filter(|f| {
+            let name = f.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("facts.") || name.starts_with("proofs.")
+        })
+        .map(|f| f.metadata().unwrap().len())
+        .sum::<u64>();
+    assert!(logical > 8 * 65536);
+    assert!(
+        logical as u64 * 2 >= 5 * disk,
+        "{logical} logical, {disk} physical"
+    );
+    assert_eq!(g.store.disk_bytes(), physical(&dir));
+    drop(g);
+    assert_eq!(dir.audit()?.anomalies, 0);
     Ok(())
 }

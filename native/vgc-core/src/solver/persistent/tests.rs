@@ -27,6 +27,28 @@ impl Temp {
         PersistentGraph::open(&self.0, state(0), CACHE).unwrap()
     }
 
+    fn tail(&self, name: &str, staged: bool) -> Result<PathBuf> {
+        let slot = fs::read(self.0.join("manifest.0"))?[7] - 1;
+        Ok(self
+            .0
+            .join(format!("{name}.tail.{}", (slot + u8::from(staged)) % 3)))
+    }
+
+    // Compare the complete physical image, including the active tail
+    // even when checkpoints rotated it into a different slot.
+    fn image(&self, file: &str) -> Result<Vec<Vec<u8>>> {
+        let mut parts = vec![fs::read(self.0.join(file))?];
+        if let Some(name) = file.strip_suffix(".seg") {
+            parts.push(fs::read(self.0.join(format!("{name}.blocks")))?);
+            parts.push(fs::read(self.tail(name, false)?)?);
+        }
+        Ok(parts)
+    }
+
+    fn logical(&self, i: usize) -> Result<Vec<u8>> {
+        store::Store::snapshot(&self.0, CACHE)?.logical(i)
+    }
+
     fn audit(&self) -> Result<Audit> {
         verify_root_proof(&self.0, ROOT, CACHE)
     }
@@ -192,17 +214,14 @@ fn cyclic_states_use_older_versions_and_reject_circular_certificates() -> Result
     assert_eq!(dir.audit()?.proofs_checked, 3);
 
     // Forge a valid-CRC dependency on this very proof, bypassing the producer.
-    let file = dir.0.join("proofs.seg");
-    let bytes = fs::read(&file)?;
+    let file = dir.tail("proofs", false)?;
+    let mut bytes = dir.logical(1)?;
     let start = (s.proof.0 - 1) as usize;
     let mut frame = codec::Encoder(codec::Decoder::checked(&bytes[start..])?.0.to_vec());
     let first_child = 12 + 5 * 8;
     frame.0[first_child..first_child + 8].copy_from_slice(&s.proof.0.to_le_bytes());
-    codec::write_at(
-        &mut File::options().write(true).open(file)?,
-        start as u64,
-        &frame.finish(),
-    )?;
+    bytes[start..].copy_from_slice(&frame.finish());
+    fs::write(file, codec::Encoder(bytes).finish())?;
     assert!(matches!(dir.audit(),Err(Error::CircularProof(id)) if id == s.proof));
     Ok(())
 }
@@ -219,8 +238,8 @@ fn torn_uncommitted_streams_and_damaged_latest_manifest_recover() -> Result<()> 
     // to tear, even when every mutation would still fit in RAM.
     g.store.flush_streams()?;
     drop(g);
-    for name in ["wal", "proofs.seg"] {
-        let file = File::options().write(true).open(dir.0.join(name))?;
+    for path in [dir.0.join("wal"), dir.tail("proofs", true)?] {
+        let file = File::options().write(true).open(path)?;
         file.set_len(file.metadata()?.len() - 5)?;
     }
     File::options()
@@ -250,7 +269,9 @@ fn incomplete_segment_falls_back_to_previous_fence() -> Result<()> {
     g.advance(&Loop, 2)?;
     g.checkpoint()?;
     drop(g);
-    let file = File::options().write(true).open(dir.0.join("proofs.seg"))?;
+    let file = File::options()
+        .write(true)
+        .open(dir.tail("proofs", false)?)?;
     file.set_len(file.metadata()?.len() - 1)?;
     let mut g = dir.open();
     assert_eq!(g.generation(), Generation(3));
@@ -298,7 +319,7 @@ fn deterministic_units_resume_across_spills_and_shared_successors() -> Result<()
     assert_eq!(a.summary(ROOT)?.bounds, point(half()));
     drop((a, b));
     for name in ["facts.seg", "proofs.seg", "queue"] {
-        assert_eq!(fs::read(full.0.join(name))?, fs::read(split.0.join(name))?);
+        assert_eq!(full.image(name)?, split.image(name)?);
     }
     assert_eq!(full.audit()?, split.audit()?);
     assert_eq!(full.audit()?.proofs_checked, 6);
@@ -333,12 +354,16 @@ fn audit_reads_committed_snapshot_without_changing_tails_and_checks_crc() -> Res
     g.advance(&Loop, 2)?;
     drop(g);
     let files = ["proofs.seg", "wal", "summary.pages"];
+    let image = dir.image("proofs.seg")?;
     let before = files.map(|name| fs::read(dir.0.join(name)).unwrap());
     assert_eq!(dir.audit()?.bounds, certified.bounds);
     for (name, original) in files.iter().zip(before) {
         assert_eq!(fs::read(dir.0.join(name))?, original);
     }
-    let mut proofs = File::options().write(true).open(dir.0.join("proofs.seg"))?;
+    assert_eq!(dir.image("proofs.seg")?, image);
+    let mut proofs = File::options()
+        .write(true)
+        .open(dir.tail("proofs", false)?)?;
     codec::write_at(&mut proofs, certified.proof.0 - 1, b"BAD")?;
     assert!(matches!(dir.audit(), Err(Error::Corrupt("CRC"))));
     Ok(())

@@ -210,7 +210,7 @@ fn deep_spill_and_split_checkpoints_preserve_accounts_and_fixed_deficit() -> Res
     assert_eq!(b.obligation(0, 0)?, account);
     drop(b);
     for name in ["facts.seg", "proofs.seg", "queue"] {
-        assert_eq!(fs::read(full.0.join(name))?, fs::read(split.0.join(name))?);
+        assert_eq!(full.image(name)?, split.image(name)?);
     }
     assert_eq!(full.audit()?, split.audit()?);
     Ok(())
@@ -360,7 +360,7 @@ fn a_thousand_open_groups_use_compact_deltas_and_local_reads() -> Result<()> {
     }
     // Includes the canonical 128-byte state, cursor, reverse link,
     // batch and revision for every group, with no root proof yet.
-    assert!(fs::metadata(dir.0.join("facts.seg"))?.len() < 512 * 1024);
+    assert!(g.store.logical(0)?.len() < 512 * 1024);
     let start = g.cache_stats();
     assert_eq!(g.advance(&game, 16)?, 16);
     assert!(g.cache_stats().payload_misses - start.payload_misses < 128);
@@ -438,7 +438,7 @@ fn wide_decisions_reach_tactical_terminal_in_a_burst_across_restart() -> Result<
         }
     }
     for name in ["facts.seg", "proofs.seg", "queue"] {
-        assert_eq!(fs::read(full.0.join(name))?, fs::read(split.0.join(name))?);
+        assert_eq!(full.image(name)?, split.image(name)?);
     }
     assert_eq!(full.audit()?, split.audit()?);
     Ok(())
@@ -709,10 +709,7 @@ fn fractional_completion_runs_once_per_lower_view_across_restarts() -> Result<()
         assert_eq!(audit.anomalies, 0);
     }
     for file in ["facts.seg", "proofs.seg", "queue", "summary.pages"] {
-        assert!(
-            fs::read(full.0.join(file))? == fs::read(split.0.join(file))?,
-            "{file}"
-        );
+        assert!(full.image(file)? == split.image(file)?, "{file}");
     }
     Ok(())
 }
@@ -890,10 +887,7 @@ fn preempt_tunnel(upper: bool) -> Result<()> {
     }
     assert_eq!(full.audit()?, split.audit()?);
     for file in ["facts.seg", "proofs.seg", "summary.pages", "queue"] {
-        assert!(
-            fs::read(full.0.join(file))? == fs::read(split.0.join(file))?,
-            "{file}"
-        );
+        assert!(full.image(file)? == split.image(file)?, "{file}");
     }
     Ok(())
 }

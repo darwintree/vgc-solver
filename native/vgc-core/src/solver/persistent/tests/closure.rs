@@ -231,10 +231,7 @@ fn geometric_batches_follow_demand_and_resume_byte_identically() -> Result<()> {
         assert_eq!(audit.anomalies, 0);
     }
     for name in ["facts.seg", "proofs.seg", "queue", "summary.pages"] {
-        assert!(
-            fs::read(full.0.join(name))? == fs::read(split.0.join(name))?,
-            "{name}"
-        );
+        assert!(full.image(name)? == split.image(name)?, "{name}");
     }
     Ok(())
 }

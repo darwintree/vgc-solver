@@ -65,6 +65,7 @@ impl NodeSummary {
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Head {
+    pub(super) slot: Option<usize>,
     pub epoch: u64,
     pub wal: u64,
     pub ends: [u64; 2],
@@ -81,8 +82,10 @@ pub(super) struct Head {
 }
 
 impl Head {
+    // A nonzero format byte distinguishes block stores from every
+    // earlier plain-stream manifest and WAL fence.
     fn encode(self, tag: u32) -> Vec<u8> {
-        let mut e = Encoder::frame(tag);
+        let mut e = Encoder::frame(tag | self.slot.map_or(0, |i| (i as u32 + 1) << 24));
         for field in [
             self.epoch,
             self.wal,
@@ -106,10 +109,17 @@ impl Head {
 
     fn decode(page: &[u8], tag: u32) -> Result<Self> {
         let mut d = Decoder::checked(page)?;
-        if d.tag()? != tag {
+        let kind = d.tag()?;
+        let slot = match kind >> 24 {
+            0 => None,
+            n @ 1..=3 if tag != LEGACY => Some(n as usize - 1),
+            _ => return Err(Error::Corrupt("segment version")),
+        };
+        if kind & 0xffffff != tag {
             return Err(Error::Corrupt("commit"));
         }
         Ok(Self {
+            slot,
             epoch: d.u64()?,
             wal: d.u64()?,
             ends: [d.u64()?, d.u64()?],
@@ -171,9 +181,15 @@ impl Store {
         self.spill()?;
         self.queue.sync(&mut self.written)?;
         self.index.sync(&mut self.written)?;
+        let next = self
+            .committed
+            .slot
+            .filter(|_| self.committed.ends != self.head.ends)
+            .map(|slot| (slot + 1) % 3);
         for stream in &mut self.segments {
-            stream.sync(&mut self.written)?;
+            stream.sync(next, &mut self.written)?;
         }
+        self.head.slot = next.or(self.committed.slot);
         self.flush_dirty(self.summaries.capacity())?;
         self.wal.sync(&mut self.written)?;
         Ok(())
@@ -259,14 +275,14 @@ impl Store {
         self.reset_wal()
     }
 
-    fn fits(&self, h: Head, schedule: u64) -> bool {
-        h.schedule_at <= h.schedule_end
+    fn fits(&mut self, h: Head, schedule: u64) -> Result<bool> {
+        Ok(h.schedule_at <= h.schedule_end
             && h.schedule_end <= schedule
-            && h.ends[0] <= self.segments[0].len()
-            && h.ends[1] <= self.segments[1].len()
+            && self.segments[0].fits(h.ends[0], h.slot)?
+            && self.segments[1].fits(h.ends[1], h.slot)?
             && h.index <= self.index.len()
             && h.front <= h.back
-            && h.back <= self.queue.len()
+            && h.back <= self.queue.len())
     }
 
     fn restore_previous(&mut self, schedule: u64, read_only: bool) -> Result<()> {
@@ -277,7 +293,7 @@ impl Store {
             .ok_or(Error::Corrupt("missing rollback pages"))?;
         read_at(undo, 0, &mut page)?;
         let old = Head::decode(&page, COMPACT)?;
-        if old.epoch + 1 != self.head.epoch || old.epoch == 0 || !self.fits(old, schedule) {
+        if old.epoch + 1 != self.head.epoch || old.epoch == 0 || !self.fits(old, schedule)? {
             return Err(Error::Corrupt("no complete checkpoint"));
         }
         self.head = old;
@@ -328,7 +344,7 @@ impl Store {
             self.wal.read(at, &mut page)?;
             at += P;
             if let Ok(h) = Head::decode(&page, LEGACY) {
-                if h.wal == at && h.epoch > old.epoch && self.fits(h, schedule) {
+                if h.wal == at && h.epoch > old.epoch && self.fits(h, schedule)? {
                     old = h;
                 }
             }
@@ -363,7 +379,13 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn recover(&mut self, read_only: bool) -> Result<()> {
+    pub(super) fn recover(
+        &mut self,
+        path: &Path,
+        read_only: bool,
+        tail: usize,
+        pool: usize,
+    ) -> Result<()> {
         let size = |file: &Option<File>| -> Result<u64> {
             Ok(match file {
                 Some(f) => f.metadata()?.len(),
@@ -393,7 +415,7 @@ impl Store {
                 if h.epoch > legacy.epoch
                     && h.wal >= P
                     && h.wal - P <= self.wal.len()
-                    && self.fits(h, schedule)
+                    && self.fits(h, schedule)?
                 {
                     legacy = h;
                     legacy_slot = i;
@@ -413,6 +435,20 @@ impl Store {
                 }
             }
         }
+        if self.head.epoch == 0 && !initialized && legacy.epoch == 0 {
+            self.head.slot = Some(0);
+        }
+        if self.head.slot.is_some() {
+            let proofs = if pool >= 4 * compress::BLOCK {
+                (pool / 8).max(compress::BLOCK + 512)
+            } else {
+                pool / 2
+            };
+            for (i, name) in ["facts", "proofs"].into_iter().enumerate() {
+                let cache = if i == 0 { pool - proofs } else { proofs };
+                self.segments[i].enable(path, name, read_only, tail, cache)?;
+            }
+        }
         self.written = self.head.written;
         let mut publish = false;
         // Repair a damaged slot before touching the only valid copy.
@@ -421,24 +457,26 @@ impl Store {
             self.migrate(legacy, schedule, read_only)?;
             first = 1 - legacy_slot;
             publish = true;
-        } else if !self.fits(self.head, schedule) {
+        } else if !self.fits(self.head, schedule)? {
             self.restore_previous(schedule, read_only)?;
             publish = true;
-        } else if redo && !read_only {
-            self.apply_pages()?;
-            publish = true;
+            redo = false;
+        }
+        for (file, end) in self.segments.iter_mut().zip(self.head.ends) {
+            file.mount(end, self.head.slot, read_only)?;
         }
         if read_only {
             return Ok(());
+        }
+        if redo {
+            self.apply_pages()?;
+            publish = true;
         }
         if publish || slots.iter().any(|&epoch| epoch != self.head.epoch) {
             self.mirror(first)?;
         }
         self.reset_wal()?;
         self.committed = self.head;
-        for (file, end) in self.segments.iter_mut().zip(self.head.ends) {
-            file.reset(end)?;
-        }
         self.index.reset(self.head.index)?;
         self.queue.reset(self.head.back)?;
         if let Some(f) = &self.schedule {

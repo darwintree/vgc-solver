@@ -182,7 +182,7 @@ fn close_terminal(g: &mut PersistentGraph, state_id: u32, value: Score) -> Resul
 }
 
 pub(super) fn facts(dir: &Temp, mut visit: impl FnMut(u32, &[u8])) -> Result<()> {
-    let file = fs::read(dir.0.join("facts.seg"))?;
+    let file = dir.logical(0)?;
     let mut bytes = file.as_slice();
     while !bytes.is_empty() {
         let mut d = codec::Decoder(bytes);
@@ -534,12 +534,9 @@ fn interleaved_weight_and_group_deltas_compact_and_resume_identically() -> Resul
             assert_eq!(pair, [(3, 116), (5, 98)]);
         }
     }
-    assert!(fs::metadata(full.0.join("facts.seg"))?.len() < 50 * 1024);
+    assert!(full.logical(0)?.len() < 50 * 1024);
     for file in ["facts.seg", "proofs.seg", "summary.pages", "queue"] {
-        assert!(
-            fs::read(full.0.join(file))? == fs::read(split.0.join(file))?,
-            "{file}"
-        );
+        assert!(full.image(file)? == split.image(file)?, "{file}");
     }
     Ok(())
 }
@@ -760,10 +757,7 @@ fn wide_root_publication_accumulates_ticks_across_arbitrary_restarts() -> Result
         assert_eq!(audit.anomalies, 0);
     }
     for name in ["facts.seg", "proofs.seg", "queue", "summary.pages"] {
-        assert!(
-            fs::read(full.0.join(name))? == fs::read(split.0.join(name))?,
-            "{name}"
-        );
+        assert!(full.image(name)? == split.image(name)?, "{name}");
     }
     Ok(())
 }
