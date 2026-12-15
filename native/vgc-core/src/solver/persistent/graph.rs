@@ -107,10 +107,11 @@ fn weights(d: &mut Decoder<'_>) -> Result<Vec<u64>> {
 pub(super) fn derive(
     store: &mut Store,
     node: NodeSummary,
+    scope: evidence::Scope,
     mut child: impl FnMut(&mut Store, NodeId) -> Result<Interval>,
 ) -> Result<Interval> {
     if node.n_rows != 0 {
-        return Revision::load(store, node)?.derive(store, child);
+        return Revision::load(store, node)?.derive(store, scope, child);
     }
     let model = store.payload(MODEL, node.model)?;
     let mut d = Decoder(&model);
@@ -168,10 +169,18 @@ impl NodeSummary {
 }
 
 pub(super) fn backup(store: &mut Store, id: NodeId) -> Result<()> {
+    backup_with_scope(store, id, evidence::Scope::Support)
+}
+
+pub(super) fn backup_with_scope(
+    store: &mut Store,
+    id: NodeId,
+    scope: evidence::Scope,
+) -> Result<()> {
     let mut s = store.summary(id)?;
     let mut dependencies = evidence::Dependencies::default();
     let mut dense = Encoder::default();
-    let bounds = derive(store, s, |store, child| {
+    let bounds = derive(store, s, scope, |store, child| {
         let snapshot = store.summary(child)?;
         if s.n_rows != 0 {
             dependencies.push(snapshot.proof)?;
@@ -197,7 +206,7 @@ pub(super) fn backup(store: &mut Store, id: NodeId) -> Result<()> {
     // endpoint by citing the earlier certificate, never the mutable summary.
     if s.n_rows != 0 {
         e.u64(if tighter == bounds { 0 } else { s.proof.0 });
-        dependencies.publish(store, &mut e)?;
+        dependencies.publish(store, &mut e, scope)?;
     } else {
         e.0.extend(dense.0);
     }
@@ -314,7 +323,7 @@ impl PersistentGraph {
         }
         self.failed = true;
         self.store.tick();
-        rev.save(&mut self.store)?;
+        rev.save_weights(&mut self.store)?;
         backup(&mut self.store, id)?;
         self.failed = false;
         Ok(())

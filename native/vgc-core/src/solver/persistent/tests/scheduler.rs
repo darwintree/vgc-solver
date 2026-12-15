@@ -637,3 +637,134 @@ fn first_horizon_checks_an_alternate_reply_before_extending_the_line() -> Result
     }
     panic!("the depth-two decision received no sibling probe");
 }
+
+#[test]
+fn upper_prefers_one_successor_that_covers_two_unanswered_rows() -> Result<()> {
+    let game = Branches {
+        rows: vec![vec![5], vec![2], vec![2]],
+        order: vec![0, 1, 2],
+    };
+    let dir = Temp::new();
+    let mut g = dir.open();
+    g.advance(&game, 1)?;
+    for r in 0..3 {
+        g.open_cell(&game, ROOT, r, 0, 1)?;
+    }
+    assert_eq!(g.progress()?.upper_covered, 0);
+    g.advance(&game, 2)?;
+    let upper = schedule::Class::Upper as usize;
+    assert_eq!(g.obligation(0, 0)?.by_class[upper], 0);
+    assert_eq!(
+        g.obligation(1, 0)?.by_class[upper] + g.obligation(2, 0)?.by_class[upper],
+        1
+    );
+    assert_eq!(g.progress()?.upper_covered, 2);
+    g.advance(&game, 8)?;
+    g.checkpoint()?;
+    drop(g);
+    assert_eq!(dir.audit()?.bounds, point(Score::ZERO));
+    Ok(())
+}
+
+#[test]
+fn fractional_completion_runs_once_per_lower_view_across_restarts() -> Result<()> {
+    // With T=.42 the ideal share of row zero is .42. Two greedy
+    // additions reach .4, and restarting from that mixture would keep
+    // refining it despite the unchanged diagonal evidence.
+    let game = Branches {
+        rows: vec![vec![1, 30001], vec![60001, 3]],
+        order: vec![0, 1],
+    };
+    let full = Temp::new();
+    let split = Temp::new();
+    for (dir, parts) in [(&full, &[128][..]), (&split, &[1, 11, 27, 89][..])] {
+        let mut g = dir.open();
+        g.set_target(Score::ratio_down(42, 100)?)?;
+        g.advance(&game, 1)?;
+        for (r, terminal) in [(0, 1), (1, 3)] {
+            let child = g.store.intern(&state(terminal))?;
+            g.store.tick();
+            graph::expand(&mut g.store, child, game.expand(&state(terminal))?)?;
+            graph::backup(&mut g.store, child)?;
+            g.open_cell(&game, ROOT, r, r, 1)?;
+        }
+        for (i, &units) in parts.iter().enumerate() {
+            if i != 0 {
+                drop(g);
+                g = dir.open();
+            }
+            for _ in 0..units {
+                assert_eq!(g.advance(&game, 1)?, 1);
+                assert_eq!(g.scheduler.best, [2, 3]);
+            }
+            for _ in 0..3 {
+                assert_eq!(g.progress()?.weights, [2, 3]);
+            }
+            assert_eq!(g.root.as_ref().unwrap().repair_passes, 1);
+            g.checkpoint()?;
+        }
+        drop(g);
+        let audit = dir.audit()?;
+        assert_eq!(audit.bounds.lower, Score::ratio_down(1, 3)?);
+        assert_eq!(audit.anomalies, 0);
+    }
+    for file in ["facts.seg", "proofs.seg", "queue", "summary.pages"] {
+        assert!(
+            fs::read(full.0.join(file))? == fs::read(split.0.join(file))?,
+            "{file}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn upper_escapes_a_parked_counter_and_widens_past_three_columns() -> Result<()> {
+    // Only col 0 covers row 0. On row 1 the first three columns lead
+    // into long unproductive chains, while col 3 immediately covers it.
+    let game = Branches {
+        rows: vec![vec![2, 1, 1, 1], vec![30001, 60001, 90001, 2]],
+        order: vec![0, 1],
+    };
+    let dir = Temp::new();
+    let mut g = dir.open();
+    g.advance(&game, 1)?;
+    let child = g.store.intern(&state(2))?;
+    g.store.tick();
+    graph::expand(&mut g.store, child, game.expand(&state(2))?)?;
+    graph::backup(&mut g.store, child)?;
+    g.open_cell(&game, ROOT, 0, 0, 1)?;
+    assert_eq!(g.progress()?.upper_covered, 1);
+    assert_eq!(g.summary(ROOT)?.bounds.upper, Score::ONE);
+    let upper = schedule::Class::Upper as usize;
+    let mut switched_during_cooldown = false;
+    for _ in 0..1000 {
+        let counter = g.obligation(1, 0)?;
+        let parked = counter.until > g.scheduler.round;
+        let charged = g.scheduler.charged[upper];
+        g.advance(&game, 1)?;
+        if parked && g.scheduler.charged[upper] > charged {
+            assert_eq!(g.obligation(1, 0)?.by_class[upper], counter.by_class[upper]);
+            switched_during_cooldown = true;
+        }
+        if g.summary(ROOT)?.bounds.upper < Score::ONE {
+            break;
+        }
+    }
+    assert!(switched_during_cooldown);
+    for c in 0..3 {
+        let a = g.obligation(1, c)?;
+        assert!(a.parks > 0, "col {c}: {a:?}");
+    }
+    assert!(g.obligation(1, 3)?.by_class[upper] > 0);
+    let summary = g.summary(ROOT)?;
+    assert_eq!(summary.bounds.upper, half());
+    let rev = sparse::Revision::load(&mut g.store, summary)?;
+    let y = rev.weights().1;
+    assert!(y[0] > 0 && y[0] == y[3] && y[1] == 0 && y[2] == 0);
+    g.checkpoint()?;
+    drop(g);
+    let audit = dir.audit()?;
+    assert_eq!(audit.bounds, summary.bounds);
+    assert_eq!(audit.anomalies, 0);
+    Ok(())
+}

@@ -29,8 +29,8 @@ pub(in crate::solver::persistent) struct View {
     pub(super) rows: usize,
     pub(super) cols: usize,
     pub(super) cells: FxHashMap<usize, Cell>,
-    row_upper: Vec<Score>,
-    col_lower: Vec<Score>,
+    pub(super) row_upper: Vec<Score>,
+    pub(super) col_lower: Vec<Score>,
     pub(super) blocked: bool,
     // Weighted gains for the actual revision, independent of the
     // scheduler's current challenger. Each change touches just two sums.
@@ -39,6 +39,9 @@ pub(in crate::solver::persistent) struct View {
     pub(super) pure_lower: u64,
     pub(super) pure_complement: u64,
     pub(super) pressure: Vec<u128>,
+    pub(super) covered: Vec<usize>,
+    pub(super) col_floor: Vec<u64>,
+    upper_changed: bool,
     changed: Vec<usize>,
     lower_changed: bool,
 }
@@ -73,6 +76,9 @@ impl View {
             pure_lower: 0,
             pure_complement: 0,
             pressure: vec![0; c.len()],
+            covered: vec![0; c.len()],
+            col_floor: vec![0; c.len()],
+            upper_changed: false,
             changed: vec![],
             lower_changed: false,
         };
@@ -122,6 +128,10 @@ impl View {
             let lo = (new.lower.ticks() - old.lower.ticks()) as u128;
             let hi = (old.upper.ticks() - new.upper.ticks()) as u128;
             self.lower_changed |= lo > 0;
+            self.upper_changed |= hi > 0;
+            if old.upper == Score::ONE && new.upper < Score::ONE {
+                self.covered[j] += 1;
+            }
             self.lower[j] += lo * rows[i] as u128;
             self.complement[i] += hi * cols[j] as u128;
             self.pressure[j] += hi;
@@ -137,14 +147,15 @@ impl View {
                 }
                 self.pure_lower = self.pure_lower.max(gain);
             }
-            if hi > 0 {
+            if hi > 0 && self.covered[j] == self.rows {
                 let mut gain = S;
                 for r in 0..self.rows {
                     gain = gain.min(S - self.at(r * self.cols + j).bounds.upper.ticks());
-                    if gain <= self.pure_complement {
+                    if gain <= self.col_floor[j] {
                         break;
                     }
                 }
+                self.col_floor[j] = gain;
                 self.pure_complement = self.pure_complement.max(gain);
             }
         }
@@ -178,8 +189,11 @@ impl View {
 pub(in crate::solver::persistent) struct Root {
     pub(in crate::solver::persistent) rev: Revision,
     pub(super) view: View,
-    coverage: Option<(Score, Coverage)>,
-    retry_repair: bool,
+    completion: Option<witness::Completion>,
+    #[cfg(test)]
+    pub(in crate::solver::persistent) repair_passes: usize,
+    pub(super) lower: Option<Security>,
+    pub(super) upper: Option<Security>,
 }
 
 impl Root {
@@ -201,14 +215,21 @@ impl Root {
         Ok(Self {
             rev,
             view,
-            coverage: None,
-            retry_repair: false,
+            completion: None,
+            #[cfg(test)]
+            repair_passes: 0,
+            lower: None,
+            upper: None,
         })
     }
 
     pub(super) fn sync(&mut self, store: &mut Store) -> Result<()> {
         if store.dirty_root.contains(&u32::MAX) {
-            self.view = View::read(store, &self.rev, false)?;
+            // Legacy links have no coordinate. Refresh in place so visits
+            // that only change child ranking still preserve both caches.
+            for key in self.rev.keys() {
+                self.view.refresh(store, &self.rev, key, false, |_| true)?;
+            }
             store.dirty_root.clear();
         } else if !store.dirty_root.is_empty() {
             let mut keys = std::mem::take(&mut store.dirty_root);
@@ -218,7 +239,11 @@ impl Root {
             store.dirty_root = keys;
         }
         if std::mem::take(&mut self.view.lower_changed) {
-            self.coverage = None;
+            self.completion = None;
+            self.lower = self.view.security(false, self.rev.weights().0)?;
+        }
+        if std::mem::take(&mut self.view.upper_changed) {
+            self.upper = self.view.security(true, self.rev.weights().1)?;
         }
         Ok(())
     }
@@ -240,35 +265,94 @@ impl Root {
                 }
             }
         }
-        if self.retry_repair
-            || self
-                .coverage
-                .as_ref()
-                .is_none_or(|(t, _)| *t != state.target)
-        {
-            // A bounded repair pass can expose another improvement. Cache
-            // only a fixed point so a restart cannot add an extra pass.
-            let previous = state.best.clone();
-            let c = state.repair(v, self.rev.weights().0)?;
-            self.retry_repair = previous != state.best;
-            self.coverage = Some((state.target, c));
+        let completion = self.completion(state)?;
+        if state.best != completion.weights {
+            state.best.clone_from(&completion.weights);
         }
         Ok(())
     }
 
-    pub(super) fn coverage(&self) -> &Coverage {
-        &self.coverage.as_ref().unwrap().1
+    // Reporting may populate this cache, but only prepare installs the
+    // winner. Upper-only changes and visits leave the lower inputs intact.
+    pub(super) fn completion(&mut self, state: &Scheduler) -> Result<&witness::Completion> {
+        if self
+            .completion
+            .as_ref()
+            .is_none_or(|c| c.target != state.target)
+        {
+            self.completion = Some(state.repair(&self.view, self.rev.weights().0)?);
+            #[cfg(test)]
+            {
+                self.repair_passes += 1;
+            }
+        }
+        Ok(self.completion.as_ref().unwrap())
     }
 
-    pub(super) fn reweight(&mut self, store: &mut Store, weights: &[u64]) -> Result<()> {
-        self.rev
-            .update(weights.to_vec(), self.rev.weights().1.to_vec())?;
-        self.view.lower.fill(0);
-        for (&k, c) in &self.view.cells {
-            self.view.lower[k % self.view.cols] +=
-                weights[k / self.view.cols] as u128 * c.bounds.lower.ticks() as u128;
+    pub(super) fn coverage(&self) -> &Coverage {
+        &self.completion.as_ref().unwrap().coverage
+    }
+
+    // A scheduled proof is due only as a function of the current evidence
+    // and the last certified interval. Accumulate small changes against that
+    // interval across checkpoints. Each side measures its own positive gain.
+    pub(super) fn improvement(&self, bounds: Interval) -> Option<Class> {
+        let old_lo = bounds.lower.ticks();
+        let old_hi_gain = S - bounds.upper.ticks();
+        let lo = self.lower.as_ref().map_or(0, |w| w.floor).max(old_lo);
+        let hi_gain = self.upper.as_ref().map_or(0, |w| w.floor).max(old_hi_gain);
+        // Include contradictions so the integer backup always audits them.
+        let immediate = self.rev.group_count() <= 64 || lo >= S - hi_gain;
+        let due = |old: u64, new: u64| {
+            let delta = new - old;
+            delta > 0 && (immediate || delta >= (old >> 6).max(1) || delta >= S / 10_000)
+        };
+        if due(old_lo, lo) {
+            Some(Lower)
+        } else if due(old_hi_gain, hi_gain) {
+            Some(Upper)
+        } else {
+            None
         }
-        self.rev.save(store)
+    }
+
+    // Manual open_cell/update_witness retain the caller's strategy. Only
+    // scheduled work substitutes optimized security proposals.
+    pub(super) fn certify(&mut self, store: &mut Store) -> Result<()> {
+        self.sync(store)?;
+        let bounds = store.summary(ROOT)?.bounds;
+        if self.improvement(bounds).is_none() {
+            return Ok(());
+        }
+        let (rows, cols) = self.rev.weights();
+        let x = self
+            .lower
+            .as_ref()
+            .filter(|w| w.floor > bounds.lower.ticks())
+            .map_or(rows, |w| &w.weights);
+        let y = self
+            .upper
+            .as_ref()
+            .filter(|w| w.floor > S - bounds.upper.ticks())
+            .map_or(cols, |w| &w.weights);
+        if x != rows || y != cols {
+            if x != rows {
+                if let Some(c) = &mut self.completion {
+                    c.consider(&self.view, x)?;
+                }
+            }
+            self.rev.update(x.to_vec(), y.to_vec())?;
+            self.rev.save_weights(store)?;
+            let (rows, cols) = self.rev.weights();
+            self.view.lower.fill(0);
+            self.view.complement.fill(0);
+            for (&k, c) in &self.view.cells {
+                let (i, j) = (k / self.view.cols, k % self.view.cols);
+                self.view.lower[j] += rows[i] as u128 * c.bounds.lower.ticks() as u128;
+                self.view.complement[i] += cols[j] as u128 * (S - c.bounds.upper.ticks()) as u128;
+            }
+        }
+        self.publish(store)
     }
 
     // This filter never certifies a bound. Only a possible improvement
@@ -281,9 +365,16 @@ impl Root {
             Ok((g.iter().min().unwrap() / arithmetic::total(w)?) as u64)
         };
         let v = &self.view;
-        let lo = v.pure_lower.max(mixed(&v.lower, rows)?);
-        let hi = S - v.pure_complement.max(mixed(&v.complement, cols)?);
-        if lo > old.lower.ticks() || hi < old.upper.ticks() {
+        let lower = mixed(&v.lower, rows)?;
+        let upper_gain = mixed(&v.complement, cols)?;
+        // Manual openings retain the caller's weights. A newly decisive
+        // pure action may be outside them, requiring the full proof rule.
+        // Scheduled security already competes against every pure action.
+        if v.pure_lower > lower.max(old.lower.ticks())
+            || v.pure_complement > upper_gain.max(S - old.upper.ticks())
+        {
+            graph::backup_with_scope(store, ROOT, evidence::Scope::Full)?;
+        } else if lower > old.lower.ticks() || upper_gain > S - old.upper.ticks() {
             graph::backup(store, ROOT)?;
         }
         Ok(())

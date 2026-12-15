@@ -1,7 +1,16 @@
 use super::*;
 use crate::solver::persistent::graph::{backup, expand};
 
-const BATCH: usize = 16;
+// Derive the next increment from the durable prefix, including after
+// eviction or restart. Scheduled increments are 2, 4, 8, 16, 16, ...
+fn widen(rev: &mut Revision, store: &mut Store, game: &impl Game, k: usize) -> Result<()> {
+    let n = rev.weights().1.len();
+    let (r, c) = (k / n, k % n);
+    let done = rev.info(r, c)?.map_or(0, |x| x.materialized);
+    let batch = (done.min(14) + 2).next_power_of_two() as usize;
+    rev.widen(store, game, r, c, batch)?;
+    Ok(())
+}
 
 // One-based code travels with reverse work in the summary page. Coalesced
 // wakes keep the first origin, so the same backup is never billed twice.
@@ -66,7 +75,7 @@ fn local_choice(
                 if !cell.live() {
                     continue;
                 }
-                fallback.get_or_insert(k);
+
                 let gain = if upper {
                     S - cell.bounds.upper.ticks()
                 } else {
@@ -75,16 +84,19 @@ fn local_choice(
                 if gain == 0 {
                     return Some(k);
                 }
-                if gain < goal {
-                    deficient.get_or_insert(k);
+                if gain < goal && deficient.is_none_or(|(g, _)| gain < g) {
+                    deficient = Some((gain, k));
+                }
+                if fallback.is_none_or(|(g, _)| gain < g) {
+                    fallback = Some((gain, k));
                 }
             }
-            if deficient.is_some() {
-                return deficient;
+            if let Some((_, k)) = deficient {
+                return Some(k);
             }
         }
     }
-    fallback
+    fallback.map(|(_, k)| k)
 }
 
 impl Scheduler {
@@ -124,9 +136,8 @@ impl Scheduler {
             let top = view.at(k).select(true);
             account.probe = account.units + 32 + account.units.isqrt();
             if top.more && !top.child.is_some_and(|(_, fresh)| fresh) {
-                root.rev
-                    .widen(store, game, k / view.cols, k % view.cols, BATCH)?;
-                root.publish(store)?;
+                widen(&mut root.rev, store, game, k)?;
+                root.certify(store)?;
                 return Ok(0);
             }
             if top
@@ -186,15 +197,20 @@ impl Scheduler {
         };
         // Interleave discovery with exploitation. Fresh children are
         // initialized before extending an already large Cartesian product.
-        let widen = cell.more
+        let request = cell.more
             && cell
                 .child
                 .is_none_or(|(_, fresh)| !fresh && account.units % 4 == 3);
-        if widen {
-            let n = rev.weights().1.len();
-            rev.widen(store, game, selection / n, selection % n, BATCH)?;
+        // A high-mass child may win the normal ranking while a smaller
+        // sibling is still unvisited. Spend a widening turn on it first.
+        let sibling = cell
+            .select(true)
+            .child
+            .filter(|&(id, fresh)| fresh && trail.allows(id));
+        if request && sibling.is_none() {
+            widen(rev, store, game, selection)?;
             if id == ROOT {
-                root.publish(store)?;
+                root.certify(store)?;
             } else {
                 backup(store, id)?;
                 if store.summary(id)?.bounds != s.bounds {
@@ -203,7 +219,8 @@ impl Scheduler {
             }
             return Ok(depth);
         }
-        let (child, _) = cell.child.ok_or(Error::Corrupt("missing continuation"))?;
+        let selected = if request { sibling } else { cell.child };
+        let (child, _) = selected.ok_or(Error::Corrupt("missing continuation"))?;
         if id == ROOT {
             account.probe = account.units + 32 + account.units.isqrt();
         }
@@ -234,10 +251,8 @@ impl Scheduler {
         self.prepare(store, game, node)?;
         root.prepare(store, self)?;
         let v = &root.view;
-        let coverage = root.coverage();
-        let weights_changed =
-            self.best != root.rev.weights().0 && coverage.floor() > node.bounds.lower;
-        let action = self.choose(v, coverage);
+        let improvement = root.improvement(node.bounds);
+        let action = self.choose(root);
         // Coalesce sibling terminals before firing a reverse update. Bound
         // both deferral and consecutive propagation so neither can starve.
         let fresh = node.queued
@@ -253,18 +268,9 @@ impl Scheduler {
             store.origin = origin(class, k)?;
             self.backups += 1;
             if id == ROOT {
-                let cell = v.at(k);
-                if cell.more
-                    && cell.child.is_none()
-                    && v.cells.contains_key(&k)
-                    && self.account(k).until <= self.round
-                {
-                    root.rev.widen(store, game, k / v.cols, k % v.cols, BATCH)?;
-                }
-                if weights_changed {
-                    root.reweight(store, &self.best)?;
-                }
-                root.publish(store)?;
+                // A reverse wake only backs up evidence. Widening requires
+                // a new selection against the updated binding replies.
+                root.certify(store)?;
             } else {
                 if s.model.len == 0 {
                     let model = game.expand(&store.region(id)?)?;
@@ -287,13 +293,12 @@ impl Scheduler {
             return Ok(true);
         }
         self.backups = 0;
-        if weights_changed && !node.queued {
+        if let Some(class) = improvement.filter(|_| !node.queued) {
             let k = action.map_or(0, |(_, k)| k);
-            store.origin = origin(Repair, k)?;
+            store.origin = origin(class, k)?;
             store.tick();
-            root.reweight(store, &self.best)?;
-            root.publish(store)?;
-            self.bill(Repair, k, 0);
+            root.certify(store)?;
+            self.bill(class, k, 0);
             return Ok(true);
         }
         let Some((class, k)) = action else {
@@ -301,6 +306,8 @@ impl Scheduler {
         };
         store.origin = origin(class, k)?;
         store.tick();
+        self.selections += 1;
+        self.fair_turns += u64::from(class == Fair);
         let depth = self.descend(store, game, class, k, root)?;
         self.bill(class, k, depth);
         Ok(true)

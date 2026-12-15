@@ -111,32 +111,19 @@ impl Progress {
         // Capture search counters before the dashboard reads cold evidence.
         let [evictions, misses] = state.counters(store);
         let root = store.summary(ROOT)?;
-        let mut weights = state.best.clone();
+        let mut weights = Vec::new();
         let mut actions = Actions::default();
         let coverage = if root.n_rows != 0 {
             let live = Root::cached(cache, store)?;
             live.sync(store)?;
-            let rev = &live.rev;
-            let v = &live.view;
-            actions = Actions::read(v);
-            if weights.is_empty() {
-                weights = rev.weights().0.to_vec();
-            }
-            // The last unit may have completed a pure row or changed a
-            // binding reply. Preview the same repair as the next selection
-            // without letting report cadence affect scheduling decisions.
+            actions = Actions::read(&live.view);
             if state.order.is_empty() {
-                v.coverage(&weights, state.target)?
+                weights = live.rev.weights().0.to_vec();
+                live.view.coverage(&weights, state.target)?
             } else {
-                let mut preview = Scheduler {
-                    target: state.target,
-                    order: state.order.clone(),
-                    best: weights,
-                    ..Scheduler::default()
-                };
-                let result = preview.repair(v, rev.weights().0)?;
-                weights = preview.best;
-                result
+                let completion = live.completion(state)?;
+                weights = completion.weights.clone();
+                completion.coverage.clone()
             }
         } else {
             Coverage::new(vec![], state.target)

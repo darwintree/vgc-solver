@@ -12,7 +12,18 @@ use std::{
 };
 
 const BLOCK: usize = 8192;
-const EVIDENCE: u32 = 9;
+pub(super) const EVIDENCE: u32 = 9;
+
+// Sparse dependency lengths count whole u64s. Old proofs always have
+// the low bits clear and enumerate every group. Dense proofs have no
+// length word and their dependency layout is unchanged.
+const SUPPORT_FLAG: u64 = 1;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    Full,
+    Support,
+}
 
 #[derive(Default)]
 pub(super) struct Dependencies {
@@ -35,8 +46,12 @@ impl Dependencies {
         Ok(())
     }
 
-    pub fn publish(self, store: &mut Store, e: &mut Encoder) -> Result<()> {
-        e.u64(self.bytes);
+    pub fn publish(self, store: &mut Store, e: &mut Encoder, scope: Scope) -> Result<()> {
+        let flag = match scope {
+            Scope::Full => 0,
+            Scope::Support => SUPPORT_FLAG,
+        };
+        e.u64(self.bytes | flag);
         if let Some(mut file) = self.spill {
             file.rewind()?;
             let mut block = [0; BLOCK];
@@ -56,14 +71,21 @@ pub(super) struct Reader<'a> {
     block: Box<[u8]>,
     pos: usize,
     sparse: bool,
+    pub scope: Scope,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(mut data: Decoder<'a>, sparse: bool) -> Result<Self> {
-        let bytes = if sparse {
-            data.u64()?
+        let (bytes, scope) = if sparse {
+            let word = data.u64()?;
+            let scope = if word & SUPPORT_FLAG == 0 {
+                Scope::Full
+            } else {
+                Scope::Support
+            };
+            (word & !SUPPORT_FLAG, scope)
         } else {
-            data.0.len() as u64
+            (data.0.len() as u64, Scope::Full)
         };
         if !bytes.is_multiple_of(8) {
             return Err(Error::Corrupt("proof references"));
@@ -74,6 +96,7 @@ impl<'a> Reader<'a> {
             block: Box::default(),
             pos: 0,
             sparse,
+            scope,
         })
     }
 

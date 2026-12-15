@@ -4,7 +4,8 @@ use super::*;
 use crate::solver::persistent::codec::{Decoder, Encoder};
 
 const LEGACY: u32 = 10;
-const TAG: u32 = 11;
+const TRAILS: u32 = 11;
+const TAG: u32 = 12;
 
 impl Scheduler {
     fn encode(&self, cache: [u64; 2]) -> Result<Vec<u8>> {
@@ -15,6 +16,8 @@ impl Scheduler {
         e.u64(self.max_depth);
         e.u64(self.backups);
         e.u64(self.elapsed_ms);
+        e.u64(self.selections);
+        e.u64(self.fair_turns);
         for v in self.charged.iter().chain(&cache) {
             e.u64(*v);
         }
@@ -75,7 +78,7 @@ impl Scheduler {
         }
         let mut d = Decoder::checked(&data)?;
         let tag = d.tag()?;
-        if !matches!(tag, TAG | LEGACY) {
+        if !matches!(tag, TAG | TRAILS | LEGACY) {
             return Err(Error::Corrupt("schedule version"));
         }
         let mut state = Self {
@@ -87,6 +90,13 @@ impl Scheduler {
             elapsed_ms: d.u64()?,
             ..Self::default()
         };
+        if tag == TAG {
+            state.selections = d.u64()?;
+            state.fair_turns = d.u64()?;
+            if state.fair_turns > state.selections || state.selections > state.round {
+                return Err(Error::Corrupt("fair selection counters"));
+            }
+        }
         for dst in state.charged.iter_mut().chain(&mut state.cache) {
             *dst = d.u64()?;
         }
@@ -146,7 +156,7 @@ impl Scheduler {
                 by_class: [d.u64()?, d.u64()?, d.u64()?, d.u64()?],
                 seen: d.bounds()?,
             };
-            if tag == TAG {
+            if tag != LEGACY {
                 let mut trail = Trail::default();
                 trail.horizon = d.u64()?;
                 trail.raise_at = d.u64()?;

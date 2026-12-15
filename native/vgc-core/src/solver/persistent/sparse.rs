@@ -238,6 +238,12 @@ pub(super) struct Selection<'a> {
 const LEGACY_SNAPSHOT: u32 = 2;
 const DELTA: u32 = 3;
 const SNAPSHOT: u32 = 4;
+const WEIGHTS_DELTA: u32 = 5;
+
+enum Delta {
+    Group(usize),
+    Weights,
+}
 
 // Keep dimensions explicit so each historical witness independently
 // binds the complete legal axes, including actions of weight zero.
@@ -338,9 +344,17 @@ impl Revision {
     }
 
     pub fn load(store: &mut Store, node: NodeSummary) -> Result<Self> {
-        // Historical proofs and live summaries use the same immutable
-        // chain. Retain only the newest image per index. Legacy roots can
-        // have long chains, so count actual frames rather than unique keys.
+        // Check dimensions before decoding any axis, even when the head
+        // is a weights delta and the base snapshot has not been read yet.
+        let rows = u64::from(node.n_rows);
+        let cols = u64::from(node.n_cols);
+        if rows + cols > (MAX_RECORD / 8) as u64 || rows * cols > u32::MAX as u64 {
+            return Err(Error::Corrupt("sparse model binding"));
+        }
+        // Walk backwards from the precise head cited by a proof or live
+        // summary. Axes and group indices are independent last-write wins.
+        // Count every edit so restarting never changes compaction cadence.
+        let mut weights = None;
         let mut head = node.model;
         let mut deltas = 0;
         let mut changes = FxHashMap::default();
@@ -351,7 +365,7 @@ impl Revision {
             if d.u64()? != node.id.0 {
                 return Err(Error::Corrupt("sparse model owner"));
             }
-            if kind != DELTA {
+            if !matches!(kind, DELTA | WEIGHTS_DELTA) {
                 break Self::snapshot(node, kind, d)?;
             }
             let prev = d.reference()?;
@@ -363,19 +377,31 @@ impl Revision {
             {
                 return Err(Error::Corrupt("model delta chain"));
             }
-            let idx = d.u32()? as usize;
-            let group = Group::decode(&mut d, u64::from(node.n_rows) * u64::from(node.n_cols))?;
-            d.end()?;
-            match changes.entry(idx) {
-                Entry::Occupied(entry) => group.check_extension(entry.get())?,
-                Entry::Vacant(entry) => {
-                    entry.insert(group);
+            if kind == WEIGHTS_DELTA {
+                let x = decode_axis(&mut d, node.n_rows, kind)?;
+                let y = decode_axis(&mut d, node.n_cols, kind)?;
+                arithmetic::total(&x)?;
+                arithmetic::total(&y)?;
+                weights.get_or_insert((x, y));
+            } else {
+                let idx = d.u32()? as usize;
+                let group = Group::decode(&mut d, rows * cols)?;
+                match changes.entry(idx) {
+                    Entry::Occupied(entry) => group.check_extension(entry.get())?,
+                    Entry::Vacant(entry) => {
+                        entry.insert(group);
+                    }
                 }
             }
+            d.end()?;
             deltas += 1;
             head = prev;
         };
         rev.deltas = deltas;
+        if let Some((x, y)) = weights {
+            rev.rows = x;
+            rev.cols = y;
+        }
         for (i, g) in rev.groups.iter_mut().enumerate() {
             if let Some(latest) = changes.remove(&i) {
                 g.check_extension(&latest)?;
@@ -392,12 +418,7 @@ impl Revision {
     }
 
     fn snapshot(node: NodeSummary, kind: u32, mut d: Decoder<'_>) -> Result<Self> {
-        let rows = node.n_rows as u64;
-        let cols = node.n_cols as u64;
-        if !matches!(kind, LEGACY_SNAPSHOT | SNAPSHOT)
-            || rows + cols > (MAX_RECORD / 8) as u64
-            || rows * cols > u32::MAX as u64
-        {
+        if !matches!(kind, LEGACY_SNAPSHOT | SNAPSHOT) {
             return Err(Error::Corrupt("sparse model binding"));
         }
         let rows = decode_axis(&mut d, node.n_rows, kind)?;
@@ -430,7 +451,7 @@ impl Revision {
 
     // The resident root is rarely reloaded and can be much wider. Amortize
     // its snapshots over more edits. Checkpoints never change the cadence.
-    fn save_delta(&mut self, store: &mut Store, i: usize) -> Result<()> {
+    fn save_delta(&mut self, store: &mut Store, delta: Delta) -> Result<()> {
         let limit = if self.owner == PersistentGraph::ROOT {
             256
         } else {
@@ -441,23 +462,39 @@ impl Revision {
         }
         let mut node = store.summary(self.owner)?;
         let mut e = Encoder::default();
-        e.u32(DELTA);
+        e.u32(match delta {
+            Delta::Group(_) => DELTA,
+            Delta::Weights => WEIGHTS_DELTA,
+        });
         e.u64(self.owner.0);
         e.reference(node.model);
-        e.count(i)?;
-        self.groups[i].encode(&mut e)?;
+        match delta {
+            Delta::Group(i) => {
+                e.count(i)?;
+                self.groups[i].encode(&mut e)?;
+            }
+            Delta::Weights => self.encode_weights(&mut e)?,
+        }
         node.model = store.append(MODEL, &e.0)?;
         store.save(node)?;
         self.deltas += 1;
         Ok(())
     }
 
-    pub fn save(&mut self, store: &mut Store) -> Result<()> {
+    pub fn save_weights(&mut self, store: &mut Store) -> Result<()> {
+        self.save_delta(store, Delta::Weights)
+    }
+
+    fn encode_weights(&self, e: &mut Encoder) -> Result<()> {
+        encode_axis(e, &self.rows)?;
+        encode_axis(e, &self.cols)
+    }
+
+    fn save(&mut self, store: &mut Store) -> Result<()> {
         let mut e = Encoder::default();
         e.u32(SNAPSHOT);
         e.u64(self.owner.0);
-        encode_axis(&mut e, &self.rows)?;
-        encode_axis(&mut e, &self.cols)?;
+        self.encode_weights(&mut e)?;
         e.count(self.groups.len())?;
         for g in &self.groups {
             g.encode(&mut e)?;
@@ -650,7 +687,7 @@ impl Revision {
             }
         }
         let info = g.info();
-        self.save_delta(store, idx)?;
+        self.save_delta(store, Delta::Group(idx))?;
         if self.owner == PersistentGraph::ROOT {
             store.dirty_root.insert(self.groups[idx].coordinates[0]);
         }
@@ -663,6 +700,7 @@ impl Revision {
     pub fn derive(
         &self,
         store: &mut Store,
+        scope: evidence::Scope,
         mut child: impl FnMut(&mut Store, NodeId) -> Result<Interval>,
     ) -> Result<Interval> {
         let (x, y) = (
@@ -672,6 +710,17 @@ impl Revision {
         let mut row_gains = vec![Gains::default(); self.rows.len()];
         let mut col_gains = vec![Gains::default(); self.cols.len()];
         for group in &self.groups {
+            // The union of the two supports needs every opposing reply.
+            // A shared group is scanned once if any alias contributes.
+            // Omitted coordinates never count toward a pure guarantee.
+            if scope == evidence::Scope::Support
+                && group.coordinates.iter().all(|&k| {
+                    let k = k as usize;
+                    self.rows[k / self.cols.len()] == 0 && self.cols[k % self.cols.len()] == 0
+                })
+            {
+                continue;
+            }
             let b = group.scan(store, |store, id, _| child(store, id))?;
             for &k in &group.coordinates {
                 let (i, j) = (k as usize / self.cols.len(), k as usize % self.cols.len());

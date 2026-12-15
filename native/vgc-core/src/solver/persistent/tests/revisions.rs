@@ -67,7 +67,9 @@ fn one_open_cell_does_not_certify_missing_replies_on_either_axis() -> Result<()>
 fn independent_replay_after_opposite_witness_improvements() -> Result<()> {
     let dir = Temp::new();
     let mut g = dir.open();
-    g.advance(&Matrix(2, 2), 32)?;
+    // Hold the initial uniform witness fixed while recording the matrix.
+    // Scheduled play can now find both improvements in one publication.
+    open_uniform_matrix(&mut g)?;
     let first = g.summary(ROOT)?;
     assert_eq!(first.bounds, Interval::new(Score::new(S / 4)?, half())?);
     assert!(g.update_witness(ROOT, vec![1], vec![1, 2]).is_err());
@@ -125,6 +127,9 @@ fn earlier_partial_cell_proof_keeps_its_batch_prefix_after_completion() -> Resul
     let dir = Temp::new();
     let mut g = dir.open();
     g.advance(&Partial(64), 5)?;
+    assert_eq!(g.cell_info(ROOT, 0, 0)?.unwrap().materialized, 2);
+    // Freeze the same half-mass prefix before continuing scheduled play.
+    g.open_cell(&Partial(64), ROOT, 0, 0, 30)?;
     let early = g.summary(ROOT)?;
     let part = g.cell_info(ROOT, 0, 0)?.unwrap();
     assert_eq!(part.materialized, 32);
@@ -287,20 +292,25 @@ fn compact_internal_deltas_preserve_historical_proofs_across_compaction() -> Res
     Ok(())
 }
 
-#[test]
-fn closed_transpositions_need_no_reverse_links() -> Result<()> {
-    let dir = Temp::new();
-    let mut g = dir.open();
+fn open_uniform_matrix(g: &mut PersistentGraph) -> Result<()> {
     let game = Matrix(2, 2);
     g.advance(&game, 1)?;
     for (id, value) in [(1, Score::ONE), (2, Score::ZERO), (3, half())] {
-        close_terminal(&mut g, id, value)?;
+        close_terminal(g, id, value)?;
     }
     for r in 0..2 {
         for c in 0..2 {
             g.open_cell(&game, ROOT, r, c, 1)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn closed_transpositions_need_no_reverse_links() -> Result<()> {
+    let dir = Temp::new();
+    let mut g = dir.open();
+    open_uniform_matrix(&mut g)?;
     g.checkpoint()?;
     drop(g);
     let (mut links, mut batches) = (0, 0);
@@ -393,8 +403,8 @@ fn legacy_snapshot_accepts_deltas_and_compact_reweighting() -> Result<()> {
     let cols = vec![3; 80];
     g.update_witness(ROOT, rows.clone(), cols.clone())?;
     let node = g.summary(ROOT)?;
-    // Two sparse weights, one dense axis, and one group.
-    assert_eq!(node.model.len, 42 + 4 + 2 * 12 + 80 * 8 + 68);
+    // Frame, kind and owner, predecessor, two axis headers and weights.
+    assert_eq!(node.model.len, 16 + 12 + 16 + 10 + 4 + 2 * 12 + 80 * 8);
     g.checkpoint()?;
     drop(g);
     let mut g = dir.open();
@@ -405,7 +415,7 @@ fn legacy_snapshot_accepts_deltas_and_compact_reweighting() -> Result<()> {
 
     // A correctly framed record must also obey sparse index order.
     let mut malformed = g.store.payload(store::MODEL, node.model)?;
-    let first = 12 + 4 + 1 + 4;
+    let first = 12 + 16 + 4 + 1 + 4;
     malformed.copy_within(first..first + 4, first + 12);
     let mut bad = node;
     bad.model = g.store.append(store::MODEL, &malformed)?;
@@ -413,5 +423,369 @@ fn legacy_snapshot_accepts_deltas_and_compact_reweighting() -> Result<()> {
         sparse::Revision::load(&mut g.store, bad),
         Err(Error::Corrupt(_))
     ));
+
+    // Make a correctly checksummed self-reference. Reject the chain
+    // before following a predecessor that overlaps the current frame.
+    let mut cyclic = g.store.payload(store::MODEL, node.model)?;
+    let offset = bad.model.offset + u64::from(bad.model.len);
+    cyclic[16..24].copy_from_slice(&offset.to_le_bytes());
+    bad.model = g.store.append(store::MODEL, &cyclic)?;
+    assert_eq!(bad.model.offset, offset);
+    assert!(matches!(
+        sparse::Revision::load(&mut g.store, bad),
+        Err(Error::Corrupt("model delta chain"))
+    ));
+    Ok(())
+}
+
+fn root_models(dir: &Temp) -> Result<Vec<(u32, usize)>> {
+    let mut records = Vec::new();
+    facts(dir, |tag, payload| {
+        if tag == store::MODEL && payload[4..12] == ROOT.0.to_le_bytes() {
+            records.push((
+                u32::from_le_bytes(payload[..4].try_into().unwrap()),
+                payload.len() + 16,
+            ));
+        }
+    })?;
+    Ok(records)
+}
+
+// On Matrix(65, 2) only the top-left two diagonal cells are nonzero.
+// These strategies approach the saddle point from opposite sides.
+fn strategies(n: u64) -> (Vec<u64>, Vec<u64>) {
+    let mut x = vec![0; 65];
+    x[0] = n;
+    x[1] = 2 * n + 1;
+    (x, vec![n + 1, 2 * n])
+}
+
+#[test]
+fn interleaved_weight_and_group_deltas_compact_and_resume_identically() -> Result<()> {
+    let full = Temp::new();
+    let split = Temp::new();
+    for (dir, restart) in [(&full, false), (&split, true)] {
+        let game = Matrix(65, 2);
+        let mut g = dir.open();
+        g.advance(&game, 1)?;
+        for (id, value) in [(1, Score::ONE), (2, Score::ZERO), (3, half())] {
+            close_terminal(&mut g, id, value)?;
+        }
+        let mut history = vec![];
+        let (mut groups, mut updates) = (0, 0);
+        // 128 pairs, a weight change at compaction, then two more pairs.
+        for edit in 1..=261 {
+            let weight_edit = if edit <= 256 {
+                edit % 2 == 0
+            } else {
+                edit % 2 == 1
+            };
+            if weight_edit {
+                updates += 1;
+                let (x, y) = strategies(updates);
+                g.update_witness(ROOT, x, y)?;
+            } else {
+                g.open_cell(&game, ROOT, groups / 2, groups % 2, 1)?;
+                groups += 1;
+            }
+            if matches!(edit, 128 | 255..=261) {
+                let node = g.summary(ROOT)?;
+                if restart {
+                    g.checkpoint()?;
+                    drop(g);
+                    assert_eq!(dir.audit()?.bounds, node.bounds);
+                    g = dir.open();
+                }
+                assert_eq!(g.summary(ROOT)?, node);
+                let rev = sparse::Revision::load(&mut g.store, node)?;
+                let (x, y) = strategies(updates);
+                assert_eq!(rev.weights(), (x.as_slice(), y.as_slice()));
+                assert_eq!(rev.group_count(), groups);
+                assert_eq!(rev.info(0, 0)?.unwrap().mass, Score::ONE);
+                assert_eq!(
+                    node.bounds.lower,
+                    Score::ratio_down(updates, 3 * updates + 1)?
+                );
+                history.push(node);
+            }
+        }
+        g.checkpoint()?;
+        drop(g);
+        let audit = dir.audit()?;
+        assert_eq!(audit.anomalies, 0);
+        assert_eq!(audit.bounds, history.last().unwrap().bounds);
+        assert_eq!(
+            audit.bounds.upper.ticks(),
+            S - Score::ratio_down(2 * updates, 3 * updates + 1)?.ticks()
+        );
+        for node in history {
+            let proof = verify_proof(&dir.0, ROOT, node.proof, CACHE)?;
+            assert_eq!(proof.bounds, node.bounds);
+            assert_eq!(proof.anomalies, 0);
+        }
+    }
+
+    let records = root_models(&full)?;
+    assert_eq!(records.len(), 262);
+    assert_eq!(records[0], (4, 42));
+    assert_eq!(records[257], (4, 86 + 128 * 68));
+    for run in [&records[1..257], &records[258..]] {
+        for pair in run.chunks(2) {
+            assert_eq!(pair, [(3, 116), (5, 98)]);
+        }
+    }
+    assert!(fs::metadata(full.0.join("facts.seg"))?.len() < 50 * 1024);
+    for file in ["facts.seg", "proofs.seg", "summary.pages", "queue"] {
+        assert!(
+            fs::read(full.0.join(file))? == fs::read(split.0.join(file))?,
+            "{file}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn scheduled_mixed_certification_writes_a_weight_delta() -> Result<()> {
+    let dir = Temp::new();
+    let mut g = dir.open();
+    g.advance(&Matrix(2, 2), 32)?;
+    g.checkpoint()?;
+    drop(g);
+    let records = root_models(&dir)?;
+    assert_eq!(records.iter().filter(|&&(kind, _)| kind == 4).count(), 1);
+    assert!(records.iter().any(|&(kind, _)| kind == 5));
+    let audit = dir.audit()?;
+    assert_eq!(
+        audit.bounds,
+        Interval::new(Score::new(S / 3)?, Score::new(S / 3 + 1)?)?
+    );
+    assert_eq!(audit.anomalies, 0);
+    Ok(())
+}
+
+// The large group is outside both supports. The group at (0,1) also
+// appears outside them until its alias on row 2 is taken into account.
+struct SupportCross;
+impl Game for SupportCross {
+    fn expand(&self, r: &Region) -> Result<Expansion> {
+        if number(r) == 4 {
+            Ok(Expansion::Terminal(Score::ratio_down(3, 4)?))
+        } else {
+            Matrix(3, 3).expand(r)
+        }
+    }
+
+    fn open_cell(&self, _: &Region, row: usize, col: usize) -> Result<Chance> {
+        let (child, total) = match (row, col) {
+            (0, 2) => (1, 4096),
+            (1, _) => (3, 1),
+            (2, 2) => (4, 1),
+            _ => (1, 1),
+        };
+        Ok(Chance {
+            rows: if col == 1 && row != 1 {
+                vec![0, 2]
+            } else {
+                vec![row]
+            },
+            cols: vec![col],
+            total,
+            data: vec![child, u8::from(total == 4096)],
+        })
+    }
+    fn materialize(&self, _: &Region, data: &[u8], _: u64, count: usize) -> Result<Vec<Outcome>> {
+        let p = if data[1] == 1 {
+            Score::ratio_down(1, 4096)?
+        } else {
+            Score::ONE
+        };
+        Ok((0..count).map(|_| edge(data[0] as u32, p)).collect())
+    }
+}
+
+#[test]
+fn support_proof_keeps_shared_aliases_and_replays_legacy_full_evidence() -> Result<()> {
+    let dir = Temp::new();
+    let mut g = dir.open();
+    g.advance(&SupportCross, 1)?;
+    for (id, score) in [(1, Score::ONE), (3, half()), (4, Score::ratio_down(3, 4)?)] {
+        close_terminal(&mut g, id, score)?;
+    }
+    g.update_witness(ROOT, vec![0, 0, 1], vec![1, 0, 0])?;
+    g.open_cell(&SupportCross, ROOT, 0, 2, 4096)?;
+    for col in 0..3 {
+        g.open_cell(&SupportCross, ROOT, 1, col, 1)?;
+    }
+    // The zero-weight pure row secures 1/2. Its proof needs the legacy
+    // full traversal and spills four complete blocks of references.
+    let full = g.summary(ROOT)?;
+    assert_eq!(full.bounds.lower, half());
+    let length_word = |g: &mut PersistentGraph, proof| -> Result<u64> {
+        let b = g.store.proof_bytes(proof)?;
+        // Owner, generation, witness, lower, upper, prior.
+        codec::Decoder(&b[6 * 8..]).u64()
+    };
+    assert_eq!(length_word(&mut g, full.proof)?, 4099 * 8);
+    g.checkpoint()?;
+    drop(g);
+    let mut g = dir.open();
+    g.open_cell(&SupportCross, ROOT, 2, 0, 1)?;
+    g.open_cell(&SupportCross, ROOT, 2, 2, 1)?;
+    g.open_cell(&SupportCross, ROOT, 0, 1, 1)?;
+    let compact = g.summary(ROOT)?;
+    assert_eq!(compact.bounds.lower, Score::ratio_down(3, 4)?);
+    // Three row-2 replies and (1,0) for the opposing strategy.
+    assert_eq!(length_word(&mut g, compact.proof)?, 4 * 8 + 1);
+    g.checkpoint()?;
+    drop(g);
+    let mut blocks = 0;
+    facts(&dir, |tag, _| {
+        blocks += usize::from(tag == evidence::EVIDENCE)
+    })?;
+    assert_eq!(blocks, 4);
+    let old = verify_proof(&dir.0, ROOT, full.proof, CACHE)?;
+    assert_eq!(old.bounds, full.bounds);
+    assert_eq!(old.anomalies, 0);
+    let audit = dir.audit()?;
+    assert_eq!(audit.bounds, compact.bounds);
+    assert_eq!(audit.anomalies, 0);
+    Ok(())
+}
+
+// Only row zero remains live. Its geometric batches straddle each
+// publication threshold, ending with a single tick of uncredited mass.
+struct TickBatches(usize);
+const BASE: u64 = 1 << 48;
+const RELATIVE: u64 = BASE >> 6;
+const ABSOLUTE: u64 = S / 10_000;
+
+impl Game for TickBatches {
+    fn expand(&self, r: &Region) -> Result<Expansion> {
+        Matrix(self.0, 1).expand(r)
+    }
+    fn open_cell(&self, _: &Region, row: usize, col: usize) -> Result<Chance> {
+        Ok(Chance {
+            rows: vec![row],
+            cols: vec![col],
+            total: if row == 0 { 79 } else { 1 },
+            data: vec![u8::from(row == 0)],
+        })
+    }
+    fn materialize(
+        &self,
+        _: &Region,
+        data: &[u8],
+        start: u64,
+        count: usize,
+    ) -> Result<Vec<Outcome>> {
+        if data[0] == 0 {
+            return Ok(vec![edge(2, Score::ONE)]);
+        }
+        (start..start + count as u64)
+            .map(|i| {
+                let (child, ticks) = match i {
+                    0 => (1, BASE),
+                    1 => (2, S / 4),
+                    2 => (1, 1),
+                    3 => (2, 1),
+                    6 => (1, RELATIVE - 2),
+                    7 => (2, ABSOLUTE - 2),
+                    14 => (1, 1),
+                    30 => (2, 1),
+                    46 => (2, ABSOLUTE - 1),
+                    62 => (1, S - (BASE + RELATIVE) - (S / 4 + 2 * ABSOLUTE)),
+                    78 => (2, 1),
+                    _ => (1, 0),
+                };
+                Ok(edge(child, Score::new(ticks)?))
+            })
+            .collect()
+    }
+}
+
+fn ticking_root(dir: &Temp, game: &TickBatches) -> Result<PersistentGraph> {
+    let mut g = dir.open();
+    g.advance(game, 1)?;
+    close_terminal(&mut g, 1, Score::ONE)?;
+    close_terminal(&mut g, 2, Score::ZERO)?;
+    for r in 1..game.0 {
+        g.open_cell(game, ROOT, r, 0, 1)?;
+    }
+    Ok(g)
+}
+
+#[test]
+fn wide_root_publication_accumulates_ticks_across_arbitrary_restarts() -> Result<()> {
+    let full = Temp::new();
+    let split = Temp::new();
+    let game = TickBatches(65);
+    let lo = BASE + RELATIVE;
+    let hi = S / 4 + ABSOLUTE - 1;
+    let final_gain = hi + ABSOLUTE;
+    let exact = S - final_gain - 1;
+    let expected = [
+        (2, BASE, S / 4),
+        (6, BASE, S / 4),
+        (14, BASE, S / 4),
+        (30, lo, hi),
+        (46, lo, hi),
+        (62, lo, final_gain),
+        (78, exact, final_gain),
+        (79, exact, final_gain + 1),
+    ];
+    for (dir, restart) in [(&full, false), (&split, true)] {
+        let mut g = ticking_root(dir, &game)?;
+        for (prefix, lower, upper_gain) in expected {
+            let before = g.summary(ROOT)?;
+            assert_eq!(g.advance(&game, 1)?, 1);
+            // No empty certification unit is allowed between batches.
+            assert_eq!(g.cell_info(ROOT, 0, 0)?.unwrap().materialized, prefix);
+            let now = g.summary(ROOT)?;
+            assert_eq!(
+                now.bounds,
+                Interval::new(Score::new(lower)?, Score::new(S - upper_gain)?)?
+            );
+            assert_eq!(now.proof == before.proof, now.bounds == before.bounds);
+            if restart {
+                g.checkpoint()?;
+                drop(g);
+                assert_eq!(dir.audit()?.bounds, now.bounds);
+                g = dir.open();
+            }
+        }
+        g.checkpoint()?;
+        drop(g);
+        let audit = dir.audit()?;
+        assert_eq!(audit.bounds, point(Score::new(exact)?));
+        assert_eq!(audit.anomalies, 0);
+    }
+    for name in ["facts.seg", "proofs.seg", "queue", "summary.pages"] {
+        assert!(
+            fs::read(full.0.join(name))? == fs::read(split.0.join(name))?,
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn small_roots_and_manual_openings_publish_even_a_single_tick() -> Result<()> {
+    for rows in [64, 65] {
+        let dir = Temp::new();
+        let game = TickBatches(rows);
+        let mut g = ticking_root(&dir, &game)?;
+        g.advance(&game, 1)?;
+        if rows == 64 {
+            g.advance(&game, 1)?;
+        } else {
+            g.open_cell(&game, ROOT, 0, 0, 4)?;
+        }
+        g.checkpoint()?;
+        drop(g);
+        let audit = dir.audit()?;
+        assert_eq!(audit.bounds.lower.ticks(), BASE + 1);
+        assert_eq!(S - audit.bounds.upper.ticks(), S / 4 + 1);
+        assert_eq!(audit.anomalies, 0);
+    }
     Ok(())
 }

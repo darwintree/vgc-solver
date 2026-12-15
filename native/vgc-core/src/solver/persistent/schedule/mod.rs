@@ -3,6 +3,8 @@
 //! The scheduler has no authority to publish bounds or discard a reply.
 mod progress;
 pub use progress::Progress;
+mod security;
+use security::Security;
 mod state;
 mod trail;
 use trail::Trail;
@@ -91,6 +93,8 @@ pub(super) struct Scheduler {
     pub(super) charged: [u64; 4],
     pub(super) max_depth: u64,
     backups: u64,
+    selections: u64,
+    fair_turns: u64,
     pub(super) elapsed_ms: u64,
     cache: [u64; 2],
 }
@@ -115,6 +119,8 @@ impl Default for Scheduler {
             charged: [0; 4],
             max_depth: 0,
             backups: 0,
+            selections: 0,
+            fair_turns: 0,
             elapsed_ms: 0,
             cache: [0; 2],
         }
@@ -219,116 +225,261 @@ impl Scheduler {
         order
     }
 
-    fn choose(&self, view: &View, coverage: &Coverage) -> Option<(Class, usize)> {
-        let refuted: Vec<_> = (0..view.rows)
-            .map(|r| view.refuted(r, self.target))
-            .collect();
-        let support = self.best.iter().filter(|&&w| w > 0).count();
+    // Before a positive mixed guarantee exists, focus on the most
+    // covered tactical column. A newly uncovered row on it takes priority
+    // over any positive gain, even if its cold budget just expired.
+    fn counter(&self, v: &View) -> usize {
+        *self
+            .replies
+            .iter()
+            .rev()
+            .max_by_key(|&&c| (v.col_floor[c], v.covered[c], v.pressure[c]))
+            .unwrap()
+    }
+
+    fn upper_choice(&self, root: &Root, counter: usize) -> Option<usize> {
+        let v = &root.view;
+        let mixed = root.upper.as_ref();
+        let mut common = FxHashMap::<NodeId, (usize, usize)>::default();
+        let mut best = None;
+        let mut rank = None;
+        // A refuted pure column can have a permanently uncovered row.
+        // Try complementary columns for that row before grinding a tail.
+        let mut columns = Vec::new();
+        if let Some(w) = mixed {
+            columns.extend(self.replies.iter().copied().filter(|&c| w.weights[c] > 0));
+        } else {
+            columns.push(counter);
+        }
+        for &c in &self.replies {
+            if columns.len() >= 3 {
+                break;
+            }
+            if !columns.contains(&c) {
+                columns.push(c);
+            }
+        }
+        for &r in &self.order {
+            for &c in &columns {
+                let cell = v.at(r * v.cols + c);
+                if cell.bounds.upper == Score::ONE {
+                    if let Some((id, _)) = cell.child {
+                        // A transposition shared by several columns of the
+                        // same row only discharges one opposing obligation.
+                        let (last, count) = common.entry(id).or_insert((usize::MAX, 0));
+                        if *last != r {
+                            *last = r;
+                            *count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        for &r in &self.order {
+            let binding = mixed.map_or_else(
+                || S - v.at(r * v.cols + counter).bounds.upper.ticks(),
+                |w| w.gains[r],
+            );
+            let mut try_column = |c: usize| {
+                let k = r * v.cols + c;
+                let cell = v.at(k);
+                if !cell.live() || cell.bounds.lower == cell.bounds.upper {
+                    return false;
+                }
+                let a = self.account(k);
+                if a.until > self.round {
+                    return false;
+                }
+                let gain = S - cell.bounds.upper.ticks();
+                let shared = cell
+                    .child
+                    .and_then(|(id, _)| common.get(&id))
+                    .map_or(0, |&(_, count)| count);
+                let support = mixed.map_or(c == counter && v.covered[c] > 0, |w| w.weights[c] > 0);
+                let key = (
+                    Reverse(binding),
+                    Reverse(a.parks),
+                    support,
+                    Reverse(gain),
+                    shared.saturating_sub(1),
+                    a.by_class[Upper as usize] != 0,
+                    self.best[r] > 0,
+                    a.by_class[Lower as usize] == 0,
+                    a.last,
+                );
+                if rank.is_none_or(|old| key > old) {
+                    rank = Some(key);
+                    best = Some(k);
+                }
+                a.parks == 0
+            };
+            // Search outside the short list only for an uncovered row
+            // whose usual counters have all stalled or become ineligible.
+            // Cooldowns may expire in sequence, so include past parks too.
+            let mut fresh = false;
+            for &c in &columns {
+                fresh |= try_column(c);
+            }
+            if binding == 0 && !fresh {
+                for &c in &self.replies {
+                    if !columns.contains(&c) {
+                        try_column(c);
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    fn lower_choice(&self, root: &Root, repair: bool) -> Option<usize> {
+        let v = &root.view;
+        let security = root.lower.as_ref();
+        let weights = security.map_or(self.best.as_slice(), |w| &w.weights);
+        let support = weights.iter().filter(|&&w| w > 0).count();
         let ready = |r: usize| self.rows[r].until <= self.round;
-        let incumbent = |r: usize| self.best[r] > 0 && ready(r) && (support > 1 || !refuted[r]);
-        // Keep the best deficit as the incumbent even when a parked or
-        // refuted pure strategy cedes its budget to a different challenger.
-        let replacement = if self.order.iter().copied().any(incumbent) {
+        let active =
+            |r: usize| weights[r] > 0 && ready(r) && (support > 1 || !v.refuted(r, self.target));
+        let replacement = if self.order.iter().copied().any(active) {
             None
         } else {
             self.order
                 .iter()
                 .copied()
-                .find(|&r| ready(r) && !refuted[r])
+                .find(|&r| ready(r) && !v.refuted(r, self.target))
         };
-        let active = |r| incumbent(r) || replacement == Some(r);
-        let binding = coverage.floor();
-        for class in self.classes() {
-            let mut winner = None;
-            let mut rank = None;
-            if class == Fair {
-                // Rotate the starting coordinate once per burst. A busy
-                // frontier cannot permanently exclude an unopened action.
-                let area = view.rows * view.cols;
-                let start = (self.charged[Fair as usize] / 32) as usize % area;
-                for offset in 0..area {
-                    let n = (start + offset) % area;
-                    let k = self.order[n % view.rows] * view.cols + self.replies[n / view.rows];
-                    if view.at(k).live() {
-                        return Some((Fair, k));
-                    }
-                }
+        let replies = &root.coverage().replies;
+        let floor = security.map_or_else(|| root.coverage().floor().ticks(), |w| w.floor);
+        let goal = self.target.ticks().max(floor.saturating_add(1));
+        let mut winner = None;
+        let mut rank = None;
+        let class = if repair { Repair } else { Lower };
+        // Repair alternates complementary discovery with work on the
+        // actual support. Parking is an eligibility filter, never a bound.
+        let reinforce = self.charged[Repair as usize] % 4 == 3;
+        let rows: Vec<_> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&r| ready(r) && (repair || active(r) || replacement == Some(r)))
+            .collect();
+        for &c in &self.replies {
+            let reply = security.map_or_else(|| replies[c].ticks(), |w| w.gains[c]);
+            if repair && reply != floor {
                 continue;
             }
-            let limit = if class == Upper { 3 } else { view.cols };
-            let active_rows: Vec<_> = self
-                .order
-                .iter()
-                .copied()
-                .filter(|&r| {
-                    ready(r)
-                        && match class {
-                            Lower => active(r),
-                            Repair => !active(r),
-                            _ => true,
-                        }
-                })
-                .collect();
-            if active_rows.is_empty() {
-                continue;
-            }
-            for &c in self.replies.iter().take(limit) {
-                // Ties are broken by tactical reply order. Commit the
-                // repair slice to one binding column at a time.
-                if class == Repair && (coverage.replies[c] != binding || binding >= self.target) {
+            for &r in &rows {
+                let k = r * v.cols + c;
+                let cell = v.at(k);
+                let a = self.account(k);
+                let low = cell.bounds.lower.ticks();
+                let high = cell.bounds.upper.ticks();
+                let gain = if !repair && replacement == Some(r) {
+                    low
+                } else {
+                    reply
+                };
+                let on_support = active(r) || replacement == Some(r);
+                if gain >= goal
+                    || !cell.live()
+                    || high <= low
+                    || a.until > self.round
+                    || (repair && !on_support && high <= reply)
+                {
                     continue;
                 }
-                for &r in &active_rows {
-                    let k = r * view.cols + c;
-                    let cell = view.at(k);
-                    if !cell.live() {
-                        continue;
-                    }
-                    let a = self.account(k);
-                    if a.until > self.round {
-                        continue;
-                    }
-                    let low = cell.bounds.lower.ticks();
-                    let high = cell.bounds.upper.ticks();
-                    let reply = if replacement == Some(r) {
-                        low
-                    } else {
-                        coverage.replies[c].ticks()
-                    };
-                    let gap = self.target.ticks().saturating_sub(reply);
-                    let open = view.cells.contains_key(&k);
-                    let continuing = a.by_class[class as usize] > 0;
-                    // Service an opened obligation until evidence, completion
-                    // or its charged cold budget changes the ordering.
-                    let priority = match class {
-                        Lower if gap > 0 && high > low => {
-                            (u128::from(open), continuing, gap, self.best[r], a.last)
-                        }
-                        Upper if high > low => (
-                            view.pressure[c],
-                            continuing,
-                            u64::from(active(r)),
-                            u64::from(a.by_class[Lower as usize] == 0),
-                            a.last,
-                        ),
-                        Repair if high > reply => {
-                            (u128::from(open), continuing, high - reply, S - low, a.last)
-                        }
-                        _ => continue,
-                    };
-                    if rank.is_none_or(|old| priority > old) {
-                        rank = Some(priority);
-                        winner = Some(k);
-                    }
-                }
-                if class == Repair && winner.is_some() {
-                    break;
+                let key = (
+                    Reverse(gain),
+                    !repair || on_support == reinforce,
+                    v.cells.contains_key(&k),
+                    a.by_class[class as usize] > 0,
+                    weights[r],
+                    high - low,
+                    a.last,
+                );
+                if rank.is_none_or(|old| key > old) {
+                    rank = Some(key);
+                    winner = Some(k);
                 }
             }
-            if let Some(k) = winner {
+        }
+        winner
+    }
+
+    fn fair_choice(&self, root: &Root, counter: usize) -> Option<usize> {
+        let v = &root.view;
+        fair_scan(self.fair_turns, v.rows, v.cols, |i, j| {
+            let (r, c) = (self.order[i], self.replies[j]);
+            let k = r * v.cols + c;
+            let active = self.best[r] > 0
+                || c == counter
+                || root.lower.as_ref().is_some_and(|w| w.weights[r] > 0)
+                || root.upper.as_ref().is_some_and(|w| w.weights[c] > 0);
+            v.at(k).live().then_some((k, active))
+        })
+    }
+
+    fn choose(&self, root: &Root) -> Option<(Class, usize)> {
+        let counter = self.counter(&root.view);
+        // Backups consume class credit, but cannot displace all fair turns.
+        if self.selections % 32 == 31 {
+            return self.fair_choice(root, counter).map(|k| (Fair, k));
+        }
+        for class in self.classes() {
+            let choice = match class {
+                Fair => self.fair_choice(root, counter),
+                Upper => self.upper_choice(root, counter),
+                Lower | Repair => self.lower_choice(root, class == Repair),
+            };
+            if let Some(k) = choice {
                 return Some((class, k));
             }
         }
         None
     }
+}
+
+// Rotate in bursts across the active proof cross plus a growing tactical
+// prefix. Once the prefix covers the shorter axis, every coordinate heads
+// a burst each cycle, including permanently parked obligations.
+fn fair_scan(
+    turns: u64,
+    rows: usize,
+    cols: usize,
+    mut candidate: impl FnMut(usize, usize) -> Option<(usize, bool)>,
+) -> Option<usize> {
+    let width = 1 + (turns / 1024).isqrt() as usize;
+    let area = rows * cols;
+    let start = (turns / 32) as usize % area;
+    let mut fallback = None;
+    for offset in 0..area {
+        let n = (start + offset) % area;
+        let (i, j) = (n % rows, n / rows);
+        if let Some((k, active)) = candidate(i, j) {
+            if active || i < width || j < width {
+                return Some(k);
+            }
+            fallback.get_or_insert(k);
+        }
+    }
+    fallback
+}
+
+#[test]
+fn fair_rotation_starts_on_the_cross_and_eventually_serves_every_coordinate() {
+    let cycle = |first: u64| {
+        (0..16)
+            .map(|n| {
+                fair_scan(first + n * 32, 4, 4, |r, c| {
+                    Some((4 * r + c, r == 2 || c == 3))
+                })
+                .unwrap()
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let early = cycle(0);
+    assert!(early
+        .iter()
+        .all(|k| matches!(k / 4, 0 | 2) || matches!(k % 4, 0 | 3)));
+    assert!(early.contains(&9) && early.contains(&15));
+    assert_eq!(cycle(9 * 1024), (0..16).collect());
 }

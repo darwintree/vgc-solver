@@ -186,7 +186,7 @@ fn replay(
         } else {
             Interval::UNKNOWN
         };
-        let derived = derive(store, node, |store, child| {
+        let derived = derive(store, node, refs.scope, |store, child| {
             let proof = refs.next(store)?;
             dependency(store, child, proof)
         })?

@@ -66,67 +66,91 @@ pub(super) fn pure(n: usize, i: usize) -> Vec<u64> {
     w
 }
 
-impl Scheduler {
-    /// Keep the incumbent until another exact all-reply evaluation improves
-    /// its rank. Each pass may append a complementary row. There is no
-    /// support-size limit. Weighted retries cover asymmetric binding replies.
-    pub(super) fn repair(&mut self, v: &View, current: &[u64]) -> Result<Coverage> {
-        let t = self.target;
-        let mut best = v.coverage(&self.best, t)?;
-        let mut winner = self.best.clone();
-        let mut try_weights = |weights: Vec<u64>| -> Result<()> {
-            let c = v.coverage(&weights, t)?;
-            if c.rank() < best.rank() {
-                best = c;
-                winner = weights;
-            }
-            Ok(())
-        };
-        for &r in &self.order {
-            try_weights(pure(v.rows, r))?;
+pub(super) struct Completion {
+    pub target: Score,
+    pub weights: Vec<u64>,
+    pub coverage: Coverage,
+}
+
+impl Completion {
+    pub fn consider(&mut self, view: &View, weights: &[u64]) -> Result<()> {
+        let coverage = view.coverage(weights, self.target)?;
+        if coverage.rank() < self.coverage.rank() {
+            self.weights = weights.to_vec();
+            self.coverage = coverage;
         }
-        self.best = winner;
-        // A positive but deficient column may need more than one share.
+        Ok(())
+    }
+}
+
+impl Scheduler {
+    // Generate the same bounded proposal from the same lower matrix,
+    // regardless of when it was checkpointed. The durable incumbent only
+    // competes at the end, so rebuilding cannot extend the search.
+    pub(super) fn repair(&self, v: &View, stored: &[u64]) -> Result<Completion> {
+        let t = self.target;
+        let row = |r: usize| (0..v.cols).map(move |j| v.at(r * v.cols + j).bounds.lower);
+        let (seed, mut best) = self
+            .order
+            .iter()
+            .map(|&r| (r, Coverage::new(row(r).collect(), t)))
+            .min_by_key(|(_, c)| c.rank())
+            .ok_or(Error::Invalid("empty action order"))?;
+        let mut weights = pure(v.rows, seed);
+        let mut sums: Vec<_> = row(seed).map(|s| u128::from(s.ticks())).collect();
+        let mut total = 1u128;
+        // Retain the unrounded numerators. A scaled mixture plus one row
+        // costs one pass over the replies regardless of support size.
         for _ in 0..v.rows {
             if best.deficit == 0 {
                 break;
             }
             let mut next = None;
-            let current = &self.best;
             let replies = best.replies.clone();
             for &r in &self.order {
-                let complements = (0..v.cols)
-                    .any(|j| replies[j] < t && v.at(r * v.cols + j).bounds.lower > replies[j]);
-                if !complements {
+                if !row(r).zip(&replies).any(|(g, &p)| p < t && g > p) {
                     continue;
                 }
-                // Diluting an almost-binding reply by a whole share may
-                // undo more progress than the new row contributes. Try
-                // smaller changes before abandoning that repair.
-                for scale in [1, 2, 4, 8, 16, 32] {
-                    if arithmetic::total(current)? * scale as u128 >= u64::MAX as u128 {
+                let gains: Vec<_> = row(r).map(|s| u128::from(s.ticks())).collect();
+                for scale in [1u128, 2, 4, 8, 16, 32] {
+                    let mass = total * scale + 1;
+                    if mass > u128::from(u64::MAX) {
                         break;
                     }
-                    let mut proposal: Vec<_> = current.iter().map(|w| w * scale).collect();
-                    proposal[r] += 1;
-                    let c = v.coverage(&proposal, t)?;
+                    let scores = sums
+                        .iter()
+                        .zip(&gains)
+                        .map(|(&sum, &g)| Score::new(((sum * scale + g) / mass) as u64))
+                        .collect::<Result<_>>()?;
+                    let c = Coverage::new(scores, t);
                     if c.rank() < best.rank() {
                         best = c;
-                        next = Some(proposal);
+                        next = Some((r, scale, mass));
                         break;
                     }
                 }
             }
-            let Some(w) = next else { break };
-            self.best = w;
+            let Some((r, scale, mass)) = next else { break };
+            total = mass;
+            for (sum, gain) in sums.iter_mut().zip(row(r)) {
+                *sum = *sum * scale + u128::from(gain.ticks());
+            }
+            for w in &mut weights {
+                *w *= scale as u64;
+            }
+            weights[r] += 1;
         }
-        // Compare the stored strategy after sparse repair. Starting from
-        // uniform weights can otherwise lock zero-gain rows into every mix.
-        let stored = v.coverage(current, t)?;
-        if stored.rank() < best.rank() {
-            self.best = current.to_vec();
-            best = stored;
+        let mut result = Completion {
+            target: t,
+            weights,
+            coverage: best,
+        };
+        result.consider(v, stored)?;
+        let incumbent = v.coverage(&self.best, t)?;
+        if incumbent.rank() <= result.coverage.rank() {
+            result.weights.clone_from(&self.best);
+            result.coverage = incumbent;
         }
-        Ok(best)
+        Ok(result)
     }
 }

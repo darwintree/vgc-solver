@@ -378,6 +378,7 @@ fn manifest_restores_torn_wal_fence_and_bad_expansion_cannot_commit() -> Result<
 mod native;
 mod revisions;
 
+mod closure;
 mod cursors;
 mod scheduler;
 mod storage;
