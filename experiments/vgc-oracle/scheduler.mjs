@@ -269,7 +269,7 @@ export function residualTargets(side, target, endpoint, terms) {
 
 // A restricted candidate may direct work, but every opponent reply is scanned.
 // The full-matrix solve after each update can also introduce new support.
-export function campaignTasks(game, side, target, attempts, seeds = []) {
+export function campaignTasks(game, side, target, attempts, seeds = [], eligible = () => true) {
   const upper = side === 'upper';
   const own = upper ? game.cols : game.rows, replies = upper ? game.rows : game.cols;
   const witness = upper ? game.y : game.x;
@@ -290,6 +290,7 @@ export function campaignTasks(game, side, target, attempts, seeds = []) {
       if (upper ? optimistic > target : optimistic < target) return [];
       const endpoint = mix.expectation(terms.map(t => upper ? t.upper : t.lower), upper);
       for (const t of residualTargets(side, target, endpoint, terms)) {
+        if (!eligible(t)) continue;
         const score = Math.min(t.capacity, t.deficit) / (1 + seen(t.row, t.col));
         candidates.push({...t, score});
       }
@@ -317,9 +318,38 @@ export function campaignTasks(game, side, target, attempts, seeds = []) {
   return tasks(game.optimisticWitness(side));
 }
 
+// Each partition has its own clock. A parent probe does not spend a turn.
+export function chooseChild(candidates, records, turn) {
+  let oldest, fresh, best, bestScore = -1;
+  for (const child of candidates) {
+    const record = records.get(child.key);
+    if (!oldest || record.lastSelectedEpoch < records.get(oldest.key).lastSelectedEpoch) oldest = child;
+    if (!record.bootstrapped && (!fresh || child.weight > fresh.weight)) fresh = child;
+    const score = Math.min(child.capacity, child.deficit) /
+      (Math.sqrt(1 + record.completedEpochs) * (1 + record.consecutiveIneffective));
+    if (score > bestScore) {
+      best = child;
+      bestScore = score;
+    }
+  }
+  return turn % 4 === 0 ? oldest : fresh ?? best;
+}
+
+// Both factors come from the upper LP. A degenerate solution can assign
+// zero weight to an equally useful reply, so keep the full base priority.
+export function rankUpperRoot(game, tasks, unexploredMass) {
+  const {p1, p2} = game.solve(game.U);
+  return tasks.map(task => {
+    const sensitivity = Math.min(1, 4 * p1[task.row] * p2[task.col]);
+    // Previously serviced siblings may account for all historical visits.
+    const fresh = Math.min(task.capacity, task.deficit) * Math.min(1, unexploredMass(task));
+    return {...task, score: (task.score + fresh) * (1 + sensitivity)};
+  }).sort((a, b) => b.score - a.score);
+}
+
 // A zero-weight column can improve the incumbent only if it can help
 // against the rows currently attaining the upper ceiling.
-export function challengerTask(game, target, attempts, columns = game.cols) {
+export function challengerTask(game, target, attempts, columns = game.cols, eligible = () => true) {
   const mix = verifyWeights(game.y, game.cols.length);
   const ceilings = game.U.map(row => mix.expectation(row, true));
   const ceiling = Math.max(...ceilings);
@@ -332,10 +362,10 @@ export function challengerTask(game, target, attempts, columns = game.cols) {
       const l = game.L[row][col], u = game.U[row][col];
       // Reward demonstrated reductions as well as remaining headroom.
       potential += ceiling - l + ceiling - u;
-      if (l >= ceiling || l === u) continue;
+      if (l >= ceiling || l === u || !eligible({row, col})) continue;
       const score = (Math.min(ceiling, u) - l) / (1 + (attempts[row + ',' + col] ?? 0));
       const threshold = Math.max(l, Math.min(target, (l + u) / 2));
-      if (!candidate || score > candidate.score) candidate = {row, col, threshold, score};
+      if (!candidate || score > candidate.score) candidate = {row, col, threshold, score, weight: game.y[col]};
     }
     if (!candidate) continue;
     candidate.score *= 1 + potential / (4 * binding.length);
@@ -350,7 +380,8 @@ export function uncoveredColumns(game, rows) {
 
 // While any column still pins every supported mixture to -1, a better
 // bound in another column cannot lift the floor. Return only sweep tasks.
-export function lowerTasks(game, target, attempts, rows = game.rows) {
+export function lowerTasks(game, target, attempts, rows = game.rows, policy = {}) {
+  const {eligible = () => true, lowerDiversification = true} = policy;
   const uncovered = uncoveredColumns(game, rows);
   const tasks = [];
   const seen = (i, j) => attempts[i + ',' + j] ?? 0;
@@ -366,11 +397,10 @@ export function lowerTasks(game, target, attempts, rows = game.rows) {
         tasks.push({row, col, threshold, score, sweep: true});
       }
     }
-    return tasks.sort((a, b) => b.score - a.score);
+    return tasks.filter(eligible).sort((a, b) => b.score - a.score);
   }
 
   const {x, floors} = game.lowerSupport(rows);
-  game.verify({x});
   const floor = Math.min(...floors);
   for (const col of game.cols) {
     if (floors[col] > floor + 1e-12) continue;
@@ -379,7 +409,60 @@ export function lowerTasks(game, target, attempts, rows = game.rows) {
       tasks.push({...t, score: Math.min(t.capacity, t.deficit) / (1 + seen(t.row, col))});
     }
   }
-  // A binding column may already be exact on this support. Seek a
-  // different witness, still checked against every legal column.
-  return tasks.length ? tasks.sort((a, b) => b.score - a.score) : campaignTasks(game, 'lower', target, attempts, rows);
+  const turn = policy.turn ?? Object.values(attempts).reduce((a, b) => a + b, 1);
+  const available = tasks.filter(eligible).sort((a, b) => b.score - a.score);
+  const jammed = available.length === 1 && seen(available[0].row, available[0].col) >= 4;
+  // A closed binding support can still have a viable mixed witness. Give
+  // it the regular turns even when trial mixtures always find a new pair.
+  const fallback = () => campaignTasks(game, 'lower', target, attempts, rows, eligible);
+  let mixed;
+  if (!available.length && turn % 4 !== 0) {
+    mixed = fallback();
+    if (mixed.length) return mixed;
+  }
+  if (lowerDiversification && (!available.length || turn % 4 === 0 || (jammed && !policy.lastAlternative))) {
+    const start = performance.now();
+    const alternatives = lowerAlternatives(game, rows, x, floors, floor, target, seen, policy.complexity);
+    policy.onRanking?.(performance.now() - start);
+    const incumbent = new Set(tasks.map(t => t.row + ',' + t.col));
+    const newPairs = alternatives.filter(t => !incumbent.has(t.row + ',' + t.col) && eligible(t));
+    if (newPairs.length) return newPairs;
+  }
+  return available.length ? available : mixed ?? fallback();
+}
+
+// Try shifting a quarter of the incumbent distribution to another row.
+// The trial mixture is only a work estimate. A strong binding reply can
+// expose a different weak column, which also needs lower evidence.
+function lowerAlternatives(game, rows, x, floors, floor, target, seen, complexity = () => 1) {
+  const tasks = [];
+  const binding = game.cols.filter(j => floors[j] <= floor + 0.02);
+  for (const row of rows) {
+    if (x[row] >= 1) continue;
+    const L = game.L[row], U = game.U[row];
+    const potential = Math.max(...binding.map(j => U[j] - floors[j]));
+    if (potential <= 0) continue;
+    const blend = game.cols.map(j => 0.75 * floors[j] + 0.25 * L[j]);
+    const minimum = Math.min(...blend);
+    const missing = blend.reduce((sum, value) => sum + Math.max(0, floor - value), 0);
+    const attainable = Math.min(...game.cols.map(j => 0.75 * floors[j] + 0.25 * U[j]));
+    const viability = (1 + Math.max(0, attainable - floor)) /
+      (1 + missing + 4 * Math.max(0, floor - attainable));
+    const weight = 0.75 * x[row] + 0.25;
+    for (const col of game.cols) {
+      if (floors[col] > floor + 0.02 && blend[col] > minimum + 0.02) continue;
+      const headroom = U[col] - Math.max(L[col], (floor - 0.75 * floors[col]) / 0.25);
+      if (headroom <= 0) continue;
+      const [term] = residualTargets('lower', target, blend[col],
+        [{row, col, lower: L[col], upper: U[col], weight}]);
+      if (!term) continue;
+      // Many near-ties can otherwise consume the opening allowance
+      // before any alternative addresses the actual minimum.
+      const urgency = floors[col] <= floor + 1e-12 ? 4 : 1;
+      const score = urgency * potential * headroom * viability * (1 - x[row]) /
+        ((1 + seen(row, col)) * Math.sqrt(complexity(row, col)));
+      tasks.push({...term, score, alternative: true});
+    }
+  }
+  return tasks.sort((a, b) => b.score - a.score);
 }

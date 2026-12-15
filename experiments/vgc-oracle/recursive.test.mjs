@@ -106,7 +106,14 @@ test('terminal outcomes carry utilities and are excluded from playable ledgers',
   assert.throws(() => createState(p, outcomes[0].stateBuf), /Terminal/);
 });
 
-test('capacity ranks open children, breaking ties by mass and yielding on stalls', () => {
+function service(states) {
+  const records = new Map([...states.keys()].map(key => [key, {
+    completedEpochs: 0, lastSelectedEpoch: 0, consecutiveIneffective: 0, bootstrapped: true,
+  }]));
+  return {epoch: 0, records, ineffective: new Set(), unavailable: new Set()};
+}
+
+test('capacity ranks open children and an ineffective round yields one parent probe', () => {
   const states = new Map([
     ['tail', {certifiedLower: -1, certifiedUpper: 1}],
     ['heavy', {certifiedLower: -0.25, certifiedUpper: 0.25}],
@@ -116,11 +123,17 @@ test('capacity ranks open children, breaking ties by mass and yielding on stalls
     outcomes: [{childKey: 'tail', probability: 0.125}, {childKey: 'heavy', probability: 0.5},
       {childKey: 'wide', probability: 0.375}]});
   for (const side of ['upper', 'lower']) {
-    const stalled = new Set();
+    const history = service(states);
     assert.deepEqual(childTargets(edge, states, side, 0).map(t => t.key), ['wide', 'heavy', 'tail']);
-    for (const n of [0, 1, 2]) assert.equal(selectChild(edge, states, side, 0, n, stalled).key, 'wide');
-    stalled.add('wide');
-    assert.equal(selectChild(edge, states, side, 0, 3, stalled).key, 'heavy');
+    const pick = () => selectChild(edge, states, side, side === 'upper' ? -0.5 : 0.5, 0, history);
+    assert.equal(pick().key, 'wide');
+    history.records.get('wide').consecutiveIneffective = 4;
+    assert.equal(pick().key, 'heavy');
+    history.ineffective = new Set(states.keys());
+    assert.equal(pick(), undefined);
+    assert.equal(pick().key, 'heavy');
+    const closed = new Map([...states.keys()].map(key => [key, {certifiedLower: 0, certifiedUpper: 0}]));
+    assert.equal(selectChild(edge, closed, side, side === 'upper' ? -0.5 : 0.5, 0, history), undefined);
   }
 });
 
@@ -132,7 +145,7 @@ test('periodic parent work accounts for unresolved paths inside forced choices',
         remainingMass: mass, outcomes: [{probability: mass, unresolved: true},
           {probability: 1 - 2 * mass, childKey: 'a'}],
       }}]});
-    return selectChild(edge, states, 'upper', 0, visits, new Set());
+    return selectChild(edge, states, 'upper', 0, visits, service(states));
   }
   assert.equal(pick(0.01, 2).key, 'a');
   assert.equal(pick(0.011, 1).key, 'a');
@@ -218,12 +231,23 @@ test('direct lower probe certifies a winning row and validates CLI controls', ()
   assert.equal(report.certifiedLower, 1);
   assert.equal(report.converged, true);
   assert.equal(report.goals, 1);
+  assert.equal(report.funnel[0].pair.satisfied, 1);
+  assert.equal(report.funnel[0].pair.rootEndpointImproved, 1);
   const args = ['--cases', 'a_r1', '--mode', 'recursive', '--side', 'lower'];
   const {options: defaults} = parseOptions(args);
+  assert.equal(defaults.upperHints, true);
+  assert.equal(defaults.lowerDiversification, true);
+  assert.equal(parseOptions([...args, '--lower-diversification=false']).options.lowerDiversification, false);
+  assert.throws(() => parseOptions([...args, '--lower-diversification=1']), /Invalid --lower-diversification/);
+  assert.throws(() => parseOptions(['--cases=a_r1', '--lower-diversification=true']), /Invalid --lower-diversification/);
+  assert.equal(parseOptions([...args, '--upper-hints=false']).options.upperHints, false);
   assert.deepEqual([defaults.bootstrapMs, defaults.dwellMs, defaults.sliceMs], [2500, 5000, 350]);
   const {options} = parseOptions([...args, '--focus-pairs', '1,0;0,1', '--targets=-0.8,-0.6']);
   assert.deepEqual(options.pairs, [[1, 0], [0, 1]]);
-  for (const arg of ['--bootstrap-ms=0', '--dwell-ms=-1', '--max-depth=-1', '--max-outcomes=0', '--support-rows=0,0', '--targets=0,-0.5', '--focus-pairs=0,2,3']) {
+  for (const pairs of ['0,0;0,0', '1,02;01,2']) {
+    assert.throws(() => parseOptions([...args, '--focus-pairs', pairs]), /Invalid --focus-pairs/);
+  }
+  for (const arg of ['--upper-hints=maybe', '--bootstrap-ms=0', '--dwell-ms=-1', '--max-depth=-1', '--max-outcomes=0', '--support-rows=0,0', '--targets=0,-0.5', '--focus-pairs=0,2,3']) {
     assert.throws(() => parseOptions([...args, arg]), /Invalid/);
   }
 });
@@ -258,4 +282,247 @@ test('a refuted milestone is reported even when resume consumes the budget', t =
     assert.equal(report.reason, 'refuted');
     assert.equal(report.target, target);
   }
+});
+
+// Use native ordered actions and a controlled sequence of interval reports.
+// Each read consumes one millisecond, including capped and refuted requests.
+function scriptedSessions(t, p, advance) {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  return (ctx, buf) => {
+    const game = createState(p, buf);
+    return {
+      read(options) {
+        now++;
+        return {key: game.key, actions1: game.actions1, actions2: game.actions2, L: game.L, U: game.U,
+          retainedBytes: 1, advanceSearchMs: 1, stopReason: 'time', focusSatisfied: false,
+          ...advance(game, options, now)};
+      },
+      close() {},
+    };
+  };
+}
+
+for (const side of ['upper', 'lower']) test(side + ' service tracks directional progress through opposite and irrelevant updates', t => {
+  const p = pivots(), graph = new LedgerGraph(createState(p)), {root} = graph;
+  const store = new CheckpointStore(tmp(t));
+  const children = [0, 1].map(col => {
+    const [{stateBuf, identity}] = stepPair(p, root, 0, col, 1).children.values();
+    return createState(p, stateBuf, identity);
+  });
+  const upper = side === 'upper';
+  const [heavy, light] = children;
+  const edge = new ChanceLedger({parentStateKey: root.key, row: 0, col: 0, remainingMass: 0,
+    outcomes: [{childKey: heavy.key, probability: 0.99}, {childKey: light.key, probability: 0.01}]});
+  graph.attach(edge, new Map(children.map(c => [c.key, c])));
+  // A single open root bottleneck. Prior attempts seed the bootstrap
+  // lifecycle while all service counters start in the current invocation.
+  const matrix = [[0.75, 1], [-1, -1]];
+  root.merge({...root, ...(upper ? {U: matrix} : {L: [[-0.75, 1], [-1, -1]]})});
+  for (const child of children) graph.attempts.set(child.key, {upper: {'0,0': 1}, lower: {'0,0': 1}});
+  graph.recompute();
+  store.save(graph);
+  const order = [];
+  const session = scriptedSessions(t, p, (game, options, n) => {
+    if (game.key === root.key) return {};
+    order.push(game.key);
+    if (game.key === light.key) return upper ? {U: [[0, 0], [0, 0]]} : {L: [[0, 0], [0, 0]]};
+    const v = n / 100;
+    return upper ? {L: [[-1 + v, -1 + v], [-1, -1]], U: [[1, 1], [1 - v, 1]]} :
+      {U: [[1 - v, 1], [1 - v, 1]], L: [[-1, -1], [-1 + v, -1]]};
+  });
+  const {report, campaign, graph: result} = runRecursive(p, {checkpoint: store.directory, side,
+    targets: [0], maxDepth: 1, budgetMs: 4, dwellMs: 1, exploreShare: 0, supportRows: [0]}, session);
+  assert.deepEqual(order.slice(0, 4), [heavy.key, heavy.key, heavy.key, light.key]);
+  const {records} = campaign.get(root.key).cells.get('0,0');
+  assert.equal(records.get(heavy.key).consecutiveIneffective, 3);
+  assert.equal(records.get(heavy.key).requestedImprovement, 0);
+  assert.equal(records.get(light.key).requestedImprovement, 1);
+  assert.equal(report.funnel[1].pair.matrixChanged, 4);
+  assert.equal(report.funnel[1].pair.requestedEndpointImproved, 1);
+  assert.equal(report.funnel[1].pair.rootEndpointImproved, 0);
+  assert.equal(report.funnel[1].pair.timedOut, 4);
+  assert.deepEqual(result.root.audit().anomalies, []);
+});
+
+test('a refuted pair gets a fresh residual goal and a genuine stall has its own counter', t => {
+  const p = pivots(), graph = new LedgerGraph(createState(p)), {root} = graph;
+  const store = new CheckpointStore(tmp(t));
+  root.merge({...root, U: [[1, 0], [0, 1]]});
+  graph.recompute();
+  store.save(graph);
+  const goals = [];
+  const session = scriptedSessions(t, p, (_, {focus, focusGoal}, n) => {
+    if (focus.row === 0 && focus.col === 0) goals.push(focusGoal.target);
+    if (n === 1) return {L: [[0.625, -1], [-1, -1]], stopReason: 'stalled'};
+    return {stopReason: n === 2 ? 'stalled' : 'time'};
+  });
+  const {report, graph: result} = runRecursive(p, {checkpoint: store.directory, maxDepth: 0,
+    targets: [0.25], exploreShare: 0, budgetMs: 24}, session);
+  assert.equal(report.deepest, 0);
+  assert.equal(report.partitions, 0);
+  const bucket = report.funnel[0].pair;
+  assert.equal(bucket.refuted, 1);
+  assert.equal(bucket.stalled, 1);
+  assert.equal(bucket.timedOut, 22);
+  assert.equal(bucket.nativeSearchMs, 24);
+  assert.equal(goals[0], 0.5);
+  assert.ok(goals[1] >= 0.625 && goals[1] < 1);
+  assert.deepEqual(report.refutationSamples, [{
+    depth: 0, pair: [0, 0], threshold: 0.5, before: [-1, 1], after: [0.625, 1],
+    parentThreshold: 0.25, weight: 0.5, probability: 1, capacity: 1, elapsedMs: 1,
+  }]);
+  assert.deepEqual(result.root.audit().anomalies, []);
+});
+
+test('two parents of a shared child keep distinct thresholds and effort as gains propagate to both', t => {
+  const p = pivots(), graph = new LedgerGraph(createState(p)), {root} = graph;
+  const store = new CheckpointStore(tmp(t));
+  const successor = (game, col) => {
+    const [{stateBuf, identity}] = stepPair(p, game, 0, col, 1).children.values();
+    return createState(p, stateBuf, identity);
+  };
+  const parents = [successor(root, 0), successor(root, 1)];
+  const shared = successor(parents[0], 0);
+  const attach = (parent, children, outcomes) => graph.attach(new ChanceLedger({
+    parentStateKey: parent.key, row: 0, col: 0, remainingMass: 0, outcomes,
+  }), new Map(children.map(g => [g.key, g])));
+  const opened = {U: [[1, 1], [-1, -1]]};
+  for (const game of [root, ...parents]) game.merge({...game, ...opened});
+  attach(root, parents, parents.map(g => ({childKey: g.key, probability: 0.5})));
+  attach(parents[0], [shared], [{childKey: shared.key, probability: 1}]);
+  attach(parents[1], [shared], [{childKey: shared.key, probability: 0.75}, {terminal: 1, probability: 0.25}]);
+  for (const parent of parents) graph.attempts.set(parent.key, {
+    upper: {'0,0': 3}, lower: {}, direct: {upper: {'0,0': true}, lower: {}},
+  });
+  store.save(graph);
+  const goals = [];
+  const session = scriptedSessions(t, p, (game, {focusGoal}, n) => {
+    assert.equal(game.key, shared.key);
+    if (focusGoal) goals.push(focusGoal.target);
+    if (n === 3) return {U: [[0.5, 0.5], [0.5, 0.5]]};
+  });
+  const {campaign, graph: result, report} = runRecursive(p, {checkpoint: store.directory,
+    targets: [0.5], maxDepth: 2, budgetMs: 3, dwellMs: 2, exploreShare: 0}, session);
+  assert.equal(goals[0], 0);
+  assert.ok(Math.abs(goals[1] + 1 / 3) < 1e-12);
+  const records = parents.map(g => campaign.get(g.key).cells.get('0,0').records.get(shared.key));
+  assert.deepEqual(records.map(r => [r.completedEpochs, r.nativeSearchMs, r.requestedImprovement]), [[1, 2, 0], [1, 1, 0.5]]);
+  assert.equal(report.bootstraps, 1);
+  assert.equal(report.funnel[2].pair.parentEndpointImproved, 1);
+  assert.equal(report.funnel[2].pair.rootEndpointImproved, 1);
+  assert.equal(report.certifiedUpper, 0.5625);
+  assert.deepEqual(result.root.audit().anomalies, []);
+});
+
+test('a resumed lower campaign splits real decisions between the jammed incumbent and an active alternative', t => {
+  const p = pivots(), graph = new LedgerGraph(createState(p)), {root} = graph;
+  const store = new CheckpointStore(tmp(t));
+  root.merge({...root, L: [[0, 0.5], [-1, -0.5]], U: [[1, 0.5], [1, -0.5]]});
+  graph.attempts.set(root.key, {upper: {}, lower: {'0,0': 371}});
+  graph.recompute();
+  store.save(graph);
+  const pairs = [];
+  const session = scriptedSessions(t, p, (_, {focus}) => { pairs.push([focus.row, focus.col]); });
+  const options = {checkpoint: store.directory, side: 'lower', upperHints: false,
+    supportRows: [0, 1], targets: [0.2], maxDepth: 0, budgetMs: 8};
+  const {report} = runRecursive(p, options, session);
+  assert.equal(report.lowerDiversificationCalls, report.alternativeProbes);
+  assert.ok(report.lowerDiversificationMs >= 0);
+  assert.ok(report.alternativeProbes >= 2 && report.alternativeProbes < 8);
+  assert.deepEqual(pairs.slice(0, 2), [[1, 0], [0, 0]]);
+  assert.equal(report.funnel[0].pair.attempts, 8);
+  assert.equal(report.certifiedLower, 0);
+  pairs.length = 0;
+  const control = runRecursive(p, {...options, lowerDiversification: false}, session).report;
+  assert.deepEqual(pairs, Array(8).fill([0, 0]));
+  assert.deepEqual([control.lowerDiversificationCalls, control.lowerDiversificationMs], [0, 0]);
+});
+
+test('the refutation funnel counts every sweep request and samples the first twenty', t => {
+  const p = prepare(loadReplayCase('2698386833_r3'));
+  const session = scriptedSessions(t, p, (game, {focus}) => {
+    game.U[focus.row][focus.col] = -0.99;
+    return {stopReason: 'stalled'};
+  });
+  const {report, graph} = runRecursive(p, {side: 'lower', supportRows: [0], targets: [-0.98],
+    maxDepth: 0, budgetMs: 24}, session);
+  assert.equal(report.refutations, 24);
+  assert.equal(report.funnel[0].pair.refuted, 24);
+  assert.equal(report.funnel[0].pair.stalled, 0);
+  assert.equal(report.refutationSamples.length, 20);
+  assert.equal(new Set(report.refutationSamples.map(s => s.pair[1])).size, 20);
+  assert.deepEqual(graph.root.audit().anomalies, []);
+});
+
+test('injected native evidence must identify the requested state before merging', t => {
+  const p = prepare(trivialPriorityKO()), root = createState(p), store = new CheckpointStore(tmp(t));
+  store.save(new LedgerGraph(root));
+  const loaded = t.mock.method(CheckpointStore.prototype, 'load');
+  const state = decodePersistentState(p.ctx, p.stateBuf);
+  state.sides[1].pokemon[0].hp = 150;
+  const other = createState(p, encodePersistentState(p.ctx, state));
+  assert.deepEqual([other.actions1, other.actions2], [root.actions1, root.actions2]);
+  const settings = {checkpoint: store.directory, maxDepth: 0, budgetMs: 2000};
+  for (const [identity, error] of [[{key: other.key}, /Canonical state mismatch/],
+    [{}, /Canonical state mismatch/], [{key: root.key, fingerprint: other.fingerprint}, /fingerprint mismatch/]]) {
+    assert.throws(() => runRecursive(p, settings, ctx => {
+      const session = openSession(ctx, other.stateBuf);
+      return {read: limits => ({...session.read(limits), ...identity}), close: () => session.close()};
+    }), error);
+    const game = loaded.mock.calls.at(-1).result.root;
+    assert.deepEqual([game.directL, game.directU], [root.directL, root.directU]);
+  }
+  const {report} = runRecursive(p, settings);
+  assert.equal(report.resumed, true);
+  assert.deepEqual([report.certifiedLower, report.certifiedUpper], [1, 1]);
+});
+
+test('a descendant refutation with unchanged upper bound yields the next probe to the parent', t => {
+  const p = pivots(), graph = new LedgerGraph(createState(p)), {root} = graph;
+  const store = new CheckpointStore(tmp(t));
+  const edge = decompose(graph, p, root, 0, 0, 1);
+  const child = graph.states.get(edge.childKeys[0]);
+  child.merge({...child, U: [[1, 0], [0, 1]]});
+  root.merge({...root, U: [[1, 1], [-1, -1]]});
+  graph.recompute();
+  store.save(graph);
+  const calls = [];
+  const session = scriptedSessions(t, p, (game, {focusGoal}, n) => {
+    calls.push(game.key);
+    if (n === 1) {
+      assert.equal(focusGoal.target, 0.5);
+      return {L: [[0.625, -1], [-1, -1]], stopReason: 'stalled'};
+    }
+  });
+  const {report} = runRecursive(p, {checkpoint: store.directory, targets: [0.25],
+    dwellMs: 1, budgetMs: 2, exploreShare: 0}, session);
+  assert.deepEqual(calls, [child.key, root.key]);
+  assert.equal(report.funnel[1].pair.refuted, 1);
+  assert.equal(report.funnel[1].pair.requestedEndpointImproved, 0);
+  assert.equal(report.funnel[0].pair.attempts, 1);
+});
+
+test('root stalls rotate through eligible cells and changed evidence starts a fresh round', t => {
+  const p = pivots(), calls = [];
+  const session = scriptedSessions(t, p, (_, {focus}, n) => {
+    calls.push([focus.row, focus.col]);
+    return {stopReason: 'stalled', ...(n === 2 && {L: [[-0.5, -1], [-1, -1]]})};
+  });
+  const {report} = runRecursive(p, {targets: [0], maxDepth: 0, budgetMs: 20, exploreShare: 0}, session);
+  assert.equal(report.reason, 'stalled');
+  assert.equal(report.funnel[0].pair.matrixChanged, 1);
+  assert.deepEqual(calls.slice(0, 2), [[0, 0], [1, 0]]);
+  assert.deepEqual(calls.slice(2).sort(), [[0, 0], [0, 1], [1, 0], [1, 1]]);
+});
+
+test('a refuted challenger reports the pre-advance zero witness weight', t => {
+  const p = pivots();
+  const session = scriptedSessions(t, p, () => ({L: [[-1, 0.5], [-1, -1]], stopReason: 'stalled'}));
+  const {report} = runRecursive(p, {targets: [0], maxDepth: 0, budgetMs: 1, exploreShare: 1}, session);
+  assert.equal(report.challengerProbes, 1);
+  assert.equal(report.funnel[0].pair.refuted, 1);
+  const [sample] = report.refutationSamples;
+  assert.deepEqual(sample.pair, [0, 1]);
+  assert.equal(sample.weight, 0);
 });

@@ -14,28 +14,47 @@ node --test experiments/vgc-oracle/*.test.mjs
 
 ## Run and resume
 
-Continue an upper campaign from a version-1 checkpoint, including one from
-`ea22784`. A new directory starts from the replay. Add `--import-w10 ./w10.json`
-to seed or intersect matching w10 evidence.
+A directory without a manifest starts a fresh campaign. This example creates
+one version-1 checkpoint, records its SHA-256 manifest digest and gives each
+direction an independent copy. Run the block from the repository root.
+The checks fail if a copy is missing or either run starts fresh.
 
 ```sh
-node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
-  --side upper --checkpoint ./oracle-t5 --budget-ms 30000 --threads 1 \
-  --max-depth 3 --max-outcomes 4 --max-widen-outcomes 32 --focus-pairs 2 \
-  --dwell-ms 140 --bootstrap-ms 75 --slice-ms 10 \
-  --explore-share 0.2 --challenger-cols 1,2,3 --json ./upper.json
+(
+  set -eu
+  work=$(mktemp -d)
+  echo "Checkpoint and reports in $work"
+  oracle() {
+    node experiments/vgc-oracle/run.mjs --mode recursive --cases 2698386833_r3 \
+      --threads 1 --batch-mib 256 --max-widen-outcomes 16 "$@"
+  }
+  oracle --side upper --budget-ms 1000 --checkpoint "$work/seed" --json "$work/seed.json"
+  test -s "$work/seed/manifest.json"
+  (cd "$work/seed" && shasum -a 256 manifest.json) > "$work/seed.sha256"
+  for side in upper lower; do
+    cp -R "$work/seed" "$work/$side"
+    test -s "$work/$side/manifest.json"
+    (cd "$work/$side" && shasum -a 256 -c ../seed.sha256)
+    if [ "$side" = upper ]; then
+      set -- --max-depth 3 --dwell-ms 8000 --bootstrap-ms 2500 --slice-ms 400 \
+        --explore-share 0.1 --challenger-cols 35,31,36 --focus-pairs '36,0;39,0;19,35;15,53;22,35;0,53'
+    else
+      set -- --max-depth 2 --dwell-ms 4000 --bootstrap-ms 2000 --slice-ms 300 \
+        --support-rows 36,38,19,15,0,34,39 --focus-pairs 2
+    fi
+    oracle --side "$side" --checkpoint "$work/$side" --budget-ms 10000 --json "$work/$side.json" "$@"
+    node -e 'const fs = require("node:fs")
+      const {results} = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+      require("node:assert/strict").equal(results[0].resumed, true)' "$work/$side.json"
+  done
+)
 ```
 
-Use the same directory for a lower coverage sweep over P1 rows 0 and 1.
-Omit `--support-rows` to use all legal P1 rows.
+## CLI options
 
-```sh
-node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
-  --side lower --support-rows 0,1 --checkpoint ./oracle-t5 --budget-ms 30000 \
-  --threads 1 --slice-ms 25 --max-depth 2 --max-outcomes 4 \
-  --max-widen-outcomes 32 --json ./lower.json
-```
-
+- `--checkpoint directory` creates or resumes a version-1 checkpoint.
+  `--import-w10 ./w10.json` seeds or intersects matching w10 evidence.
+  In lower mode, omit `--support-rows` to use all legal P1 rows.
 - The importer accepts `{fingerprint,p1Labels,p2Labels,L,U,y,certifiedLower,certifiedUpper}`.
   The fingerprint is SHA-256 over the original context bytes followed by the
   original state bytes. Both label arrays must be unique within their side and
@@ -57,19 +76,37 @@ node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
   `0` uses direct native search only. A forced 1×1 replacement consumes no
   decision depth. Other replacements and mid-turn choices get their own
   matrices. A decision edge need not advance the turn number. Below the root,
-  opening another partition requires a certified upper bound below 0.999
-  (lower above −0.999 in lower mode) and a direct pair advance on that cell
-  in the current direction. A capped pair attempt counts. A bootstrap alone
-  does not qualify. Resume preserves direct attempts separately from visits.
-- `--focus-pairs 2` selects up to two bottlenecks per matrix for decomposition
-  in the current direction. Use `--focus-pairs '0,0;1,2'` to prioritize specific
-  zero-based root coordinates. Every open pin is eligible even if earlier
-  partitions used up the automatic limit. Uncovered replies take priority
-  over pins during a lower sweep.
+  a trivial requested endpoint (upper ≥ 0.999 or lower ≤ −0.999) starts with
+  a root bootstrap. A nontrivial endpoint or saved attempts in this direction
+  can seed that step. Decomposition then requires a focused native probe of
+  the specific cell in this direction. A capped advance completes its step
+  even if the endpoint stays trivial. Running out of time before a call
+  completes neither step. Resume keeps direct attempts separate from visits.
+  Optional `bootstrapped.upper` and `bootstrapped.lower` flags in each
+  state's attempt history remember completed bootstraps. Older v1 manifests
+  use the endpoint and prior attempts in that direction.
+- `--focus-pairs 2` allows two new partitions per state per invocation.
+  Reusing or widening saved partitions leaves that allowance available.
+  Use `--focus-pairs '0,0;1,2'` to set the allowance to the number of pins
+  and prioritize those distinct zero-based root coordinates. New pins count toward
+  the allowance and can open even if it is exhausted. Uncovered replies
+  take priority over pins during a lower sweep.
+- `--max-raw-leaves 1024` limits automatic initial and widening previews.
+  After native stepping and forced replacements, a larger list of playable
+  leaves goes directly to native search. The campaign remembers the skip
+  for that cell. This saves canonicalization and grouping costs. Native
+  stepping still generates the raw distribution. Explicit pins and direct
+  calls to `stepPair` default to an unlimited raw count.
 - `--max-outcomes` (default 8) sets the initial number of distinct canonical
   nonterminal children. `--max-widen-outcomes` (default 32) limits subsequent
   widening. Start at 4 to allow 4 → 8 → 16 → 32. A cap at or below the
   existing size leaves it intact. A campaign can widen saved partitions.
+- The upper root ranks residuals using a multiplier of
+  `1 + min(1, 4 * x[i] * y[j])` from the upper LP. Zero-weight replies keep
+  their base priority. An extra bonus for unbootstrapped probability mass
+  decays with local visits, so a blocked widening cannot hold the queue.
+  Use `--upper-hints false` to disable both root hints. `upperHintCalls`
+  and `upperHintMs` measure this ranking step.
 - `--explore-share` (default 0.2, range 0 to 1) reserves upper root turns
   for direct probes of P2 columns outside the current witness. At 0.2,
   every fifth turn tries a challenger. `--challenger-cols` optionally limits
@@ -84,14 +121,26 @@ node experiments/vgc-oracle/run.mjs --mode recursive --cases 2700441321_r4 \
   remaining upper endpoint can still be tried for coverage. A column with
   no possible improvement stays on the uncovered list. After coverage,
   an LP over the active rows and **all** legal columns identifies the binding
-  minimum. Every proposed witness receives a full reply scan.
+  minimum. With `--lower-diversification true` (default), every fourth
+  covered decision tries an alternative. A single
+  incumbent cell with at least four attempts also invites an alternative
+  after an incumbent turn. Trial mixtures shift 25% to another active row.
+  Ranking considers attainable headroom, effort, known fanout, and coverage
+  gaps over all columns. It favors the binding minimum, considers replies
+  within 0.02 utility and follows new bottlenecks of the trial mixture.
+  When the incumbent has no open binding terms, regular turns seek a
+  viable witness, including mixtures. Only executed decisions spend turns.
+  `--lower-diversification false` disables trial mixtures. The sweep and
+  witness search remain active. `lowerDiversificationCalls` and
+  `lowerDiversificationMs` measure actual alternative rankings, including
+  calls that yield no probe. Every published witness receives a full reply scan.
 - Recursive `--dwell-ms` defaults to 5000 ms per child visit, including the
-  bootstrap. A child with a trivial bound in the requested direction starts
-  with a root-focused advance of up to `--bootstrap-ms 2500`. Pair advances
+  bootstrap. The initial root-focused advance can use up to
+  `--bootstrap-ms 2500`. Pair advances
   then share that session, each taking up to `--slice-ms 350`. Both limits
   are clipped to the remaining dwell and campaign budget. A visit ends early
   when the incoming target is settled or there is no useful work. A memory
-  or node cap retires the session. A productive capped advance permits one
+  or node cap retires the session. A requested endpoint gain permits one
   restart within the visit. The report counts `bootstraps`, `childAdvances`
   (including bootstraps) and `childSessions`.
 - Upper milestones are −0.02, −0.04, −0.10, −0.20, −0.30, −0.34 and −0.40
@@ -147,6 +196,9 @@ when it can recover at least 10% of the unresolved tail or enough mass
 to span the remaining shortfall at full utility width. Otherwise it probes the parent
 directly. These estimates only schedule work.
 
+Custom session factories passed to `runRecursive` must be trusted sources of
+evidence. Their snapshots must include the matching canonical `key`. Any
+supplied `fingerprint` must match the original context and state buffers.
 Each snapshot intersects every cell, including incidental improvements.
 Crossing evidence is rejected. The LP proposes witnesses. BigInt-directed
 expectations verify P2 against every row of U and P1 against every column of L.
@@ -159,59 +211,45 @@ request. Shared children propagate their verified interval to all parents.
 Only a fresh full-reply scan can certify a milestone. Pair goals compare
 published endpoints exactly. A refuted goal can reuse its native session.
 
-Children are ranked by probability times certified interval width, with
-higher probability breaking ties. A visit with no cell or certificate gain
-yields to the next child on that edge. When all candidates stall, a direct
-parent probe allows another pass. Every third visit can also probe the
-parent when unresolved probability exceeds 1%, including unselected paths
-and unknown mass inside forced switches. These choices affect scheduling
-only. All snapshots go through the same intersection and parent verification.
+### Child service and telemetry
 
-## Measurement conditions
+Each parent state, cell and direction has its own selection clock. A first
+pass prefers the heaviest eligible child still needing a bootstrap. Otherwise
+the score is `min(capacity, deficit) / (sqrt(1 + epochs) * (1 + ineffective))`,
+where capacity is probability times certified width. Every fourth child turn
+serves the least recently selected eligible sibling. Widening preserves each
+retained child's history. An ineffective round yields a direct parent probe.
+Every third visit can also probe the parent when unresolved mass exceeds 1%.
 
-Measure separately from tests. Record revision, Node and Rust versions, replay,
-remaining PP, source generation, prior, thread count, retained-memory limit,
-warmups, samples and convergence. The CLI reports preparation (including
-resume and native session creation), native advance search and total wall time
-in milliseconds. Total includes orchestration, concrete transitions and
-checkpoint I/O. The wall budget is cooperative. One native session advances
-at a time. `--batch-mib` limits native retained allocations per batch.
-In-flight allocations can overshoot before retirement. Process RSS also
-includes JS ledgers, transition buffers and runtime overhead.
+`runRecursive` returns an in-memory `campaign` map keyed by state, with
+`cells` keyed by `row,col` and `records` keyed by child. The invocation
+fixes the direction. Each completed epoch includes the native time spent
+below that edge. Only a decrease in certified U or increase in certified L
+in the requested direction resets the ineffective streak. Shared states
+reuse bootstrap work across parents. Thresholds and service counters stay
+local to the request and edge respectively. The checkpoint format stays at v1.
 
-A historical smoke check before child bootstrapping used 1000 ms, 32 MiB, depth 2 and two outcomes on working tree
-`635817b` plus these edits, Node 25.8.1, Rust 1.90.0, native release, one
-thread, no prior, zero warmups and one sample per direction. The w10-format
-input was generated from a 25 ms native snapshot with a five-column candidate.
-Replay PP was unchanged, P1 `[7,12,11,20] [8,11,16,8]` and P2
-`[7,16,12,6] [11,8,8,20]`. The second process resumed the first checkpoint.
+The JSON report groups native advances by `funnel[depth].root` (bootstrap)
+and `funnel[depth].pair`. Each bucket counts `attempts`, `nativeSearchMs`,
+`satisfied`, `refuted`, `timedOut`, `memoryLimited`, `nodeLimited` (native `max_nodes`)
+and `stalled`.
+`matrixChanged` counts advances with any cell change. The directional
+counters `requestedEndpointImproved`, `parentEndpointImproved` and
+`rootEndpointImproved` compare the selected state, its immediate parent
+when present, and the campaign root before and after propagation.
+`refutationSamples` describes the first 20 refutations, including the pair,
+threshold, pre/post interval, incoming target, pre-advance weight (zero for
+challengers), incoming probability, capacity and elapsed native time.
+Timeouts and refutations remain retryable. A refutation triggers fresh
+residuals. An unchanged hard cap or genuine stall blocks that direct probe
+until evidence changes or a partition opens or widens. Once the round
+exhausts eligible probes and expansions, the campaign reports
+`reason: "stalled"`. `openings`, `fanoutSkips` and `alternativeProbes` count
+new partitions, deferred previews and direct alternative probes respectively.
 
-| Direction | Prepare ms | Native search ms | Total ms | States | Certified interval | Converged |
-| --- | ---: | ---: | ---: | ---: | --- | --- |
-| Upper | 45.59 | 776.38 | 1056.92 | 13 | [−1, 1] | No |
-| Lower | 61.20 | 661.39 | 1060.45 | 22 | [−0.996217367517143, 1] | No |
-
-Both reached decision depth 2 and stopped on budget. Peak native retained
-bytes were 33,556,170 and 33,569,704 respectively against 33,554,432 configured.
-These samples verify continuation only. They do not establish a speedup.
-
-### Batch 2A continuation check
-
-With the same unchanged Turn 5 PP above, Node 25.8.1 and Rust 1.90.0,
-a native release run used one thread, the default prior, 256 MiB, zero
-warmups and one sample per direction. The initial checkpoint came from
-`ea22784` with `--mode recursive --cases 2700441321_r4 --side upper
---max-outcomes 4 --focus-pairs 2 --budget-ms 250 --threads 1` and a fresh
-checkpoint directory. The Batch 2A working tree then ran the upper and
-lower commands in [Run and resume](#run-and-resume) with `--budget-ms 3000`
-against that directory.
-
-| Run | Prepare ms | Native search ms | Total ms | Certified interval | Converged |
-| --- | ---: | ---: | ---: | --- | --- |
-| Initial checkpoint | 32.81 | 202.02 | 280.60 | [−1, 1] | No |
-| Upper continuation | 48.74 | 2010.94 | 3043.95 | [−1, 1] | No |
-| Lower sweep | 69.15 | 2747.28 | 3023.64 | [−0.911549, 1] | No |
-
-The upper run widened two edges and issued 42 challenger probes. The lower
-run finished with all 80 columns covered. Both continuations reached depth
-1 in this sample. The deterministic battle tests exercise depth 3.
+The wall budget is cooperative. `prepareMs` includes checkpoint loading and
+session creation. `nativeSearchMs` counts native advances. `totalMs` also
+includes orchestration, concrete transitions and checkpoint writes.
+`--batch-mib` limits native retained allocations per batch. In-flight
+allocations can overshoot before retirement. Process RSS also includes JS
+ledgers, transition buffers and runtime overhead.

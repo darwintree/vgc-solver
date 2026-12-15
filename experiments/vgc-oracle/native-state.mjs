@@ -107,7 +107,7 @@ function outcomeField(outcome, key) {
 
 // A forced replacement is itself a conditional distribution. Keep each factor
 // intact, including its own unknown mass, even if a path product underflows.
-export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity, retainedKeys = []) {
+export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity, retainedKeys = [], maxRawLeaves = Infinity) {
   const {ctx, ctxBuf, ctxFingerprint} = prepared;
   if (parent.ctxFingerprint !== ctxFingerprint || !parent.rows.includes(row) || !parent.cols.includes(col)) {
     throw new Error('Invalid parent or action pair');
@@ -140,6 +140,7 @@ export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity, ret
   }
   const partition = step(parent.stateBuf, Buffer.from(parent.actions1[row], 'hex'),
     Buffer.from(parent.actions2[col], 'hex'), 0);
+  if (leaves.length > maxRawLeaves) return null;
   const identities = canonicalizeBatch(ctxBuf, leaves.map(o => o.stateBuf));
   const groups = new Map(), byLeaf = new Map();
   leaves.forEach(({leaf, stateBuf}, i) => {

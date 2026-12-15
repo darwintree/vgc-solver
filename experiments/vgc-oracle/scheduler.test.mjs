@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {trivialPriorityKO} from '../../dist/src/cases.js';
 import {OneVsOneSolver} from '../../dist/src/solver.js';
 import {RootLedger} from './ledger.mjs';
-import {campaignTasks, challengerTask, lowerTasks, residualTargets, Scheduler, uncoveredColumns} from './scheduler.mjs';
+import {campaignTasks, challengerTask, chooseChild, lowerTasks, rankUpperRoot, residualTargets, Scheduler, uncoveredColumns} from './scheduler.mjs';
 import {defaults, MiB, peakRssBytes, runCase} from './worker.mjs';
 import {parseOptions} from './run.mjs';
 
@@ -249,8 +249,139 @@ test('lower sweep covers only missing replies, falls back on refutation, then li
   assert.deepEqual(next().map(t => [t.row, t.col]), [[1, 1], [0, 2]]);
   g.intersect([[0.5, -1, -0.75], [0.5, -0.5, -1], [-1, 0, 0]], g.U);
   assert.deepEqual(uncoveredColumns(g, rows), []);
+  g.solveFull();
   const tasks = next();
   assert.ok(g.certifiedLower > -1);
   assert.ok(tasks.length && tasks.every(t => t.col === 1 || t.col === 2));
+  assert.deepEqual(g.audit().anomalies, []);
+});
+
+test('fresh high mass, diminishing returns and a fourth-turn oldest sibling use independent priorities', () => {
+  const candidates = [
+    {key: 'wide', weight: 0.3, capacity: 0.48, deficit: 0.1},
+    {key: 'heavy', weight: 0.45, capacity: 0.47, deficit: 0.1},
+    {key: 'small', weight: 0.25, capacity: 0.01, deficit: 0.1},
+  ];
+  const records = new Map(candidates.map(({key}) => [key, {bootstrapped: false,
+    completedEpochs: 0, consecutiveIneffective: 0, lastSelectedEpoch: 0}]));
+  const pick = turn => chooseChild(candidates, records, turn).key;
+  assert.equal(pick(1), 'heavy');
+  for (const record of records.values()) record.bootstrapped = true;
+  Object.assign(records.get('heavy'), {completedEpochs: 1, lastSelectedEpoch: 1});
+  assert.equal(pick(2), 'wide');
+  Object.assign(records.get('wide'), {completedEpochs: 1, lastSelectedEpoch: 2, consecutiveIneffective: 1});
+  assert.equal(pick(3), 'heavy');
+  assert.equal(pick(4), 'small');
+});
+
+test('equal and nearly equal capacities share service even with only opposite-side changes', () => {
+  for (const capacity of [0.48, 0.478]) {
+    const terms = [0.48, capacity, 0.001].map((capacity, key) => ({capacity, deficit: 1, key}));
+    const records = new Map(terms.map(({key}) => [key, {bootstrapped: true,
+      completedEpochs: 0, consecutiveIneffective: 0, lastSelectedEpoch: 0}]));
+    const order = [];
+    for (let turn = 1; turn <= 12; turn++) {
+      const {key} = chooseChild(terms, records, turn);
+      order.push(key);
+      const record = records.get(key);
+      record.lastSelectedEpoch = turn;
+      record.completedEpochs++;
+      record.consecutiveIneffective++;
+    }
+    assert.deepEqual(order.slice(0, 2), [0, 1]);
+    assert.deepEqual([order[3], order[7], order[11]], [2, 2, 2]);
+  }
+});
+
+test('upper sensitivity stays bounded when P1 support changes', () => {
+  const {g} = setup([[-1], [-1]], [[1], [0.9]]);
+  const rank = (attempts, mass = () => 0) =>
+    rankUpperRoot(g, campaignTasks(g, 'upper', 0, attempts), mass);
+  assert.deepEqual(g.solve(g.U).p1, [1, 0]);
+  assert.deepEqual(rank({}).map(t => t.score), [2, 0.9]);
+  assert.equal(rank({'0,0': 2})[0].row, 1);
+  assert.equal(rank({'0,0': 1, '1,0': 3}, t => Number(t.row === 1))[0].row, 1);
+  g.intersect(g.L, [[0.6], [0.9]]);
+  g.solveFull();
+  assert.deepEqual(g.solve(g.U).p1, [0, 1]);
+  assert.equal(rank({})[0].row, 1);
+  assert.deepEqual(g.audit().anomalies, []);
+});
+
+test('lower alternatives escape a single binding pair and build a mixed witness against all replies', () => {
+  const {g} = setup([[0, 0.5], [-1, -0.5], [-1, -1], [-1, 1]],
+    [[1, 0.5], [1, -0.5], [1, -1], [1, 1]]);
+  const rows = [0, 1, 2];
+  const pick = (turn, attempts = {}, complexity) => lowerTasks(g, 0.2, attempts, rows, {turn, complexity})[0];
+  assert.deepEqual(g.lowerSupport(rows).x, [1, 0, 0, 0]);
+  assert.deepEqual([1, 2, 3, 4].map(n => pick(n).row), [0, 0, 0, 1]);
+  const jammed = pick(1, {'0,0': 371});
+  assert.deepEqual([jammed.row, jammed.col, jammed.alternative], [1, 0, true]);
+  assert.equal(pick(4, {'1,0': 50}).row, 2);
+  assert.equal(pick(4, {}, i => i === 1 ? 400 : 1).row, 2);
+  g.intersect([[0, 0.5], [0.5, -0.5], [-1, -1], [-1, 1]], g.U);
+  const {x, floors} = g.lowerSupport(rows);
+  assert.ok(x[0] > 0 && x[1] > 0 && floors.every(v => v > 0));
+  g.verify({x});
+  assert.ok(g.certifiedLower > 0);
+  assert.deepEqual(g.audit().anomalies, []);
+});
+
+test('near-binding lower alternatives need headroom even when the transition is cheap', () => {
+  const {g} = setup([[0, 0.01], [-1, -1], [-1, -1]], [[1, 1], [0, 0.005], [0, 1]]);
+  const tasks = lowerTasks(g, 0.1, {}, g.rows, {turn: 4, complexity: i => i === 1 ? 1 : 8});
+  assert.deepEqual(tasks.map(t => [t.row, t.col]), [[2, 1]]);
+});
+
+test('a different residual remains viable after the same cell refutes its first target', () => {
+  for (const side of ['upper', 'lower']) {
+    const sign = side === 'upper' ? 1 : -1;
+    const terms = [0.25, 0.75].map(weight => ({weight, lower: -1, upper: 1}));
+    const pick = () => residualTargets(side, 0.75 * sign, sign, terms).find(t => t.weight === 0.25);
+    assert.equal(pick().threshold, 0);
+    terms[0][side === 'upper' ? 'lower' : 'upper'] = 0.25 * sign;
+    const {threshold} = pick();
+    assert.ok(threshold * sign >= 0.25 && threshold * sign < 1);
+  }
+});
+
+test('a crowded near-binding queue gives the minimum early service and rotates with effort', () => {
+  const {g} = setup([[0, 0.001, 0.002], [-1, -1, -1]], [[1, 1, 1], [0.5, 1, 1]]);
+  const next = attempts => lowerTasks(g, 0.1, attempts, g.rows, {turn: 4})[0];
+  assert.equal(next({}).col, 0);
+  assert.ok(next({'1,0': 8}).col > 0);
+});
+
+test('a zero-weight P2 challenger enters upper support after tightening', () => {
+  const {g} = setup([[-1, -1]], [[0.5, 1]]);
+  g.solveFull();
+  assert.deepEqual(g.y, [1, 0]);
+  const task = challengerTask(g, 0, {});
+  assert.deepEqual([task.row, task.col, task.weight], [0, 1, 0]);
+  g.intersect(g.L, [[0.5, task.threshold]]);
+  g.solveFull();
+  assert.deepEqual(g.solve(g.U).p2, [0, 1]);
+  assert.deepEqual(g.y, [0, 1]);
+  assert.equal(g.certifiedUpper, 0);
+  assert.deepEqual(g.audit().anomalies, []);
+});
+
+test('closed binding terms leave regular turns for the viable mixed lower witness', () => {
+  const {g} = setup([[0, 0], [0.75, -1], [-1, 0.75], [-1, -1]],
+    [[0, 0], [0.75, -0.25], [-0.25, 0.75], [0.1, -1]]);
+  g.solveFull();
+  assert.deepEqual(g.x, [1, 0, 0, 0]);
+  assert.deepEqual([g.certifiedLower, g.certifiedUpper], [0, 0.25]);
+  for (const n of [0, 4, 100000]) {
+    const attempts = {'3,0': n};
+    const [alternative] = lowerTasks(g, 0.2, attempts, g.rows, {turn: 4});
+    assert.deepEqual([alternative.row, alternative.col, alternative.alternative], [3, 0, true]);
+    const tasks = lowerTasks(g, 0.2, attempts, g.rows, {turn: 5, lastAlternative: true});
+    assert.deepEqual(tasks.map(t => [t.row, t.col, t.weight]), [[2, 0, 0.5], [1, 1, 0.5]]);
+    assert.ok(tasks.every(t => Math.abs(t.threshold + 0.35) < 1e-12));
+  }
+  g.intersect([[0, 0], [0.75, -0.34], [-0.34, 0.75], [-1, -1]], g.U);
+  g.solveFull();
+  assert.ok(g.certifiedLower >= 0.2);
   assert.deepEqual(g.audit().anomalies, []);
 });

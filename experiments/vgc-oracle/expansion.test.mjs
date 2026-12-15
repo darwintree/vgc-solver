@@ -20,9 +20,9 @@ function temporaryStore(t) {
 
 // Both have 330 HP, native PP and fixed 50 damage. Quiet loses the
 // seventh speed check to Timid. The first six transitions are deterministic.
-function battle(faster = false) {
-  const mon = nature => ({species: 'Blissey', ability: 'Natural Cure', moves: ['Seismic Toss'], nature, level: 50});
-  const slow = [mon('Quiet')], fast = [mon('Timid')];
+function battle(faster = false, slowMoves = ['Seismic Toss']) {
+  const mon = (nature, moves) => ({species: 'Blissey', ability: 'Natural Cure', moves, nature, level: 50});
+  const slow = [mon('Quiet', slowMoves)], fast = [mon('Timid', ['Seismic Toss'])];
   return prepare(faster ? createChampionsModBattle(fast, slow) : createChampionsModBattle(slow, fast));
 }
 
@@ -151,7 +151,7 @@ test('blocked concrete targets widen 4, 8, 16, 32 across consecutive resumes', t
   }
 });
 
-for (const side of ['upper', 'lower']) test(`third decision requires a nontrivial ${side} witness and direct attempts`, t => {
+for (const side of ['upper', 'lower']) test(`third decision follows direct work on a witnessed ${side} state`, t => {
   const upper = side === 'upper';
   const p = battle(!upper), store = temporaryStore(t);
   const graph = new LedgerGraph(createState(p));
@@ -263,4 +263,200 @@ test('a sub-ulp path breaks a top-K tie by exact mass', t => {
   const edge = new ChanceLedger({parentStateKey: root.key, row: 0, col: 0, ...partition});
   assert.ok(edge.materializedMass > 0.5);
   assert.equal(edge.unresolvedMass, 0.5);
+});
+
+test('capped bootstrap and capped direct work unlock a still-trivial child at the next decision', t => {
+  const p = battle();
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const calls = [];
+  const session = (ctx, buf) => {
+    const game = createState(p, buf);
+    return {
+      read({focus}) {
+        calls.push([game.key, focus.kind]);
+        now++;
+        return {key: game.key, actions1: game.actions1, actions2: game.actions2, L: game.L, U: game.U,
+          focusSatisfied: false, stopReason: 'memory_limit', retainedBytes: 32, advanceSearchMs: 1};
+      },
+      close() {},
+    };
+  };
+  const {graph, campaign, report} = runRecursive(p, {budgetMs: 9, dwellMs: 3, maxDepth: 2}, session);
+  const [child] = graph.edges.get(graph.root.key).get('0,0').childKeys;
+  const [grandchild] = graph.edges.get(child).get('0,0').childKeys;
+  assert.equal(graph.states.get(child).certifiedUpper, 1);
+  const path = calls.filter(([key]) => key !== graph.root.key);
+  assert.deepEqual(path.slice(0, 3), [[child, 'root'], [child, 'pair'], [grandchild, 'root']]);
+  assert.equal(graph.attempts.get(child).direct.upper['0,0'], true);
+  assert.equal(report.bootstraps, 2);
+  assert.equal(report.reason, 'stalled');
+  assert.equal(report.capStops, calls.length);
+  assert.equal(report.funnel[2].pair.memoryLimited, 1);
+  assert.equal(report.funnel[1].root.memoryLimited, 1);
+  assert.equal(report.funnel[1].pair.memoryLimited, 2);
+  const record = campaign.get(graph.root.key).cells.get('0,0').records.get(child);
+  assert.equal(record.bootstrapped, true);
+  assert.equal(record.completedEpochs, record.nativeSearchMs);
+  assert.equal(record.consecutiveIneffective, record.completedEpochs);
+  assert.equal(record.requestedImprovement, 0);
+  assert.deepEqual(graph.root.audit().anomalies, []);
+});
+
+test('automatic previews stop before canonicalization at the raw limit and pins can opt in', t => {
+  const p = battle(), root = createState(p);
+  const outcomes = [300, 301].map(hp => ({stateBuf: successor(p, hp), prob: 0.5, terminal: null}));
+  const steps = t.mock.method(loadNativeCore(), 'stepBattleNative', () => ({outcomes, remainingMass: 0}));
+  assert.equal(stepPair(p, root, 0, 0, 1, [], 1), null);
+  assert.equal(stepPair(p, root, 0, 0, 1, [], 2).children.size, 1);
+  assert.equal(stepPair(p, root, 0, 0).children.size, 2);
+  unchangedAdvances(t);
+  const opts = {maxRawLeaves: 1, budgetMs: 3, maxDepth: 1, dwellMs: 1};
+  const {report, graph} = runRecursive(p, opts);
+  assert.equal(report.fanoutSkips, 1);
+  assert.equal(report.openings, 0);
+  assert.equal(report.funnel[0].pair.attempts, 3);
+  assert.equal(steps.mock.callCount(), 4);
+  assert.deepEqual(graph.root.audit().anomalies, []);
+  const pinned = runRecursive(p, {...opts, pairs: [[0, 0]], focusPairs: 0});
+  assert.equal(pinned.report.rootEdges[0].children, 2);
+  assert.equal(pinned.report.openings, 1);
+  const args = ['--mode=recursive', '--cases=a_r1'];
+  assert.equal(parseOptions(args).options.maxRawLeaves, 1024);
+  assert.equal(parseOptions([...args, '--max-raw-leaves=64']).options.maxRawLeaves, 64);
+  assert.throws(() => parseOptions([...args, '--max-raw-leaves=0']), /Invalid/);
+});
+
+test('resuming more used edges than the allowance opens a fresh automatic cell', t => {
+  const p = prepare(leftoversThreeHKO()), store = temporaryStore(t);
+  const root = createState(p), graph = new LedgerGraph(root);
+  for (const row of root.rows) decompose(graph, p, root, row, 1, 1);
+  graph.attempts.set(root.key, {lower: {}, upper: {'0,1': 20, '1,1': 20}});
+  store.save(graph);
+  unchangedAdvances(t);
+  const {report, graph: resumed} = runRecursive(p, {checkpoint: store.directory,
+    focusPairs: 1, budgetMs: 6, maxDepth: 1, dwellMs: 1, exploreShare: 0});
+  assert.equal(report.resumed, true);
+  assert.equal(report.openings, 1);
+  assert.equal(report.rootEdges.length, 3);
+  assert.ok(report.rootEdges.some(edge => edge.id.endsWith(',0')));
+  assert.deepEqual(resumed.root.audit().anomalies, []);
+  assert.deepEqual(store.load(p).root.U, resumed.root.U);
+});
+
+test('widening carries service history forward and an exhausted cap yields direct work', t => {
+  const p = battle();
+  const outcomes = [300, 301, 302, 303, 304, 305, 306, 307].map(hp =>
+    ({stateBuf: successor(p, hp), prob: 1 / 8, terminal: null}));
+  t.mock.method(loadNativeCore(), 'stepBattleNative', () => ({outcomes, remainingMass: 0}));
+  unchangedAdvances(t);
+  const {graph, campaign, report} = runRecursive(p, {
+    budgetMs: 5, dwellMs: 1, maxDepth: 1, maxOutcomes: 1, maxWidenOutcomes: 2, exploreShare: 0,
+  });
+  const edge = graph.edges.get(graph.root.key).get('0,0');
+  const service = campaign.get(graph.root.key).cells.get('0,0');
+  assert.equal(report.widenings, 1);
+  assert.equal(edge.childKeys.length, 2);
+  assert.deepEqual(edge.childKeys.map(k => service.records.get(k).lastSelectedEpoch).sort(), [1, 2]);
+  assert.equal(report.funnel[0].pair.attempts, 3);
+  assert.equal(report.funnel[1].root.attempts, 2);
+  assert.deepEqual(edge.bounds(graph.states), [-1, 1]);
+});
+
+test('a deadline reached during session setup leaves bootstrap and direct work pending', t => {
+  const p = battle();
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const {graph, campaign, report} = runRecursive(p, {budgetMs: 1}, () => {
+    now++;
+    return {close() {}};
+  });
+  const [key] = graph.edges.get(graph.root.key).get('0,0').childKeys;
+  const record = campaign.get(graph.root.key).cells.get('0,0').records.get(key);
+  assert.equal(report.reason, 'budget');
+  assert.equal(report.advances, 0);
+  assert.equal(record.completedEpochs, 0);
+  assert.equal(record.bootstrapped, false);
+  assert.deepEqual(graph.attempts.get(key).direct.upper, {});
+  assert.deepEqual(graph.root.audit().anomalies, []);
+});
+
+// Keep the native node limit and advance the clock only after real work.
+function countNativeAdvances(t) {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const core = loadNativeCore(), advance = core.advanceSessionNative;
+  t.mock.method(core, 'advanceSessionNative', (...args) => {
+    const result = advance(...args);
+    now++;
+    return result;
+  });
+}
+
+for (const mode of ['retryable probes', 'node caps']) {
+  test('a capped Tackle preview leaves Seismic Toss eligible with ' + mode, t => {
+    const p = battle(false, ['Tackle', 'Seismic Toss']);
+    if (mode === 'node caps') countNativeAdvances(t);
+    else unchangedAdvances(t);
+    const {graph, report, campaign} = runRecursive(p, {maxRawLeaves: 1, maxDepth: 2,
+      focusPairs: 1, maxNodes: 1, exploreShare: 0, budgetMs: 60, dwellMs: 1});
+    const [key] = graph.edges.get(graph.root.key).get('1,0').childKeys;
+    assert.ok(campaign.get(key).deferred.has('0,0'));
+    assert.equal(graph.attempts.get(key).direct.upper['1,0'], true);
+    assert.equal(graph.edges.get(key).get('1,0').materializedMass, 1);
+    assert.equal(report.deepest, 2);
+    assert.deepEqual(graph.root.audit().anomalies, []);
+  });
+}
+
+test('a node-limited bootstrap persists through v1 resume and unlocks a pair advance', t => {
+  const p = battle(), store = temporaryStore(t);
+  countNativeAdvances(t);
+  const options = {checkpoint: store.directory, maxNodes: 1, maxDepth: 1, exploreShare: 0, budgetMs: 1};
+  const first = runRecursive(p, options);
+  const [key] = first.graph.edges.get(first.graph.root.key).get('0,0').childKeys;
+  assert.equal(first.report.funnel[1].root.nodeLimited, 1);
+  assert.deepEqual(store.load(p).attempts.get(key).bootstrapped, {upper: true, lower: false});
+  const second = runRecursive(p, options);
+  assert.equal(second.report.resumed, true);
+  assert.equal(second.report.funnel[1].pair.nodeLimited, 1);
+  assert.equal(second.graph.attempts.get(key).upper['0,0'], 1);
+  const lower = runRecursive(p, {...options, side: 'lower', budgetMs: 2});
+  assert.equal(lower.report.funnel[1].root.nodeLimited, 1);
+  assert.deepEqual(store.load(p).attempts.get(key).bootstrapped, {upper: true, lower: true});
+});
+
+test('a deterministic root stops after exhausting unchanged native node caps', t => {
+  const p = battle();
+  countNativeAdvances(t);
+  const {report} = runRecursive(p, {maxDepth: 0, maxNodes: 1, budgetMs: 10});
+  assert.equal(report.reason, 'stalled');
+  assert.equal(report.funnel[0].pair.nodeLimited, 1);
+  assert.equal(report.advances, 1);
+  assert.deepEqual([report.certifiedLower, report.certifiedUpper], [-1, 1]);
+});
+
+test('lower turns count executed probes and descent through a selected alternative', t => {
+  const p = battle(false, ['Tackle', 'Seismic Toss']), store = temporaryStore(t);
+  const graph = new LedgerGraph(createState(p));
+  const edge = decompose(graph, p, graph.root, 1, 0, 1);
+  const child = graph.states.get(edge.childKeys[0]);
+  child.merge({...child, L: [[0], [-1]]});
+  decompose(graph, p, child, 1, 0, 1);
+  graph.attempts.set(child.key, {upper: {}, lower: {'0,0': 1, '1,0': 1},
+    direct: {upper: {}, lower: {'0,0': true, '1,0': true}}});
+  store.save(graph);
+  unchangedAdvances(t);
+  const {campaign, report} = runRecursive(p, {checkpoint: store.directory, side: 'lower',
+    targets: [0.2], supportRows: [1], maxRawLeaves: 1, maxDepth: 2, dwellMs: 10, budgetMs: 5});
+  const policy = campaign.get(child.key);
+  assert.ok(policy.deferred.has('0,0'));
+  assert.equal(report.funnel[1].pair.attempts, 3);
+  assert.equal(report.funnel[2].root.attempts, 1);
+  assert.equal(policy.cells.get('1,0').epoch, 1);
+  // Both the end-of-epoch ranking and the next visit considered descent.
+  assert.equal(report.lowerDiversificationCalls, 2);
+  assert.equal(report.alternativeProbes, 0);
+  assert.equal(policy.turn, 4);
+  assert.equal(policy.lastAlternative, true);
 });
