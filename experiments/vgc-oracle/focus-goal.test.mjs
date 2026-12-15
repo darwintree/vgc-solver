@@ -26,3 +26,26 @@ for (const [stage, kind] of [['upper', 'upperAtMost'], ['lower', 'lowerAtLeast']
     }
   });
 }
+
+for (const [stage, kind] of [['upper', 'upperAtMost'], ['lower', 'lowerAtLeast']]) {
+  test(kind + ' uses the verified ledger for root requests and native endpoints for refutations', () => {
+    const focus = {kind: 'root'}, upper = stage === 'upper';
+    const game = {certifiedLower: -0.5, certifiedUpper: 0.5, L: [[0]], U: [[0]]};
+    const width = {focus, focusTolerance: 0.04};
+    for (const threshold of [undefined, null, NaN, Infinity, -Infinity, 1.1, -1.1, 0.75, -0.75, upper ? 0.5 : -0.5]) {
+      assert.deepEqual(focusOptions({focus, stage, threshold}, game, 0.04), width);
+    }
+    assert.deepEqual(focusOptions({focus, stage: 'baseline', threshold: 0}, game, 0.04), width);
+    for (const target of [0, upper ? -0.5 : 0.5]) {
+      assert.deepEqual(focusOptions({focus, stage, threshold: target}, game), {focus, focusGoal: {kind, target}});
+    }
+    const goal = {kind, target: 0};
+    const snap = {focusSatisfied: false, stopReason: 'stalled',
+      lowerBound: upper ? Number.MIN_VALUE : -1, upperBound: upper ? 1 : -Number.MIN_VALUE};
+    assert.ok(isGoalRefutation(snap, goal, focus));
+    for (const patch of [{focusSatisfied: true}, {focusSatisfied: undefined}, {stopReason: 'time'},
+      {stopReason: 'memory_limit'}, {stopReason: 'max_nodes'}, upper ? {lowerBound: 0} : {upperBound: 0}]) {
+      assert.equal(isGoalRefutation({...snap, ...patch}, goal, focus), false);
+    }
+  });
+}

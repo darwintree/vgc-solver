@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -20,27 +20,49 @@ export function sha256(...buffers) {
   return hash.digest('hex');
 }
 
+// The same ABI and input bytes can describe different rules across builds.
+let compatibility;
+export function engineCompatibility() {
+  return compatibility ??= sha256(readFileSync(new URL('../../dist/native/vgc_core.node', import.meta.url)),
+    readFileSync(inspector));
+}
+
 export function prepare(source) {
   const p = source.ctxBuf ? source : prepareNativeBattle(source.battle ?? source);
   const stateBuf = p.stateBuf ?? encodePersistentState(p.ctx, p.state);
-  return {...p, stateBuf, ctxFingerprint: sha256(p.ctxBuf), fingerprint: sha256(p.ctxBuf, stateBuf)};
+  return {...p, stateBuf, compat: engineCompatibility(), ctxFingerprint: sha256(p.ctxBuf), fingerprint: sha256(p.ctxBuf, stateBuf)};
 }
 
 export function canonicalizeBatch(ctxBuf, states) {
   if (!states.length) return [];
   const dir = mkdtempSync(join(tmpdir(), 'vgc-canonical-'));
-  const ctx = join(dir, 'ctx');
-  const results = [];
+  const results = [], slots = [];
   try {
-    writeFileSync(ctx, ctxBuf);
-    for (let start = 0; start < states.length; start += 128) {
-      const files = states.slice(start, start + 128).map((buf, i) => {
-        const file = join(dir, String(i));
-        writeFileSync(file, buf);
-        return file;
+    writeFileSync(join(dir, 'ctx'), ctxBuf);
+    // Reuse the same open files between synchronous inspector batches.
+    // Leave room for spawn's pipes even under a small descriptor limit.
+    for (let i = 0; i < Math.min(512, states.length); i++) {
+      try {
+        slots.push({fd: openSync(join(dir, String(i)), 'wx'), length: 0});
+      } catch (err) {
+        if (err.code !== 'EMFILE' || slots.length < 16) throw err;
+        for (const slot of slots.splice(-8)) closeSync(slot.fd);
+        break;
+      }
+    }
+    for (let start = 0; start < states.length; start += slots.length) {
+      const files = states.slice(start, start + slots.length).map((buf, i) => {
+        const slot = slots[i];
+        if (writeSync(slot.fd, buf, 0, buf.length, 0) !== buf.length) throw new Error('Short inspector input write');
+        if (buf.length < slot.length) ftruncateSync(slot.fd, buf.length);
+        slot.length = buf.length;
+        return String(i);
       });
-      const lines = execFileSync(inspector, ['canonicalize', ctx, ...files],
-        {encoding: 'utf8', maxBuffer: 32 * 1024 ** 2}).trim().split('\n');
+      // Keep Ctrl-C on the CLI process. Finish this atomic batch before yielding.
+      const result = spawnSync(inspector, ['canonicalize', 'ctx', ...files],
+        {cwd: dir, detached: true, encoding: 'utf8', maxBuffer: 32 * 1024 ** 2});
+      if (result.error || result.status !== 0) throw result.error ?? new Error(result.stderr || 'Canonicalization failed');
+      const lines = result.stdout.trim().split('\n');
       if (lines.length !== files.length) throw new Error('Incomplete canonical batch');
       lines.forEach((line, i) => {
         const {index, canonicalHash, canonicalHex} = JSON.parse(line);
@@ -52,6 +74,7 @@ export function canonicalizeBatch(ctxBuf, states) {
     }
     return results;
   } finally {
+    for (const slot of slots) closeSync(slot.fd);
     rmSync(dir, {recursive: true, force: true});
   }
 }
@@ -72,6 +95,7 @@ export function openSession(ctxBuf, stateBuf, options = {}) {
       const matrix = flat => rootActions1.map((_, i) => flat.slice(i * n, i * n + n));
       return {actions1: actions(rootActions1), actions2: actions(rootActions2), rootActions1, rootActions2,
         L: matrix(result.payoffMatrixLower), U: matrix(result.payoffMatrixUpper),
+        lowerBound: result.lowerBound, upperBound: result.upperBound,
         x, y, stopReason, focusSatisfied, retainedBytes, advanceSearchMs};
     },
     close() {
@@ -79,6 +103,15 @@ export function openSession(ctxBuf, stateBuf, options = {}) {
       closed = true;
     },
   };
+}
+
+function aliveCounts(state) {
+  return state.sides.map(side => side.pokemon.filter(mon => mon.hp > 0).length);
+}
+
+// v8 previews written before the scheduling hint have only the stepping bytes.
+export function childAlive(ctx, child) {
+  return child.alive ??= aliveCounts(decodePersistentState(ctx, child.stateBuf));
 }
 
 export function createState(prepared, stateBuf = prepared.stateBuf, identity) {
@@ -93,6 +126,7 @@ export function createState(prepared, stateBuf = prepared.stateBuf, identity) {
     const game = new StateLedger({...canonical, ctxFingerprint: sha256(ctxBuf), fingerprint: sha256(ctxBuf, stateBuf),
       stateBuf, actions1: snap.actions1, actions2: snap.actions2,
       p1Labels: labels(snap.rootActions1, 0), p2Labels: labels(snap.rootActions2, 1)});
+    game.alive = aliveCounts(state);
     game.merge({...snap, key: game.key});
     return game;
   } finally {
@@ -125,7 +159,8 @@ export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity, ret
           !Buffer.isBuffer(stateBuf) || !stateBuf.length) throw new Error('Invalid native outcome payload');
       if (probability < minNormal) return {probability, unresolved: true};
       if (terminal !== null) return {probability, terminal};
-      if (depth < 8 && decodePersistentState(ctx, stateBuf).phase.kind === 'switch') {
+      const state = decodePersistentState(ctx, stateBuf);
+      if (depth < 8 && state.phase.kind === 'switch') {
         const left = legalActionsNative(ctxBuf, stateBuf, 0);
         const right = legalActionsNative(ctxBuf, stateBuf, 1);
         if (left.length === 1 && right.length === 1) {
@@ -133,7 +168,7 @@ export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity, ret
         }
       }
       const leaf = {probability, unresolved: true};
-      leaves.push({leaf, stateBuf});
+      leaves.push({leaf, stateBuf, alive: aliveCounts(state)});
       return leaf;
     });
     return {outcomes, remainingMass: result.remainingMass};
@@ -141,14 +176,22 @@ export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity, ret
   const partition = step(parent.stateBuf, Buffer.from(parent.actions1[row], 'hex'),
     Buffer.from(parent.actions2[col], 'hex'), 0);
   if (leaves.length > maxRawLeaves) return null;
-  const identities = canonicalizeBatch(ctxBuf, leaves.map(o => o.stateBuf));
+  // Byte-identical raw paths need just one inspector input. Distinct raw
+  // states still go through full native canonicalization before grouping.
+  const unique = new Map(), buffers = [];
+  for (const entry of leaves) {
+    const bytes = entry.stateBuf.toString('base64');
+    if (!unique.has(bytes)) unique.set(bytes, buffers.push(entry.stateBuf) - 1);
+    entry.index = unique.get(bytes);
+  }
+  const identities = canonicalizeBatch(ctxBuf, buffers);
   const groups = new Map(), byLeaf = new Map();
-  leaves.forEach(({leaf, stateBuf}, i) => {
-    const identity = identities[i];
+  leaves.forEach(({leaf, stateBuf, index, alive}) => {
+    const identity = identities[index];
     const key = stateKey(ctxFingerprint, identity.canonicalHex);
-    if (!groups.has(key)) groups.set(key, {key, stateBuf, identity, mass: 0n});
+    if (!groups.has(key)) groups.set(key, {key, stateBuf, identity, alive, mass: 0n});
     const group = groups.get(key);
-    if (Buffer.compare(stateBuf, group.stateBuf) < 0) group.stateBuf = stateBuf;
+    if (Buffer.compare(stateBuf, group.stateBuf) < 0) Object.assign(group, {stateBuf, alive});
     byLeaf.set(leaf, group);
   });
   visitMasses(partition, (leaf, mass) => {
@@ -163,13 +206,13 @@ export function stepPair(prepared, parent, row, col, maxOutcomes = Infinity, ret
     Number(retained.has(b.key)) - Number(retained.has(a.key)) ||
     (a.mass === b.mass ? (a.key < b.key ? -1 : 1) : a.mass > b.mass ? -1 : 1));
   const children = new Map();
-  for (const {key, stateBuf, identity} of ranked.slice(0, Math.max(maxOutcomes, retained.size))) {
-    children.set(key, {stateBuf: Buffer.from(stateBuf), identity});
+  for (const {key, stateBuf, identity, alive} of ranked.slice(0, Math.max(maxOutcomes, retained.size))) {
+    children.set(key, {stateBuf: Buffer.from(stateBuf), identity, alive});
   }
   for (const [leaf, {key}] of byLeaf) {
     if (!children.has(key)) continue;
     delete leaf.unresolved;
     leaf.childKey = key;
   }
-  return {partition, children};
+  return {partition, children, rawLeaves: leaves.length};
 }

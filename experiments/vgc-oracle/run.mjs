@@ -1,14 +1,17 @@
 import {writeFileSync} from 'node:fs';
+import {setImmediate} from 'node:timers/promises';
 import {parseArgs} from 'node:util';
 import {pathToFileURL} from 'node:url';
-import {milestones, recursiveDefaults, runRecursive} from './recursive.mjs';
+import {milestones, recursiveDefaults, recursiveSlices} from './recursive.mjs';
+import {units} from './mass.mjs';
 import {defaults, MiB, runCase} from './worker.mjs';
 
 const usage = `node experiments/vgc-oracle/run.mjs --cases id_rN[,id_rN...]
   --mode baseline|fresh-cell|col-batch|adaptive|recursive  --isolate-batches
   --threads N  --tolerance W  --max-nodes N  --batch-mib N  --enable-prior true|false
   --support-cols N  --support-rows N  --side upper|both  --lower-share 0.2
-  recursive: --side upper|lower  --import-w10 path  --checkpoint directory
+  recursive: --side lower|upper|both  --continuous  --save-every-s 60
+  --import-w10 path  --checkpoint directory
   --bootstrap-ms N  --dwell-ms N  (recursive defaults 2500, 5000 and --slice-ms 350)
   --max-depth N  --max-outcomes N  --max-widen-outcomes N  --max-raw-leaves N
   --upper-hints true|false  --lower-diversification true|false
@@ -23,10 +26,10 @@ export function parseOptions(args) {
   const fields = ['cases', 'mode', 'threads', 'tolerance', 'max-nodes', 'batch-mib', 'enable-prior',
     'support-cols', 'support-rows', 'side', 'import-w10', 'checkpoint', 'max-depth', 'max-outcomes', 'focus-pairs',
     'max-widen-outcomes', 'max-raw-leaves', 'upper-hints', 'lower-diversification', 'explore-share', 'challenger-cols',
-    'bootstrap-ms', 'dwell-ms', 'slice-ms', 'budget-ms', 'checkpoints', 'targets', 'lower-share', 'json'];
+    'bootstrap-ms', 'dwell-ms', 'save-every-s', 'slice-ms', 'budget-ms', 'checkpoints', 'targets', 'lower-share', 'json'];
   const {values} = parseArgs({args, options: {
     ...Object.fromEntries(fields.map(key => [key, {type: 'string'}])),
-    'isolate-batches': {type: 'boolean'}, help: {type: 'boolean'},
+    'isolate-batches': {type: 'boolean'}, continuous: {type: 'boolean'}, help: {type: 'boolean'},
   }});
   if (values.help) return {help: true};
   const cases = values.cases?.split(',');
@@ -34,7 +37,7 @@ export function parseOptions(args) {
   const options = {...defaults, isolateBatches: !!values['isolate-batches']};
   const invalid = flag => { throw new Error(`Invalid --${flag} ${values[flag]}`); };
   for (const [flag, allowed] of [['mode', ['baseline', 'fresh-cell', 'col-batch', 'adaptive', 'recursive']],
-    ['side', values.mode === 'recursive' ? ['upper', 'lower'] : ['upper', 'both']], ['enable-prior', ['true', 'false']]]) {
+    ['side', values.mode === 'recursive' ? ['upper', 'lower', 'both'] : ['upper', 'both']], ['enable-prior', ['true', 'false']]]) {
     if (values[flag] === undefined) continue;
     if (!allowed.includes(values[flag])) invalid(flag);
     if (flag === 'enable-prior') options.enablePrior = values[flag] === 'true';
@@ -46,6 +49,13 @@ export function parseOptions(args) {
     if (options.isolateBatches) invalid('isolate-batches');
     Object.assign(options, recursiveDefaults, {targets: milestones[options.side], importW10: values['import-w10'],
       checkpoint: values.checkpoint, supportRows: []});
+    options.continuous = !!values.continuous;
+    if (options.continuous && !values['budget-ms']) options.budgetMs = null;
+    if (options.side === 'both' && values.targets !== undefined) invalid('targets');
+    if (values['save-every-s'] !== undefined) {
+      options.saveEveryS = Number(values['save-every-s']);
+      if (!(options.saveEveryS > 0 && Number.isFinite(options.saveEveryS * 1000))) invalid('save-every-s');
+    }
     const indices = (text, flag) => text.split(',').map(v => {
       if (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v))) invalid(flag);
       return Number(v);
@@ -71,7 +81,7 @@ export function parseOptions(args) {
       options.focusPairs = options.pairs.length;
     }
   } else {
-    for (const key of ['import-w10', 'checkpoint', 'max-depth', 'max-outcomes', 'max-widen-outcomes', 'max-raw-leaves',
+    for (const key of ['continuous', 'save-every-s', 'import-w10', 'checkpoint', 'max-depth', 'max-outcomes', 'max-widen-outcomes', 'max-raw-leaves',
       'upper-hints', 'lower-diversification', 'explore-share', 'challenger-cols', 'focus-pairs', 'bootstrap-ms', 'dwell-ms']) {
       if (values[key] !== undefined) invalid(key);
     }
@@ -120,15 +130,42 @@ function printCheckpoint(c) {
   for (const message of c.anomalies) console.warn(message);
 }
 
+export function printProgress({elapsedMs, lower, upper, delta, states, edges, maxDepth, rss, anomalies}) {
+  // Scale the score exactly before rounding to thousandths of a percent.
+  const scale = 1n << 1074n;
+  const l = (Number(units(lower) * 100000n / scale) / 1000).toFixed(3);
+  const u = (Number((units(upper) * 100000n + scale - 1n) / scale) / 1000).toFixed(3);
+  console.log(`[${(elapsedMs / 1000).toFixed(1)}s] full=[${l}%, ${u}%] delta=${delta.toFixed(4)}pp` +
+    ` states=${states} edges=${edges} maxDepth=${maxDepth} rss=${Math.ceil(rss)}MiB anomalies=${anomalies}`);
+}
+
+async function runInterruptible(id, options) {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  try {
+    const search = recursiveSlices(id, {...options, signal: controller.signal, onProgress: printProgress});
+    for (;;) {
+      const step = search.next();
+      if (step.done) return step.value;
+      await setImmediate();
+    }
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+  }
+}
+
 async function main() {
   const {help, cases, options, json} = parseOptions(process.argv.slice(2));
   if (help) return console.log(usage);
   const results = [];
   for (const id of cases) {
-    console.log(`\n${id}  ${options.mode}  native  threads=${options.threads}  cap=${options.batchMiB} MiB  budget=${options.budgetMs}ms`);
+    console.log(`\n${id}  ${options.mode}  native  threads=${options.threads}  cap=${options.batchMiB} MiB  budget=${options.budgetMs == null ? 'continuous' : options.budgetMs + "ms"}`);
     if (options.mode === 'recursive') {
-      const {report} = runRecursive(id, options);
-      console.log(JSON.stringify(report));
+      const {report} = await runInterruptible(id, options);
+      console.log(`${report.reason} resumed=${report.resumed} prepare=${report.prepareMs.toFixed(1)}ms search=${report.nativeSearchMs.toFixed(1)}ms total=${report.totalMs.toFixed(1)}ms`);
       results.push({id, ...report});
       continue;
     }

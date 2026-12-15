@@ -319,20 +319,25 @@ export function campaignTasks(game, side, target, attempts, seeds = [], eligible
 }
 
 // Each partition has its own clock. A parent probe does not spend a turn.
-export function chooseChild(candidates, records, turn) {
+export function chooseChild(candidates, records, turn, priority) {
   let oldest, fresh, best, bestScore = -1;
+  const mass = candidate => priority?.get(candidate.key) ?? candidate.weight;
   for (const child of candidates) {
     const record = records.get(child.key);
     if (!oldest || record.lastSelectedEpoch < records.get(oldest.key).lastSelectedEpoch) oldest = child;
-    if (!record.bootstrapped && (!fresh || child.weight > fresh.weight)) fresh = child;
-    const score = Math.min(child.capacity, child.deficit) /
+    if (!record.bootstrapped && (!fresh || mass(child) > mass(fresh))) fresh = child;
+    const score = (priority?.has(child.key) ? mass(child) * (child.upper - child.lower) :
+      Math.min(child.capacity, child.deficit)) /
       (Math.sqrt(1 + record.completedEpochs) * (1 + record.consecutiveIneffective));
     if (score > bestScore) {
       best = child;
       bestScore = score;
     }
   }
-  return turn % 4 === 0 ? oldest : fresh ?? best;
+  if (turn % 4 === 0) return oldest;
+  // Alternate discovery with service of the highest-impact lower child.
+  if (priority?.size && turn % 2 === 0) return best;
+  return fresh ?? best;
 }
 
 // Both factors come from the upper LP. A degenerate solution can assign
@@ -386,14 +391,26 @@ export function lowerTasks(game, target, attempts, rows = game.rows, policy = {}
   const tasks = [];
   const seen = (i, j) => attempts[i + ',' + j] ?? 0;
   if (uncovered.length) {
+    // Coverage counts even tiny certified gains over -1. Give a nearly
+    // complete row room for repeated probes before exploring fresh rows.
+    const goal = Math.min(-0.98, target);
+    const strength = new Map();
+    for (const row of rows) {
+      const L = game.L[row];
+      const covered = L.filter(l => l > -1 + 1e-12).length;
+      const meanGain = L.reduce((sum, l) => sum + (l + 1), 0) / L.length;
+      const floorGain = Math.min(...L) + 1;
+      const headroom = Math.max(0, Math.min(...game.U[row]) - goal);
+      strength.set(row, (1 + covered) ** 2 * (1 + meanGain + floorGain + headroom / 2));
+    }
     for (const col of uncovered) {
       const bestUpper = Math.max(...rows.map(i => game.U[i][col]));
       if (bestUpper <= -1 + 1e-12) continue;
-      const threshold = Math.min(-0.98, target, bestUpper);
+      const threshold = Math.min(goal, bestUpper);
       for (const row of rows) {
         const u = game.U[row][col];
         if (u < threshold || u <= game.L[row][col]) continue;
-        const score = (1 + u - threshold) / (1 + seen(row, col));
+        const score = strength.get(row) * (1 + u - threshold) / (1 + seen(row, col));
         tasks.push({row, col, threshold, score, sweep: true});
       }
     }
@@ -465,4 +482,62 @@ function lowerAlternatives(game, rows, x, floors, floor, target, seen, complexit
     }
   }
   return tasks.sort((a, b) => b.score - a.score);
+}
+
+// Estimate reuse only across replies holding down the lower witness. Count
+// at most the strongest route per column, even if several rows transpose.
+// This score never replaces a path's probability in a residual or backup.
+export function lowerPriorities(game, rows, cells, states) {
+  const mix = verifyWeights(game.x, game.rows.length);
+  const floors = game.cols.map(j => mix.expectation(game.L.map(row => row[j]), false));
+  const floor = Math.min(...floors);
+  const binding = new Set(game.cols.filter(j => floors[j] <= floor + 1e-12));
+  const candidates = new Set(game.rows.filter(i => game.x[i] > 0));
+  const high = i => game.L[i].reduce((a, b) => a + b, 0);
+  const optimistic = i => Math.min(...game.U[i]);
+  // Include both robust pure rows and complementary coverage of weak replies.
+  for (const score of [optimistic, high, i => Math.max(...Array.from(binding, j => game.U[i][j]))]) {
+    for (const row of ranked(rows, score).slice(0, 3)) candidates.add(row);
+  }
+  const routes = new Map();
+  for (const edge of cells?.values() ?? []) {
+    const {row, col} = edge;
+    if (!binding.has(col) || !candidates.has(row) || game.L[row][col] >= game.U[row][col]) continue;
+    for (const [key, weight] of edge.weights()) {
+      const child = states.get(key);
+      if (child.certifiedLower >= child.certifiedUpper) continue;
+      if (!routes.has(key)) routes.set(key, new Map());
+      const columns = routes.get(key);
+      columns.set(col, Math.max(columns.get(col) ?? 0, weight));
+    }
+  }
+  const priority = new Map();
+  for (const [key, columns] of routes) {
+    const [a, b] = states.get(key).alive ?? [];
+    const easy = b <= 2 && a >= b ? 1.5 : 1;
+    const mass = [...columns.values()].reduce((sum, p) => sum + p, 0);
+    priority.set(key, mass * easy * ([...columns.values()].includes(1) ? 1.25 : 1));
+  }
+  return {binding, candidates, priority};
+}
+
+export function rankLowerTasks(tasks, cells, attempts, hints) {
+  const {candidates, binding, priority} = hints;
+  const visits = new Map();
+  for (const [id, count] of Object.entries(attempts)) {
+    const col = Number(id.split(',')[1]);
+    visits.set(col, (visits.get(col) ?? 0) + count);
+  }
+  return tasks.map(task => {
+    const id = task.row + ',' + task.col;
+    const edge = cells?.get(id);
+    let reuse = 0;
+    for (const key of edge?.childKeys ?? []) reuse = Math.max(reuse, priority.get(key) ?? 0);
+    // First sweep once across the columns, then let probed candidate cells
+    // open before a large tied matrix consumes a full Cartesian sweep.
+    const coverage = task.sweep ? 1 / (1 + (visits.get(task.col) ?? 0)) : 1;
+    const ready = task.sweep && attempts[id] && !edge ? 2 : 1;
+    const potential = candidates.has(task.row) && binding.has(task.col) ? 2 : 1;
+    return {...task, score: task.score * potential * ready * coverage * (1 + reuse)};
+  }).sort((a, b) => b.score - a.score);
 }

@@ -25,7 +25,7 @@ test('w10 binds the replay bytes and ordered labels and recomputes both endpoint
   const {p1Strategy, p2Strategy} = session.snapshot();
   session.close();
   const labels = a => a.map(s => s.action);
-  const data = {fingerprint: p.fingerprint, p1Labels: labels(p1Strategy), p2Labels: labels(p2Strategy),
+  const data = {compat: p.compat, fingerprint: p.fingerprint, p1Labels: labels(p1Strategy), p2Labels: labels(p2Strategy),
     L: [[0, -1], [-1, 0]], U: [[1, 0], [0, 1]], y: [0.5, 0.5], certifiedLower: 0, certifiedUpper: 0};
   const write = patch => writeFileSync(file, JSON.stringify({...data, ...patch}));
   write();
@@ -264,4 +264,35 @@ test('a contradictory ancestor rejects the entire refinement before publication'
   assert.equal(graph.edges.get(mid.key).get('0,0'), initial);
   assert.equal(graph.states.size, 2);
   assert.deepEqual([mid.L[0][0], mid.certifiedLower, root.certifiedUpper], [-1, -1, 0]);
+});
+
+test('hot saves reuse verified digests and cold leaf matrices reload on demand', t => {
+  const p = prepare(leftoversThreeHKO()), graph = new LedgerGraph(createState(p));
+  const edge = decompose(graph, p, graph.root, 0, 0, 1);
+  const dir = directory(t);
+  new CheckpointStore(dir, 1).save(graph);
+  const store = new CheckpointStore(dir, 1);
+  const loaded = store.load(p);
+  const reads = t.mock.method(store, 'readRecord');
+  store.save(loaded);
+  store.save(loaded);
+  assert.equal(reads.mock.callCount(), 0);
+  const leaf = loaded.states.get(edge.childKeys[0]);
+  assert.deepEqual(leaf.L, [[-1, -1], [-1, -1]]);
+  assert.equal(reads.mock.callCount(), 1);
+  leaf.merge({...leaf, L: [[0, 0], [-1, -1]]});
+  loaded.recompute(new Set([leaf.key]));
+  store.save(loaded);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.deepEqual(store.load(p).states.get(leaf.key).directL[0], [0, 0]);
+});
+
+test('resume requires matching engine bytes and replay fingerprint', t => {
+  const p = prepare(leftoversThreeHKO()), store = new CheckpointStore(directory(t));
+  store.save(new LedgerGraph(createState(p)));
+  const m = JSON.parse(readFileSync(store.manifest));
+  assert.equal(m.version, 8);
+  assert.equal(m.compat, p.compat);
+  writeFileSync(store.manifest, JSON.stringify({...m, compat: 'unrelated-build'}));
+  assert.throws(() => store.load(p), /compatibility/);
 });

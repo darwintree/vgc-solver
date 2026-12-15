@@ -89,7 +89,7 @@ test('top-K compares exact combined canonical mass before selecting original chi
   assert.equal(wider.terminalMass, edge.terminalMass);
 });
 
-test('v1 path checkpoint widens on resume, preserving original state, direct evidence and digest checks', t => {
+test('v8 path checkpoint widens on resume, preserving original state, direct evidence and digest checks', t => {
   const p = battle(), root = createState(p), store = temporaryStore(t);
   const a = successor(p, 300), b = successor(p, 301);
   const child = createState(p, b);
@@ -97,7 +97,7 @@ test('v1 path checkpoint widens on resume, preserving original state, direct evi
   root.merge({...root, U: [[0.95]]});
   const outcomes = [[b, 0.375], [a, 0.3125], [a, 0.3125]].map(([stateBuf, prob]) => ({stateBuf, prob, terminal: null}));
   t.mock.method(loadNativeCore(), 'stepBattleNative', () => ({outcomes, remainingMass: 0}));
-  // Construct the ea22784 wire format independently of the current writer.
+  // Construct a path-level wire record independently of the current writer.
   const record = data => {
     const bytes = JSON.stringify(data), digest = sha256(bytes);
     writeFileSync(join(store.directory, digest + '.json'), bytes);
@@ -109,7 +109,7 @@ test('v1 path checkpoint widens on resume, preserving original state, direct evi
   const old = record({parentStateKey: root.key, row: 0, col: 0, remainingMass: 0, outcomes: [
     {probability: 0.375, childKey: child.key}, ...Array(2).fill({probability: 0.3125, unresolved: true}),
   ]});
-  writeFileSync(store.manifest, JSON.stringify({version: 1, fingerprint: root.fingerprint,
+  writeFileSync(store.manifest, JSON.stringify({version: 8, compat: p.compat, fingerprint: root.fingerprint,
     root: root.key, states, edges: [old], attempts: []}));
   const graph = store.load(p), original = graph.states.get(child.key);
   const widened = decompose(graph, p, graph.root, 0, 0, 2);
@@ -216,7 +216,7 @@ test('recursive CLI and reserved challenger turns use zero-based columns and ext
   const args = ['--mode', 'recursive', '--cases', 'a_r1'];
   const {options} = parseOptions(args);
   assert.deepEqual(options.targets, [-0.02, -0.04, -0.10, -0.20, -0.30, -0.34, -0.40]);
-  assert.deepEqual([options.maxDepth, options.maxWidenOutcomes, options.exploreShare], [2, 32, 0.2]);
+  assert.deepEqual([options.maxDepth, options.maxWidenOutcomes, options.exploreShare], [4, Number.MAX_SAFE_INTEGER, 0.2]);
   const custom = parseOptions([...args, '--max-depth=3', '--max-widen-outcomes=16',
     '--explore-share=0.5', '--challenger-cols=1']).options;
   assert.deepEqual([custom.maxDepth, custom.maxWidenOutcomes, custom.exploreShare, custom.challengerCols],
@@ -322,7 +322,7 @@ test('automatic previews stop before canonicalization at the raw limit and pins 
   assert.equal(pinned.report.rootEdges[0].children, 2);
   assert.equal(pinned.report.openings, 1);
   const args = ['--mode=recursive', '--cases=a_r1'];
-  assert.equal(parseOptions(args).options.maxRawLeaves, 1024);
+  assert.equal(parseOptions(args).options.maxRawLeaves, 65536);
   assert.equal(parseOptions([...args, '--max-raw-leaves=64']).options.maxRawLeaves, 64);
   assert.throws(() => parseOptions([...args, '--max-raw-leaves=0']), /Invalid/);
 });
@@ -409,7 +409,7 @@ for (const mode of ['retryable probes', 'node caps']) {
   });
 }
 
-test('a node-limited bootstrap persists through v1 resume and unlocks a pair advance', t => {
+test('a node-limited bootstrap persists through v8 resume and unlocks a pair advance', t => {
   const p = battle(), store = temporaryStore(t);
   countNativeAdvances(t);
   const options = {checkpoint: store.directory, maxNodes: 1, maxDepth: 1, exploreShare: 0, budgetMs: 1};
@@ -459,4 +459,170 @@ test('lower turns count executed probes and descent through a selected alternati
   assert.equal(report.alternativeProbes, 0);
   assert.equal(policy.turn, 4);
   assert.equal(policy.lastAlternative, true);
+});
+
+test('continuous widening crosses 32 and reuses the canonical plan after a restart', t => {
+  const p = battle(), store = temporaryStore(t);
+  const outcomes = Array.from({length: 256}, (_, i) => ({
+    stateBuf: successor(p, 20 + i), prob: 1 / 256, terminal: null,
+  }));
+  const steps = t.mock.method(loadNativeCore(), 'stepBattleNative', () => ({outcomes, remainingMass: 0}));
+  unchangedAdvances(t);
+  const widths = [];
+  const replace = LedgerGraph.prototype.refineEdge;
+  t.mock.method(LedgerGraph.prototype, 'refineEdge', function(edge, additions) {
+    widths.push(edge.childKeys.length);
+    return replace.call(this, edge, additions);
+  });
+  const options = {checkpoint: store.directory, continuous: true, maxDepth: 1, dwellMs: 1, exploreShare: 0};
+  runRecursive(p, {...options, budgetMs: 3});
+  const {graph, report} = runRecursive(p, {...options, budgetMs: 8});
+  assert.equal(report.resumed, true);
+  assert.deepEqual(widths.slice(0, 4), [16, 32, 64, 128]);
+  assert.equal(steps.mock.callCount(), 1);
+  assert.deepEqual(graph.root.audit().anomalies, []);
+  assert.equal(graph.edges.get(graph.root.key).get('0,0').materializedMass, 0.5);
+});
+
+test('lower projections reuse known tails, favor KOs, then widen into heavy outcomes on resume', t => {
+  const team = Array.from({length: 3}, () =>
+    ({species: 'Blissey', ability: 'Natural Cure', moves: ['Seismic Toss'], level: 50}));
+  const p = prepare(createChampionsModBattle(team, team));
+  const graph = new LedgerGraph(createState(p)), store = temporaryStore(t);
+  // Native PP, 330 HP. Mock the step distribution and vary bench KOs and active HP.
+  function outcome(left, right, prob, hp = 280) {
+    const state = decodePersistentState(p.ctx, p.stateBuf);
+    state.sides[0].pokemon[0].hp = hp;
+    for (const [i, count] of [left, right].entries()) {
+      for (const mon of state.sides[i].pokemon.slice(count)) Object.assign(mon, {hp: 0, fainted: true});
+    }
+    return {prob, stateBuf: encodePersistentState(p.ctx, state), terminal: null};
+  }
+  const shared = outcome(1, 3, 1 / 64);
+  const outcomes = [outcome(3, 3, 24 / 64), outcome(1, 2, 16 / 64), outcome(2, 3, 8 / 64),
+    outcome(3, 2, 4 / 64), outcome(2, 2, 3 / 64), outcome(3, 1, 2 / 64), outcome(3, 2, 1 / 64, 230), shared];
+  let raw = {outcomes: [{...shared, prob: 1}], remainingMass: 0};
+  const steps = t.mock.method(loadNativeCore(), 'stepBattleNative', () => raw);
+  const [known] = decompose(graph, p, graph.root, 0, 0, 1).childKeys;
+  const {root} = graph;
+  root.merge({...root, L: root.rows.map(() => root.cols.map(j => j === 1 ? -1 : -0.9))});
+  store.save(graph);
+  raw = {outcomes, remainingMass: 5 / 64};
+  unchangedAdvances(t);
+  const options = {checkpoint: store.directory, side: 'lower', supportRows: [0], maxOutcomes: 2, maxDepth: 1};
+  const {graph: opened} = runRecursive(p, {...options, budgetMs: 2});
+  const first = opened.edges.get(root.key).get('0,1');
+  assert.ok(first.childKeys.includes(known));
+  assert.deepEqual(first.childKeys.map(k => opened.states.get(k).alive), [[3, 2], [2, 2], [1, 3]]);
+  assert.equal(first.unresolvedMass, 56 / 64);
+  const {graph: resumed} = runRecursive(p, {...options, budgetMs: 1});
+  const wider = resumed.edges.get(root.key).get('0,1');
+  assert.deepEqual(wider.childKeys.map(k => resumed.states.get(k).alive),
+    [[3, 3], [3, 2], [2, 2], [3, 1], [1, 3]]);
+  assert.equal(wider.unresolvedMass, 30 / 64);
+  const full = decompose(resumed, p, resumed.root, 0, 1, 8, 'lower');
+  assert.equal(full.unresolvedMass, 5 / 64);
+  assert.deepEqual(full.outcomes.map(o => o.probability), outcomes.map(o => o.prob));
+  assert.equal(steps.mock.callCount(), 2);
+  assert.deepEqual(resumed.root.audit().anomalies, []);
+});
+
+test('a known tail in another column costs zero new slots on attachment and refinement', t => {
+  const p = prepare(leftoversThreeHKO()), graph = new LedgerGraph(createState(p));
+  const buffers = [80, 81, 82, 83].map(hp => successor(p, hp));
+  let probabilities;
+  t.mock.method(loadNativeCore(), 'stepBattleNative', () => ({
+    remainingMass: 0, outcomes: probabilities.map(([i, prob]) => ({stateBuf: buffers[i], prob, terminal: null})),
+  }));
+  probabilities = [[2, 1]];
+  const [shared] = decompose(graph, p, graph.root, 0, 0, 1).childKeys;
+  probabilities = [[0, 0.5], [1, 0.25], [2, 0.125], [3, 0.125]];
+  const edge = decompose(graph, p, graph.root, 0, 1, 1);
+  assert.equal(edge.childKeys.length, 2);
+  assert.ok(edge.childKeys.includes(shared));
+  assert.equal(edge.materializedMass, 0.625);
+  probabilities = [[3, 1]];
+  const [extra] = decompose(graph, p, graph.root, 1, 0, 1).childKeys;
+  const wider = decompose(graph, p, graph.root, 0, 1, 2);
+  assert.ok(wider.childKeys.includes(extra));
+  assert.equal(wider.materializedMass, 1);
+  assert.equal(graph.states.size, 5);
+  assert.deepEqual(graph.root.audit().anomalies, []);
+});
+
+test('lower recursion reaches a fourth decision through partial cells and unchanged memory caps', t => {
+  const p = battle(true);
+  const core = loadNativeCore(), step = core.stepBattleNative;
+  t.mock.method(core, 'stepBattleNative', (...args) => {
+    const raw = step(...args);
+    return {remainingMass: 0.125, outcomes: raw.outcomes.map(o => ({...o, prob: o.prob * 0.875}))};
+  });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const {graph, report} = runRecursive(p, {side: 'lower', budgetMs: 30, continuous: true}, (_, buf) => {
+    const game = createState(p, buf);
+    return {
+      read() {
+        now++;
+        return {...game, focusSatisfied: false, stopReason: 'memory_limit', retainedBytes: 1, advanceSearchMs: 1};
+      },
+      close() {},
+    };
+  });
+  assert.equal(report.deepest, 4);
+  assert.equal(report.funnel[4].root.memoryLimited, 1);
+  assert.equal(report.partitions, 4);
+  assert.deepEqual([report.certifiedLower, report.certifiedUpper], [-1, 1]);
+  assert.deepEqual(graph.root.audit().anomalies, []);
+});
+
+for (const side of ['lower', 'upper', 'both']) test('continuous CLI uses directional slices for ' + side, t => {
+  const args = ['--mode=recursive', '--cases=a_r1', '--continuous', '--side=' + side,
+    '--threads=8', '--batch-mib=3584', '--save-every-s=0.002', '--max-depth=0'];
+  const {options} = parseOptions(args);
+  assert.equal(options.budgetMs, null);
+  const p = battle(), store = temporaryStore(t), controller = new AbortController();
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const progress = [], goals = [];
+  const {report} = runRecursive(p, {...options, checkpoint: store.directory,
+    signal: controller.signal, onProgress: event => progress.push(event)}, (_, buf, config) => {
+    assert.equal(config.threads, 8);
+    const game = createState(p, buf);
+    return {
+      read({focusGoal, maxBytes}) {
+        assert.equal(maxBytes, 3584 * 1024 ** 2);
+        goals.push(focusGoal.kind);
+        if (++now === 5) controller.abort();
+        return {...game, focusSatisfied: false, stopReason: 'time', retainedBytes: 1, advanceSearchMs: 1};
+      },
+      close() {},
+    };
+  });
+  assert.equal(report.reason, 'interrupted');
+  assert.deepEqual(progress.map(e => e.elapsedMs), [2, 4, 5]);
+  assert.ok(progress.every(e => e.anomalies === 0 && e.delta >= 0));
+  assert.deepEqual(goals, Array.from({length: 5}, (_, i) =>
+    side === 'lower' || (side === 'both' && i % 2 === 0) ? 'lowerAtLeast' : 'upperAtMost'));
+  const restored = store.load(p);
+  assert.equal(restored.attempts.get(restored.root.key).turn, 5);
+  assert.deepEqual(restored.root.audit().anomalies, []);
+});
+
+test('65536 raw paths retain their exact mass when they share a canonical identity', t => {
+  const p = battle(), root = createState(p);
+  const stateBuf = successor(p, 290);
+  const count = parseOptions(['--mode=recursive', '--cases=a_r1']).options.maxRawLeaves;
+  const outcomes = Array(count).fill({prob: 1 / count, stateBuf, terminal: null});
+  t.mock.method(loadNativeCore(), 'stepBattleNative', () => ({outcomes, remainingMass: 0}));
+  const {partition, children} = stepPair(p, root, 0, 0, 8, [], count);
+  assert.equal(children.size, 1);
+  const edge = new ChanceLedger({parentStateKey: root.key, row: 0, col: 0, ...partition});
+  assert.equal(edge.materializedMass, 1);
+  const [key] = edge.childKeys;
+  const child = {certifiedLower: -0.5, certifiedUpper: 1};
+  const states = new Map([[key, child]]);
+  assert.deepEqual(edge.bounds(states), [-0.5, 1]);
+  child.certifiedLower = 0.5;
+  assert.deepEqual(edge.bounds(states), [0.5, 1]);
 });

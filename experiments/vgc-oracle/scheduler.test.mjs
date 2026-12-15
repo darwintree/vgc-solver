@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {trivialPriorityKO} from '../../dist/src/cases.js';
 import {OneVsOneSolver} from '../../dist/src/solver.js';
 import {RootLedger} from './ledger.mjs';
-import {campaignTasks, challengerTask, chooseChild, lowerTasks, rankUpperRoot, residualTargets, Scheduler, uncoveredColumns} from './scheduler.mjs';
+import {ChanceLedger} from './chance-ledger.mjs';
+import {campaignTasks, lowerPriorities, rankLowerTasks, challengerTask, chooseChild, lowerTasks, rankUpperRoot, residualTargets, Scheduler, uncoveredColumns} from './scheduler.mjs';
 import {defaults, MiB, peakRssBytes, runCase} from './worker.mjs';
 import {parseOptions} from './run.mjs';
 
@@ -239,6 +240,22 @@ test('challengers follow the binding row, incumbent support, eligibility and pro
   assert.deepEqual([row, col], [1, 2]);
 });
 
+test('lower sweep finishes a nearly covered row despite fresh optimistic competitors', () => {
+  const row = n => Array.from({length: 80}, (_, j) => j < n ? -0.9998 : -1);
+  const L = [row(9), row(0), row(78), row(20)];
+  const U = L.map(r => r.map(() => 1));
+  U[2][78] = U[2][79] = 0.6;
+  const {g} = setup(L, U);
+  const attempts = {'2,78': 2, '2,79': 1};
+  const tasks = lowerTasks(g, -0.98, attempts);
+  assert.deepEqual(tasks.slice(0, 2).map(t => t.row), [2, 2]);
+  const ranked = rankLowerTasks(tasks, new Map(), attempts, lowerPriorities(g, g.rows));
+  assert.deepEqual(ranked.slice(0, 2).map(t => [t.row, t.col]), [[2, 79], [2, 78]]);
+  U[2][79] = -1;
+  g.intersect(L, U);
+  assert.equal(lowerTasks(g, -0.98, attempts).find(t => t.col === 79).row, 3);
+});
+
 test('lower sweep covers only missing replies, falls back on refutation, then lifts the LP floor', () => {
   const {g} = setup([[0.5, -1, -1], [0.5, -1, -1], [-1, 0, 0]], [[1, 1, 1], [1, 1, 1], [1, 1, 1]]);
   const rows = [0, 1];
@@ -384,4 +401,29 @@ test('closed binding terms leave regular turns for the viable mixed lower witnes
   g.solveFull();
   assert.ok(g.certifiedLower >= 0.2);
   assert.deepEqual(g.audit().anomalies, []);
+});
+
+test('lower service sums canonical probability across binding replies and prefers small endgames', () => {
+  const {g} = setup([[-1, -1, -1, 0]], [[1, 1, 1, 1]]);
+  const states = new Map(['shared', 'single', 'easy', 'other'].map(key => [key,
+    {certifiedLower: -1, certifiedUpper: 1, alive: key === 'easy' ? [3, 2] : [3, 3]}]));
+  const cells = new Map();
+  function attach(col, entries) {
+    cells.set('0,' + col, new ChanceLedger({parentStateKey: 'root', row: 0, col, remainingMass: 0,
+      outcomes: entries.map(([childKey, probability]) => ({childKey, probability}))}));
+  }
+  attach(0, [['single', 0.6], ['shared', 0.4]]);
+  attach(1, [['other', 0.6], ['shared', 0.4]]);
+  attach(2, [['easy', 0.5], ['other', 0.5]]);
+  attach(3, [['single', 1]]);
+  const hints = lowerPriorities(g, g.rows, cells, states);
+  assert.deepEqual([...hints.binding], [0, 1, 2]);
+  assert.equal(hints.priority.get('shared'), 0.8);
+  assert.equal(hints.priority.get('single'), 0.6);
+  assert.ok(hints.priority.get('easy') > hints.priority.get('single'));
+  const records = new Map(['single', 'shared'].map(key => [key, {completedEpochs: 0, consecutiveIneffective: 0}]));
+  const options = [...cells.get('0,0').weights()].map(([key, weight]) => ({key, weight, lower: -1, upper: 1}));
+  assert.equal(chooseChild(options, records, 1, hints.priority).key, 'shared');
+  const ranked = rankLowerTasks(lowerTasks(g, 0, {}), cells, {}, hints);
+  assert.equal(ranked[0].col, 1);
 });

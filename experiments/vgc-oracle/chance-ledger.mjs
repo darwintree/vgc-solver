@@ -106,6 +106,8 @@ function verifyPartition(before, after) {
 
 export class ChanceLedger {
   #weights = new Map();
+  #inputs;
+  #results;
 
   // The constructor owns and freezes the entire partition. Reject facades
   // and overrides before reading any fields or calling any edge methods.
@@ -141,7 +143,27 @@ export class ChanceLedger {
   get outcomes() { return this.partition.outcomes; }
   get remainingMass() { return this.partition.remainingMass; }
 
-  bounds(states) { return evaluate(this.partition, states); }
+  // A large projection may have thousands of deferred paths and only
+  // a few children. Reuse exact arithmetic only for identical endpoints.
+  #evaluate(states, side) {
+    const unchanged = this.#inputs && this.childKeys.every(key => {
+      const child = states?.get(key), saved = this.#inputs.get(key);
+      return child ? saved && saved.certifiedLower === child.certifiedLower &&
+        saved.certifiedUpper === child.certifiedUpper : !saved;
+    });
+    if (!unchanged) {
+      this.#inputs = new Map();
+      this.#results = new Map();
+      for (const key of this.childKeys) {
+        const child = states?.get(key);
+        if (child) this.#inputs.set(key, {certifiedLower: child.certifiedLower, certifiedUpper: child.certifiedUpper});
+      }
+    }
+    if (!this.#results.has(side)) this.#results.set(side, evaluate(this.partition, this.#inputs, side));
+    return this.#results.get(side);
+  }
+
+  bounds(states) { return [...this.#evaluate(states)]; }
 
   weightedContribution(states, side) {
     if (side !== 'upper' && side !== 'lower') throw new Error('Invalid side');
@@ -152,7 +174,7 @@ export class ChanceLedger {
   // Even the optimistic evaluation keeps all unknown paths adverse.
   attainableImprovement(states, side) {
     const current = this.weightedContribution(states, side);
-    const [lower, upper] = evaluate(this.partition, states, side);
+    const [lower, upper] = this.#evaluate(states, side);
     return side === 'upper' ? difference(current, upper, true) : difference(lower, current, true);
   }
 
@@ -169,6 +191,8 @@ export class ChanceLedger {
     this.verifyRefinement(next);
     return next;
   }
+
+  weights() { return this.#weights.entries(); }
 
   children(states) {
     return {bounds: this.bounds(states), weights: new Map(this.#weights)};

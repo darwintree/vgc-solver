@@ -74,6 +74,16 @@ test('nontrivial mid-turn replacements stay playable in native action order', ()
   assert.deepEqual(child.actions2, snap.actions2);
 });
 
+test('canonical batches preserve ordered identities across long and short switch inputs', () => {
+  const p = pivots(true), root = createState(p);
+  const [switching] = stepPair(p, root, 0, 0, 1).children.values();
+  const inputs = [switching.stateBuf, root.stateBuf].sort((a, b) => b.length - a.length);
+  assert.ok(inputs[0].length > inputs[1].length);
+  const [long, short] = canonicalizeBatch(p.ctxBuf, inputs);
+  const batch = canonicalizeBatch(p.ctxBuf, [...Array(1024).fill(inputs[0]), inputs[1], inputs[0]]);
+  assert.deepEqual(batch, [...Array(1024).fill(long), short, long]);
+});
+
 test('inspection rejects malformed switch, actor, move and target coordinates', t => {
   const dir = tmp(t), p = pivots(true), root = createState(p);
   const [{stateBuf}] = stepPair(p, root, 0, 0).children.values();
@@ -165,16 +175,18 @@ test('each pinned child bootstraps and dwells on one session while the upper wit
   });
   const saves = t.mock.method(CheckpointStore.prototype, 'save');
   const {graph, report} = runRecursive('2698386833_r3', {pairs, checkpoint, maxOutcomes: 1,
-    budgetMs: 12000, dwellMs: 3000, bootstrapMs: 25, sliceMs: 10, batchMiB: 32, maxNodes: 1000});
+    budgetMs: 12000, saveEveryS: 10, dwellMs: 3000, bootstrapMs: 25, sliceMs: 10, batchMiB: 32, maxNodes: 1000});
   assert.deepEqual([...graph.edges.get(graph.root.key).keys()], pairs.map(p => p.join(',')));
   assert.equal(report.deepest, 1);
   assert.equal(report.bootstraps, 4);
   assert.equal(report.childAdvances, 12);
   assert.equal(report.childSessions, 4);
   assert.equal(saves.mock.callCount(), 2);
-  const bootstrap = encodeAdvanceOptions({focus: {kind: 'root'}, maxSearchMs: 25,
-    maxNodes: 1000, maxBytes: 32 * 1024 ** 2});
   for (let i = 0; i < 12; i += 3) {
+    const edge = graph.edges.get(graph.root.key).get(pairs[i / 3].join(','));
+    const [{threshold}] = childTargets(edge, graph.states, 'upper', -0.02);
+    const bootstrap = encodeAdvanceOptions({focus: {kind: 'root'}, maxSearchMs: 25,
+      focusGoal: {kind: 'upperAtMost', target: threshold}, maxNodes: 1000, maxBytes: 32 * 1024 ** 2});
     const [first, second, third] = calls.mock.calls.slice(i, i + 3).map(c => c.arguments);
     assert.deepEqual(first[1], bootstrap);
     assert.equal(second[0], first[0]);
@@ -191,7 +203,7 @@ test('Turn 5 w10 lower coverage and concrete Turn 6 and 7 states resume in upper
   const dir = tmp(t), file = join(dir, 'w10.json'), id = '2700441321_r4';
   const replay = loadReplayCase(id), p = prepare(replay), root = createState(p);
   const {fingerprint, p1Labels, p2Labels, L, U, y, certifiedLower, certifiedUpper} = root;
-  writeFileSync(file, JSON.stringify({fingerprint, p1Labels, p2Labels, L, U, y, certifiedLower, certifiedUpper}));
+  writeFileSync(file, JSON.stringify({compat: p.compat, fingerprint, p1Labels, p2Labels, L, U, y, certifiedLower, certifiedUpper}));
   const args = ['--mode', 'recursive', '--cases', id, '--budget-ms', '700', '--batch-mib', '96',
     '--enable-prior', 'false', '--bootstrap-ms', '75', '--slice-ms', '10', '--dwell-ms', '140',
     '--threads', '1', '--max-depth', '2', '--max-outcomes', '1', '--focus-pairs', '1', '--checkpoint', dir];
@@ -404,8 +416,9 @@ test('two parents of a shared child keep distinct thresholds and effort as gains
   });
   const {campaign, graph: result, report} = runRecursive(p, {checkpoint: store.directory,
     targets: [0.5], maxDepth: 2, budgetMs: 3, dwellMs: 2, exploreShare: 0}, session);
-  assert.equal(goals[0], 0);
-  assert.ok(Math.abs(goals[1] + 1 / 3) < 1e-12);
+  assert.deepEqual(goals.slice(0, 2), [0, 0]);
+  assert.ok(Math.abs(goals[2] + 1 / 3) < 1e-12);
+  assert.equal(report.goals, 3);
   const records = parents.map(g => campaign.get(g.key).cells.get('0,0').records.get(shared.key));
   assert.deepEqual(records.map(r => [r.completedEpochs, r.nativeSearchMs, r.requestedImprovement]), [[1, 2, 0], [1, 1, 0.5]]);
   assert.equal(report.bootstraps, 1);
@@ -437,6 +450,24 @@ test('a resumed lower campaign splits real decisions between the jammed incumben
   const control = runRecursive(p, {...options, lowerDiversification: false}, session).report;
   assert.deepEqual(pairs, Array(8).fill([0, 0]));
   assert.deepEqual([control.lowerDiversificationCalls, control.lowerDiversificationMs], [0, 0]);
+});
+
+test('a lower sweep probes the missing reply directly before opening the strongest row', t => {
+  const p = pivots(), root = createState(p);
+  const events = [];
+  const session = scriptedSessions(t, p, (game, {focus}) => {
+    if (game.key !== root.key) return {};
+    events.push(['probe', focus.row, focus.col]);
+    game.L[1][0] = -0.99;
+    game.U[1][1] = 0.6;
+  });
+  const attach = LedgerGraph.prototype.attach;
+  t.mock.method(LedgerGraph.prototype, 'attach', function(edge, additions) {
+    events.push(['open', edge.row, edge.col]);
+    return attach.call(this, edge, additions);
+  });
+  runRecursive(p, {side: 'lower', maxDepth: 1, budgetMs: 3}, session);
+  assert.deepEqual(events, [['probe', 0, 0], ['probe', 1, 1], ['open', 1, 1]]);
 });
 
 test('the refutation funnel counts every sweep request and samples the first twenty', t => {
@@ -525,4 +556,143 @@ test('a refuted challenger reports the pre-advance zero witness weight', t => {
   const [sample] = report.refutationSamples;
   assert.deepEqual(sample.pair, [0, 1]);
   assert.equal(sample.weight, 0);
+});
+
+test('native state reads expose the published root interval on snapshots and advances', t => {
+  const p = prepare(trivialPriorityKO());
+  const s = openSession(p.ctxBuf, p.stateBuf);
+  t.after(() => s.close());
+  const interval = ({lowerBound, upperBound}) => [lowerBound, upperBound];
+  assert.deepEqual(interval(s.read()), [-1, 1]);
+  const snap = s.read({focusGoal: {kind: 'upperAtMost', target: 0}});
+  assert.deepEqual(interval(snap), [1, 1]);
+  assert.deepEqual(interval(s.read()), [1, 1]);
+  assert.equal(snap.stopReason, 'stalled');
+  assert.equal(snap.focusSatisfied, false);
+});
+
+function bootstrapGraph(t, side) {
+  const p = pivots(), graph = new LedgerGraph(createState(p)), {root} = graph;
+  const [{stateBuf, identity}] = stepPair(p, root, 0, 0, 1).children.values();
+  const child = createState(p, stateBuf, identity);
+  const upper = side === 'upper';
+  root.merge({...root, [upper ? 'U' : 'L']: [[upper ? 1 : -1, 1], [-1, -1]]});
+  const edge = new ChanceLedger({parentStateKey: root.key, row: 0, col: 0, remainingMass: 0,
+    outcomes: [{childKey: child.key, probability: 0.5}, {terminal: 0, probability: 0.5}]});
+  graph.attach(edge, new Map([[child.key, child]]));
+  const checkpoint = tmp(t);
+  new CheckpointStore(checkpoint).save(graph);
+  return {p, child, options: {checkpoint, side, targets: [upper ? 0.25 : -0.25], maxDepth: 1,
+    exploreShare: 0, supportRows: [0], budgetMs: 2, dwellMs: 2}};
+}
+
+for (const side of ['upper', 'lower']) {
+  const upper = side === 'upper';
+  const goal = {kind: upper ? 'upperAtMost' : 'lowerAtLeast', target: upper ? 0.5 : -0.5};
+  for (const refuted of [false, true]) {
+    test(side + ' bootstrap ' + (refuted ? 'refutation' : 'success') + ' leaves continuation to verified evidence', t => {
+      const {p, child, options} = bootstrapGraph(t, side);
+      const calls = [];
+      const session = scriptedSessions(t, p, (game, {focus, focusGoal, maxSearchMs}, n) => {
+        assert.equal(game.key, child.key);
+        calls.push(focus.kind);
+        if (n === 2) return {};
+        assert.deepEqual(focusGoal, goal);
+        assert.equal(maxSearchMs, 2);
+        // The native decision is stronger than the evidence reproducible from cells.
+        const v = refuted ? 0.625 : 0.5;
+        return {focusSatisfied: !refuted, stopReason: refuted ? 'stalled' : null,
+          lowerBound: upper ? (refuted ? v : -1) : (refuted ? -1 : -v),
+          upperBound: upper ? (refuted ? 1 : v) : (refuted ? -v : 1),
+          ...(upper ? {U: [[1, 0.75], [1, 0.75]], y: [0, 1]} : {L: [[-1, -1], [-0.75, -0.75]], x: [0, 1]})};
+      });
+      const {graph, report} = runRecursive(p, options, session);
+      assert.deepEqual(calls, ['root', 'pair']);
+      assert.equal(report.bootstraps, 1);
+      assert.equal(report.goals, 2);
+      assert.equal(report.reason, 'budget');
+      assert.equal(report.target, options.targets[0]);
+      assert.equal(upper ? report.certifiedUpper : report.certifiedLower, upper ? 0.375 : -0.375);
+      const bucket = report.funnel[1].root;
+      assert.equal(bucket[refuted ? 'refuted' : 'satisfied'], 1);
+      assert.equal(bucket.matrixChanged, 1);
+      assert.equal(bucket.requestedEndpointImproved, 1);
+      assert.equal(bucket.parentEndpointImproved, 1);
+      assert.equal(bucket.rootEndpointImproved, 1);
+      assert.equal(report.refutations, Number(refuted));
+      assert.deepEqual(report.refutationSamples, refuted ? [{
+        depth: 1, pair: null, threshold: goal.target, probability: 0.5, elapsedMs: 1,
+        before: [-1, 1], after: upper ? [-1, 0.75] : [-0.75, 1],
+      }] : []);
+      assert.deepEqual(graph.root.audit().anomalies, []);
+    });
+  }
+}
+
+for (const [stopReason, field, progress] of [['memory_limit', 'memoryLimited', true], ['max_nodes', 'nodeLimited', false]]) {
+  test('bootstrap ' + stopReason + ' retires the session and reopens within dwell only after progress', t => {
+    const {p, child, options} = bootstrapGraph(t, 'upper');
+    const events = [];
+    const scripted = scriptedSessions(t, p, (game, {focus, focusGoal}, n) => {
+      events.push([game.key === child.key ? 'child' : 'parent', focus.kind]);
+      if (n === 1) {
+        assert.deepEqual(focusGoal, {kind: 'upperAtMost', target: 0.5});
+        return {stopReason, ...(progress && {U: [[0.75, 1], [0.75, 1]]})};
+      }
+    });
+    const {report} = runRecursive(p, options, (...args) => {
+      events.push('open');
+      return {...scripted(...args), close() { events.push('close'); }};
+    });
+    assert.equal(report.funnel[1].root[field], 1);
+    assert.equal(report.capStops, 1);
+    assert.equal(report.bootstraps, 1);
+    assert.equal(report.childSessions, progress ? 2 : 1);
+    assert.deepEqual(events, ['open', ['child', 'root'], 'close', 'open', [progress ? 'child' : 'parent', 'pair'], 'close']);
+  });
+}
+
+test('one lower slice on a shared successor lifts both binding columns and survives resume', t => {
+  const p = pivots(), graph = new LedgerGraph(createState(p)), store = new CheckpointStore(tmp(t));
+  const {root} = graph;
+  const [shared, left, right] = [[0, 0], [0, 1], [1, 0]].map(([i, j]) => {
+    const [next] = stepPair(p, root, i, j, 1).children.values();
+    return createState(p, next.stateBuf, next.identity);
+  });
+  assert.equal(new Set([shared.key, left.key, right.key]).size, 3);
+  for (const [col, other] of [left, right].entries()) {
+    const edge = new ChanceLedger({parentStateKey: root.key, row: 0, col, remainingMass: 0,
+      outcomes: [{childKey: other.key, probability: 0.6}, {childKey: shared.key, probability: 0.4}]});
+    graph.attach(edge, new Map([shared, other].map(c => [c.key, c])));
+  }
+  store.save(graph);
+  const session = scriptedSessions(t, p, (child, {focusGoal}) => {
+    assert.equal(child.key, shared.key);
+    assert.equal(focusGoal.kind, 'lowerAtLeast');
+    return {L: child.L.map(row => row.map(() => 0))};
+  });
+  const {report} = runRecursive(p, {checkpoint: store.directory, side: 'lower', continuous: true,
+    maxDepth: 1, budgetMs: 1}, session);
+  assert.equal(report.childAdvances, 1);
+  assert.equal(report.certifiedLower, -0.6);
+  const resumed = store.load(p);
+  assert.deepEqual(resumed.root.L[0], [-0.6, -0.6]);
+  assert.equal(resumed.root.certifiedLower, report.certifiedLower);
+  assert.deepEqual(resumed.root.audit().anomalies, []);
+});
+
+test('continuous proof replaces a refuted milestone and advances beyond the last target', t => {
+  const p = pivots(), store = new CheckpointStore(tmp(t));
+  const goals = [];
+  const session = scriptedSessions(t, p, (game, {focusGoal}, n) => {
+    goals.push(focusGoal.target);
+    const l = n === 1 ? -0.75 : -0.25;
+    return {L: game.L.map(row => row.map(() => l)), U: game.U.map(row => row.map(() => 0.25))};
+  });
+  const {report} = runRecursive(p, {checkpoint: store.directory, side: 'lower', continuous: true,
+    targets: [-0.98, 0.8], maxDepth: 0, budgetMs: 3}, session);
+  assert.deepEqual(goals, [-0.98, -0.25, 0]);
+  assert.equal(report.certifiedLower, -0.25);
+  assert.equal(report.certifiedUpper, 0.25);
+  assert.equal(report.reason, 'budget');
 });

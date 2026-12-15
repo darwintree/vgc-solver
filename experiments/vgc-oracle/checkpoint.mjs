@@ -1,15 +1,18 @@
-import {existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
+import {serialize, deserialize} from 'node:v8';
+import {deflateRawSync, inflateRawSync} from 'node:zlib';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {ChanceLedger} from './chance-ledger.mjs';
-import {canonicalizeBatch, createState, prepare, sha256} from './native-state.mjs';
+import {canonicalizeBatch, createState, engineCompatibility, prepare, sha256} from './native-state.mjs';
 
-const version = 1;
+const version = 8;
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 
 export function importW10(w10Path, battleOrPrepared) {
   const prepared = prepare(battleOrPrepared);
   const data = read(w10Path);
+  if (data.compat !== prepared.compat) throw new Error('w10 engine compatibility mismatch');
   if (data.fingerprint !== prepared.fingerprint) throw new Error('w10 fingerprint mismatch');
   const root = createState(prepared);
   for (const side of ['p1Labels', 'p2Labels']) {
@@ -57,6 +60,9 @@ export class LedgerGraph {
     this.states = new Map([[root.key, root]]);
     this.edges = new Map();
     this.attempts = new Map();
+    this.plans = new Map();
+    this.planDigests = new Map();
+    this.widths = new Map();
   }
 
   // The entire restored graph is private until one bottom-up pass succeeds.
@@ -64,7 +70,7 @@ export class LedgerGraph {
     const graph = new LedgerGraph(root);
     graph.states = states;
     for (const edge of edges) graph.#publish(edge, {restoring: true});
-    graph.#propagate(new Set(states.keys()), states, graph.edges, game => game, witnesses);
+    graph.#propagate(new Set(witnesses.keys()), states, graph.edges, game => game, witnesses);
     return graph;
   }
 
@@ -143,9 +149,12 @@ export class LedgerGraph {
   }
 
   #propagate(dirty, states, edges, writable, witnesses) {
+    // A direct update can affect only this state and its incoming paths.
+    const affected = new Set(dirty);
+    for (const key of affected) for (const parent of this.#parents.get(key) ?? []) affected.add(parent);
     const done = new Set(), active = new Set(), updated = new Set();
     const visit = key => {
-      if (done.has(key)) return;
+      if (!affected.has(key) || done.has(key)) return;
       if (active.has(key)) throw new Error('Cyclic checkpoint dependency');
       active.add(key);
       let game;
@@ -178,7 +187,63 @@ function stateRecord(g) {
 }
 
 export class CheckpointStore {
-  constructor(directory) {
+  #saved = new Set();
+  #generation;
+  #edges = new WeakMap();
+  #cold = new WeakMap();
+
+  // Leaf matrices have no derived intersections. Keep the verified endpoints
+  // resident for chance backup and fault the matrices back in only on use.
+  #pageOut(game, id) {
+    if (this.#cold.has(game)) return;
+    this.#cold.set(game, id);
+    const fields = ['directL', 'directU', 'L', 'U'];
+    const restore = () => {
+      const {L, U} = JSON.parse(this.readRecord(id));
+      const values = [L, U, L.map(row => [...row]), U.map(row => [...row])];
+      fields.forEach((field, i) => Object.defineProperty(game, field, {
+        configurable: true, enumerable: true, writable: true, value: values[i],
+      }));
+      this.#cold.delete(game);
+    };
+    for (const field of fields) Object.defineProperty(game, field, {
+      configurable: true, enumerable: true,
+      get() { restore(); return game[field]; },
+      set(value) { restore(); game[field] = value; },
+    });
+  }
+
+  #stamp() {
+    return statSync(this.manifest, {bigint: true, throwIfNoEntry: false})?.ctimeNs;
+  }
+
+  #publish(path, bytes) {
+    const tmp = join(this.directory, randomUUID() + '.tmp');
+    writeFileSync(tmp, bytes, {flag: 'wx', flush: true});
+    renameSync(tmp, path);
+  }
+
+  // Full canonical previews are much larger than the live projection.
+  // Spill them separately. The manifest commits their content addresses.
+  savePlan(key, plan) {
+    mkdirSync(this.directory, {recursive: true});
+    const bytes = deflateRawSync(serialize({key, plan}), {level: 1});
+    const digest = sha256(bytes);
+    this.#publish(join(this.directory, digest + '.plan'), bytes);
+    return digest;
+  }
+
+  loadPlan(key, digest) {
+    if (!/^[a-f\d]{64}$/.test(digest)) throw new Error('Invalid plan digest');
+    const bytes = readFileSync(join(this.directory, digest + '.plan'));
+    if (sha256(bytes) !== digest) throw new Error('Plan digest mismatch');
+    const saved = deserialize(inflateRawSync(bytes));
+    if (saved.key !== key) throw new Error('Mismatched checkpoint plan');
+    return saved.plan;
+  }
+
+  constructor(directory, pageAfter = 256) {
+    this.pageAfter = pageAfter;
     this.directory = directory;
     this.manifest = join(directory, 'manifest.json');
   }
@@ -194,49 +259,85 @@ export class CheckpointStore {
 
   save(graph) {
     mkdirSync(this.directory, {recursive: true});
-    const publish = (path, bytes) => {
-      const tmp = join(this.directory, randomUUID() + '.tmp');
-      writeFileSync(tmp, bytes, {flag: 'wx', flush: true});
-      renameSync(tmp, path);
-    };
+    // Only trust records verified in the current published generation.
+    // Rewinding/replacing the manifest makes any other files untrusted orphans.
+    if (this.#generation !== this.#stamp()) this.#saved.clear();
     const record = value => {
+      const cached = this.#edges.get(value);
+      if (cached && this.#saved.has(cached)) return cached;
       const bytes = JSON.stringify(value);
       const id = sha256(bytes);
-      const path = join(this.directory, id + '.json');
-      if (existsSync(path)) this.readRecord(id);
-      else publish(path, bytes);
+      if (!this.#saved.has(id)) {
+        const path = join(this.directory, id + '.json');
+        if (existsSync(path)) this.readRecord(id);
+        else this.#publish(path, bytes);
+      }
+      if (value instanceof ChanceLedger) this.#edges.set(value, id);
       return id;
     };
-    const states = Array.from(graph.states.values(), g => record(stateRecord(g)));
+    for (const [key, plan] of graph.plans) {
+      if (!graph.planDigests.has(key)) graph.planDigests.set(key, this.savePlan(key, plan));
+    }
+    const states = Array.from(graph.states.values(), game => {
+      const cold = this.#cold.get(game);
+      if (cold && this.#saved.has(cold)) return cold;
+      const id = record(stateRecord(game));
+      if (graph.states.size > this.pageAfter && game !== graph.root && !graph.edges.has(game.key)) {
+        this.#pageOut(game, id);
+      }
+      return id;
+    });
     const edges = Array.from(graph.edges.values()).flatMap(cells => Array.from(cells.values(), record));
-    publish(this.manifest, JSON.stringify({version, fingerprint: graph.root.fingerprint, states, edges,
+    this.#publish(this.manifest, JSON.stringify({version, compat: engineCompatibility(),
+      fingerprint: graph.root.fingerprint, states, edges, plans: [...graph.planDigests], widths: [...graph.widths],
       root: graph.root.key, attempts: [...graph.attempts]}));
+    this.#saved = new Set([...states, ...edges]);
+    this.#generation = this.#stamp();
   }
 
   load(battleOrPrepared) {
     const p = prepare(battleOrPrepared);
     const manifest = read(this.manifest);
-    if (manifest.version !== version || manifest.fingerprint !== p.fingerprint) {
-      throw new Error('Checkpoint version or fingerprint mismatch');
+    if (manifest.version !== version || manifest.compat !== p.compat || manifest.fingerprint !== p.fingerprint) {
+      throw new Error('Checkpoint version, engine compatibility or fingerprint mismatch');
     }
     const record = id => JSON.parse(this.readRecord(id));
-    const records = manifest.states.map(record);
-    const buffers = records.map(r => Buffer.from(r.state, 'base64'));
-    const identities = canonicalizeBatch(p.ctxBuf, buffers);
-    const states = new Map(), witnesses = new Map();
-    records.forEach((r, i) => {
-      const game = createState(p, buffers[i], identities[i]);
-      if (states.has(game.key) || game.canonicalHash !== r.canonicalHash) throw new Error('Invalid checkpoint identity');
-      const {x, y, ...direct} = r;
-      game.merge(direct);
-      witnesses.set(game.key, {x, y});
-      states.set(game.key, game);
+    const edges = manifest.edges.map(id => {
+      const edge = new ChanceLedger(record(id));
+      this.#edges.set(edge, id);
+      return edge;
     });
+    const parents = new Set(edges.map(edge => edge.parentStateKey));
+    const states = new Map(), witnesses = new Map();
+    for (let offset = 0; offset < manifest.states.length; offset += 512) {
+      const ids = manifest.states.slice(offset, offset + 512);
+      const records = ids.map(record);
+      const buffers = records.map(r => Buffer.from(r.state, 'base64'));
+      const identities = canonicalizeBatch(p.ctxBuf, buffers);
+      records.forEach((r, i) => {
+        const game = createState(p, buffers[i], identities[i]);
+        if (states.has(game.key) || game.canonicalHash !== r.canonicalHash) throw new Error('Invalid checkpoint identity');
+        const {x, y, ...direct} = r;
+        game.merge(direct);
+        if (parents.has(game.key)) witnesses.set(game.key, {x, y});
+        else {
+          game.verify({x, y}, true);
+          game.solveFull();
+          if (manifest.states.length > this.pageAfter && game.key !== manifest.root &&
+              sha256(JSON.stringify(stateRecord(game))) === ids[i]) this.#pageOut(game, ids[i]);
+        }
+        states.set(game.key, game);
+      });
+    }
     const root = states.get(manifest.root);
     if (root?.fingerprint !== p.fingerprint) throw new Error('Checkpoint root mismatch');
-    const edges = manifest.edges.map(id => new ChanceLedger(record(id)));
     const graph = LedgerGraph.restore(root, states, edges, witnesses);
     graph.attempts = new Map(manifest.attempts);
+    graph.planDigests = new Map(manifest.plans);
+    graph.widths = new Map(manifest.widths);
+    graph.store = this;
+    this.#saved = new Set([...manifest.states, ...manifest.edges]);
+    this.#generation = this.#stamp();
     return graph;
   }
 }
