@@ -8,6 +8,7 @@ pub mod frontier;
 pub mod matrix;
 pub mod memory_budget;
 pub mod memory_report;
+pub mod persistent;
 pub mod pp_domain;
 mod prior;
 pub mod protect;

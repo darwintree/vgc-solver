@@ -1,0 +1,624 @@
+//! Sparse matrix revisions. A revision records its full strategy dimensions
+//! and only opened groups. New batches prepend immutable links. Old proofs
+//! retain their original list heads, aliases, and witness weights.
+use super::{
+    codec::*,
+    store::{Store, BATCH, LEGACY_CURSOR, MODEL},
+    *,
+};
+use rustc_hash::FxHashMap;
+
+/// Adapter-owned immutable factorization. Coordinates outside the exact
+/// equivalence rectangle keep their independent, initially unknown values.
+pub struct Chance {
+    pub rows: Vec<usize>,
+    pub cols: Vec<usize>,
+    pub total: u64,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellInfo {
+    pub id: CellId,
+    pub materialized: u64,
+    pub total: u64,
+    pub mass: Score,
+    /// Encoded cursor size, independent of whether the cache holds it.
+    pub cursor_bytes: u32,
+}
+
+// Aliases need not generate the same enumeration order. Only the pair
+// that opened a group can safely resume an already credited prefix.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CursorSource {
+    Opening { key: u32, bytes: u32, checksum: u32 },
+    // Old models sorted their aliases without retaining the original pair.
+    // Honor their immutable ordering when widening a pre-existing group.
+    Legacy(RecordRef),
+}
+
+impl CursorSource {
+    fn encode(self, e: &mut Encoder) {
+        match self {
+            Self::Opening {
+                key,
+                bytes,
+                checksum,
+            } => {
+                // One-based row-major key. A legacy facts reference always
+                // starts with segment zero. The legal area fits in u32.
+                e.u32(key + 1);
+                e.u32(bytes);
+                e.u32(checksum);
+            }
+            Self::Legacy(r) => e.reference(r),
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self> {
+        let code = d.u32()?;
+        Ok(if code == 0 {
+            Self::Legacy(RecordRef {
+                segment: 0,
+                offset: d.u64()?,
+                len: d.u32()?,
+            })
+        } else {
+            Self::Opening {
+                key: code - 1,
+                bytes: d.u32()?,
+                checksum: d.u32()?,
+            }
+        })
+    }
+}
+
+struct Group {
+    id: CellId,
+    coordinates: Vec<u32>,
+    cursor: CursorSource,
+    total: u64,
+    done: u64,
+    mass: Score,
+    head: RecordRef,
+}
+
+impl Group {
+    fn encode(&self, e: &mut Encoder) -> Result<()> {
+        e.u64(self.id.0);
+        self.cursor.encode(e);
+        e.u64(self.total);
+        e.u64(self.done);
+        e.u64(self.mass.ticks());
+        e.reference(self.head);
+        e.count(self.coordinates.len())?;
+        for &k in &self.coordinates {
+            e.u32(k);
+        }
+
+        Ok(())
+    }
+    fn decode(d: &mut Decoder<'_>, area: u64) -> Result<Self> {
+        let id = CellId(d.u64()?);
+        let cursor = CursorSource::decode(d)?;
+        let total = d.u64()?;
+        let done = d.u64()?;
+        let mass = d.score()?;
+        let head = d.reference()?;
+        let n = d.count(4)?;
+        if n == 0 || done > total || id.0 == 0 {
+            return Err(Error::Corrupt("cell revision"));
+        }
+        let mut coordinates = Vec::with_capacity(n);
+        for _ in 0..n {
+            let k = d.u32()?;
+            if k as u64 >= area {
+                return Err(Error::Corrupt("overlapping cell"));
+            }
+            coordinates.push(k);
+        }
+        if let CursorSource::Opening { key, .. } = cursor {
+            if !coordinates.contains(&key) {
+                return Err(Error::Corrupt("cursor opening coordinate"));
+            }
+        }
+        Ok(Self {
+            id,
+            cursor,
+            total,
+            done,
+            mass,
+            head,
+            coordinates,
+        })
+    }
+
+    fn cursor_data(
+        &self,
+        store: &mut Store,
+        game: &impl Game,
+        region: &Region,
+        cols: usize,
+    ) -> Result<Box<[u8]>> {
+        if let Some(data) = store.take_cursor(self.id) {
+            return Ok(data);
+        }
+        let (key, bytes, checksum) = match self.cursor {
+            CursorSource::Opening {
+                key,
+                bytes,
+                checksum,
+            } => (key as usize, bytes, checksum),
+            CursorSource::Legacy(r) => return store.payload(LEGACY_CURSOR, r),
+        };
+        let chance = game.open_cell(region, key / cols, key % cols)?;
+        if chance.total != self.total {
+            return Err(Error::Invalid("rebuilt cursor outcome count"));
+        }
+        if chance.data.len() != bytes as usize || crc(&chance.data) != checksum {
+            return Err(Error::Invalid("rebuilt cursor contents"));
+        }
+        Ok(chance.data.into_boxed_slice())
+    }
+
+    fn scan(
+        &self,
+        store: &mut Store,
+        mut child: impl FnMut(&mut Store, NodeId, Score) -> Result<Interval>,
+    ) -> Result<Interval> {
+        let mut head = self.head;
+        let mut end = self.done;
+        let mut gains = arithmetic::CellGains::default();
+        while head.len != 0 {
+            let data = store.payload(BATCH, head)?;
+            let mut d = Decoder(&data);
+            let id = d.u64()?;
+            let prev = d.reference()?;
+            let start = d.u64()?;
+            let n = d.count(16)?;
+            if id != self.id.0
+                || n == 0
+                || start.checked_add(n as u64) != Some(end)
+                || (prev.len != 0 && prev.offset >= head.offset)
+            {
+                return Err(Error::Corrupt("batch chain"));
+            }
+            for _ in 0..n {
+                let p = d.score()?;
+                gains.add(p, child(store, NodeId(d.u64()?), p)?)?;
+            }
+            d.end()?;
+            head = prev;
+            end = start;
+        }
+        if end != 0 || gains.mass != self.mass.ticks() {
+            return Err(Error::Corrupt("batch coverage"));
+        }
+        gains.bounds()
+    }
+    fn info(&self) -> CellInfo {
+        CellInfo {
+            id: self.id,
+            materialized: self.done,
+            total: self.total,
+            mass: self.mass,
+            cursor_bytes: match self.cursor {
+                CursorSource::Opening { bytes, .. } => bytes,
+                CursorSource::Legacy(r) => r.len,
+            },
+        }
+    }
+}
+
+pub(super) struct Selection<'a> {
+    pub keys: &'a [u32],
+    pub bounds: Interval,
+    pub more: bool,
+    pub best: Option<NodeSummary>,
+    pub overdue: Option<NodeSummary>,
+    pub blocked: bool,
+    pub multiple: bool,
+}
+
+pub(super) struct Revision {
+    owner: NodeId,
+    rows: Vec<u64>,
+    cols: Vec<u64>,
+    groups: Vec<Group>,
+    indices: FxHashMap<u32, usize>,
+}
+
+fn coordinate(rows: usize, cols: usize, r: usize, c: usize) -> Result<u32> {
+    if r >= rows || c >= cols {
+        return Err(Error::Invalid("cell coordinate"));
+    }
+    Ok((r * cols + c) as u32)
+}
+
+impl Revision {
+    pub fn initialize(store: &mut Store, id: NodeId, rows: usize, cols: usize) -> Result<()> {
+        if rows == 0
+            || cols == 0
+            || rows.checked_mul(cols).is_none_or(|n| n > u32::MAX as usize)
+            || rows + cols > MAX_RECORD / 8
+        {
+            return Err(Error::Invalid("matrix dimensions"));
+        }
+        let rev = Self {
+            owner: id,
+            rows: vec![1; rows],
+            cols: vec![1; cols],
+            groups: vec![],
+            indices: FxHashMap::default(),
+        };
+        rev.save(store)?;
+        if !store.directed {
+            store.enqueue(id)?;
+        }
+        Ok(())
+    }
+
+    pub fn load(store: &mut Store, node: NodeSummary) -> Result<Self> {
+        // Working root revisions are single-group deltas. Keep only the
+        // newest image of each touched group, even for very long cursors.
+        let mut head = node.model;
+        let mut changes = FxHashMap::default();
+        let mut rev = loop {
+            let data = store.payload(MODEL, head)?;
+            let mut d = Decoder(&data);
+            if d.u32()? != 3 {
+                break Self::decode(node, &data)?;
+            }
+            if node.id != PersistentGraph::ROOT || d.u64()? != node.id.0 {
+                return Err(Error::Corrupt("root delta owner"));
+            }
+            let prev = d.reference()?;
+            if prev.offset >= head.offset {
+                return Err(Error::Corrupt("root delta chain"));
+            }
+            let idx = d.u32()? as usize;
+            let group = Group::decode(&mut d, u64::from(node.n_rows) * u64::from(node.n_cols))?;
+            d.end()?;
+            changes.entry(idx).or_insert(group);
+            head = prev;
+        };
+        for (i, g) in rev.groups.iter_mut().enumerate() {
+            if let Some(latest) = changes.remove(&i) {
+                if g.id != latest.id
+                    || g.coordinates != latest.coordinates
+                    || g.cursor != latest.cursor
+                    || g.total != latest.total
+                    || g.done > latest.done
+                {
+                    return Err(Error::Corrupt("root group binding"));
+                }
+                *g = latest;
+            }
+        }
+        while let Some(g) = changes.remove(&rev.groups.len()) {
+            rev.push(g)?;
+        }
+        if !changes.is_empty() {
+            return Err(Error::Corrupt("root group index"));
+        }
+        Ok(rev)
+    }
+
+    pub fn decode(node: NodeSummary, data: &[u8]) -> Result<Self> {
+        let mut d = Decoder(data);
+        if d.u32()? != 2 || d.u64()? != node.id.0 {
+            return Err(Error::Corrupt("sparse model binding"));
+        }
+        let mut axis = |width: u32| -> Result<Vec<u64>> {
+            let n = d.count(8)?;
+            if n == 0 || n != width as usize {
+                return Err(Error::Corrupt("witness dimensions"));
+            }
+            (0..n).map(|_| d.u64()).collect()
+        };
+        let rows = axis(node.n_rows)?;
+        let cols = axis(node.n_cols)?;
+        let mut rev = Self {
+            owner: node.id,
+            rows,
+            cols,
+            groups: Vec::new(),
+            indices: FxHashMap::default(),
+        };
+        for _ in 0..d.count(68)? {
+            let group = Group::decode(&mut d, u64::from(node.n_rows) * u64::from(node.n_cols))?;
+            rev.push(group)?;
+        }
+        d.end()?;
+        Ok(rev)
+    }
+
+    fn push(&mut self, g: Group) -> Result<()> {
+        for &k in &g.coordinates {
+            if self.indices.insert(k, self.groups.len()).is_some() {
+                return Err(Error::Corrupt("overlapping cell"));
+            }
+        }
+        self.groups.push(g);
+        Ok(())
+    }
+
+    // Only full, self-contained MODEL records are used as proof witnesses.
+    // Deltas share the same WAL fence as their batch and links.
+    fn save_delta(&self, store: &mut Store, i: usize) -> Result<()> {
+        let mut node = store.summary(self.owner)?;
+        let mut e = Encoder::default();
+        e.u32(3);
+        e.u64(self.owner.0);
+        e.reference(node.model);
+        e.count(i)?;
+        self.groups[i].encode(&mut e)?;
+        node.model = store.append(MODEL, &e.0)?;
+        store.save(node)
+    }
+
+    pub fn save(&self, store: &mut Store) -> Result<()> {
+        let mut e = Encoder::default();
+        e.u32(2);
+        e.u64(self.owner.0);
+        for weights in [&self.rows, &self.cols] {
+            e.count(weights.len())?;
+            for &w in weights {
+                e.u64(w);
+            }
+        }
+        e.count(self.groups.len())?;
+        for g in &self.groups {
+            g.encode(&mut e)?;
+        }
+        let mut node = store.summary(self.owner)?;
+        node.n_rows = self.rows.len() as u32;
+        node.n_cols = self.cols.len() as u32;
+        node.model = store.append(MODEL, &e.0)?;
+        store.save(node)
+    }
+
+    pub fn update(&mut self, rows: Vec<u64>, cols: Vec<u64>) -> Result<()> {
+        if rows.len() != self.rows.len() || cols.len() != self.cols.len() {
+            return Err(Error::Invalid("witness dimensions"));
+        }
+        arithmetic::total(&rows)?;
+        arithmetic::total(&cols)?;
+        self.rows = rows;
+        self.cols = cols;
+        Ok(())
+    }
+
+    fn find(&self, k: u32) -> Option<usize> {
+        self.indices.get(&k).copied()
+    }
+
+    pub fn info(&self, r: usize, c: usize) -> Result<Option<CellInfo>> {
+        let k = coordinate(self.rows.len(), self.cols.len(), r, c)?;
+        Ok(self.find(k).map(|i| self.groups[i].info()))
+    }
+
+    pub fn weights(&self) -> (&[u64], &[u64]) {
+        (&self.rows, &self.cols)
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = u32> + '_ {
+        self.groups.iter().map(|g| g.coordinates[0])
+    }
+
+    pub fn inspect_group(
+        &self,
+        store: &mut Store,
+        key: u32,
+        allowed: impl Fn(NodeId) -> bool,
+    ) -> Result<Selection<'_>> {
+        let g = &self.groups[self
+            .find(key)
+            .ok_or(Error::Corrupt("root link coordinate"))?];
+        let mut blocked = false;
+        let mut first = None;
+        let mut multiple = false;
+        let mut overdue = None;
+        let mut least = None;
+        let mut best = None;
+        let mut priority = None;
+        let bounds = g.scan(store, |store, id, p| {
+            let child = store.summary(id)?;
+            let b = child.bounds;
+            if p > Score::ZERO && b.lower < b.upper && !child.spent && id != self.owner {
+                multiple |= *first.get_or_insert(id) != id;
+                if !allowed(id) {
+                    blocked = true;
+                    return Ok(b);
+                }
+                let gain = (p.ticks() as u128) * (b.upper.ticks() - b.lower.ticks()) as u128;
+                let rank = (
+                    gain / (child.visits as u128 + 1),
+                    child.model.len == 0,
+                    std::cmp::Reverse(id),
+                );
+                let fair = (std::cmp::Reverse(child.visits), rank);
+                if least.is_none_or(|old| fair > old) {
+                    least = Some(fair);
+                    overdue = Some(child);
+                }
+                if priority.is_none_or(|old| rank > old) {
+                    priority = Some(rank);
+                    best = Some(child);
+                }
+            }
+            Ok(b)
+        })?;
+        Ok(Selection {
+            keys: &g.coordinates,
+            more: g.done < g.total,
+            bounds,
+            best,
+            overdue,
+            blocked,
+            multiple,
+        })
+    }
+
+    pub fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+    pub fn next(&self) -> Option<(usize, usize)> {
+        let cols = self.cols.len();
+        let k = if let Some(g) = self.groups.iter().find(|g| g.done < g.total) {
+            g.coordinates[0] as usize
+        } else {
+            (0..self.rows.len() * cols).find(|&k| !self.indices.contains_key(&(k as u32)))?
+        };
+        Some((k / cols, k % cols))
+    }
+
+    pub fn widen(
+        &mut self,
+        store: &mut Store,
+        game: &impl Game,
+        row: usize,
+        col: usize,
+        limit: usize,
+    ) -> Result<CellInfo> {
+        if limit == 0 {
+            return Err(Error::Invalid("empty batch"));
+        }
+        let k = coordinate(self.rows.len(), self.cols.len(), row, col)?;
+        let region = store.region(self.owner)?;
+        let (idx, data) = if let Some(i) = self.find(k) {
+            let g = &self.groups[i];
+            if g.done == g.total {
+                return Ok(g.info());
+            }
+            (i, g.cursor_data(store, game, &region, self.cols.len())?)
+        } else {
+            let chance = game.open_cell(&region, row, col)?;
+            let mut coordinates = vec![k];
+            for r in chance.rows {
+                for &c in &chance.cols {
+                    let other = coordinate(self.rows.len(), self.cols.len(), r, c)?;
+                    if self.find(other).is_none() {
+                        coordinates.push(other);
+                    }
+                }
+            }
+            coordinates.sort_unstable();
+            coordinates.dedup();
+            let cursor = CursorSource::Opening {
+                key: k,
+                bytes: chance
+                    .data
+                    .len()
+                    .try_into()
+                    .map_err(|_| Error::Invalid("cursor size"))?,
+                checksum: crc(&chance.data),
+            };
+            self.push(Group {
+                id: store.reserve_cells(1)?,
+                coordinates,
+                cursor,
+                total: chance.total,
+                done: 0,
+                mass: Score::ZERO,
+                head: RecordRef::default(),
+            })?;
+            (self.groups.len() - 1, chance.data.into_boxed_slice())
+        };
+        let g = &mut self.groups[idx];
+        let count = (g.total - g.done).min(limit as u64) as usize;
+        if count > 0 {
+            let outcomes = game.materialize(&region, &data, g.done, count)?;
+            if outcomes.len() != count {
+                return Err(Error::Invalid("cursor batch size"));
+            }
+            let mut e = Encoder::default();
+            e.u64(g.id.0);
+            e.reference(g.head);
+            e.u64(g.done);
+            e.count(count)?;
+            for out in outcomes {
+                let p = out.probability_lower;
+                g.mass = Score::new(
+                    g.mass
+                        .ticks()
+                        .checked_add(p.ticks())
+                        .ok_or(Error::Invalid("mass overflow"))?,
+                )?;
+                let child = store.intern(&out.successor)?;
+                store.link(child, self.owner, Some(g.coordinates[0]))?;
+                e.u64(p.ticks());
+                e.u64(child.0);
+            }
+            g.done += count as u64;
+            g.head = store.append(BATCH, &e.0)?;
+            if g.done < g.total {
+                store.cache_cursor(g.id, data);
+            }
+        }
+        let info = g.info();
+        if self.owner == PersistentGraph::ROOT {
+            self.save_delta(store, idx)?;
+            store.dirty_root.insert(self.groups[idx].coordinates[0]);
+        } else {
+            self.save(store)?;
+        }
+        Ok(info)
+    }
+
+    // Missing coordinates add zero gain. A pure action's guarantee is zero
+    // unless every opposing reply was covered. Only axis-sized scratch is
+    // needed for the mixed and pure security checks.
+    pub fn derive(
+        &self,
+        store: &mut Store,
+        mut child: impl FnMut(&mut Store, NodeId) -> Result<Interval>,
+    ) -> Result<Interval> {
+        let (x, y) = (
+            arithmetic::total(&self.rows)?,
+            arithmetic::total(&self.cols)?,
+        );
+        let mut row_gains = vec![Gains::default(); self.rows.len()];
+        let mut col_gains = vec![Gains::default(); self.cols.len()];
+        for group in &self.groups {
+            let b = group.scan(store, |store, id, _| child(store, id))?;
+            for &k in &group.coordinates {
+                let (i, j) = (k as usize / self.cols.len(), k as usize % self.cols.len());
+                let (lo, hi) = (b.lower.ticks(), S - b.upper.ticks());
+                row_gains[i].add(lo, hi, self.cols[j]);
+                col_gains[j].add(hi, lo, self.rows[i]);
+            }
+        }
+        let lower = security(&row_gains, &col_gains, x);
+        let upper = S - security(&col_gains, &row_gains, y);
+        Interval::new(Score::new(lower)?, Score::new(upper)?)
+    }
+}
+
+#[derive(Default, Clone)]
+struct Gains {
+    count: usize,
+    pure: u64,
+    mixed: u128,
+}
+impl Gains {
+    fn add(&mut self, pure: u64, other: u64, weight: u64) {
+        self.pure = if self.count == 0 {
+            pure
+        } else {
+            self.pure.min(pure)
+        };
+        self.count += 1;
+        self.mixed += other as u128 * weight as u128;
+    }
+}
+fn security(own: &[Gains], opposing: &[Gains], total: u128) -> u64 {
+    let pure = own
+        .iter()
+        .filter(|g| g.count == opposing.len())
+        .map(|g| g.pure)
+        .max()
+        .unwrap_or(0);
+    let mixed = opposing.iter().map(|g| g.mixed).min().unwrap_or(0) / total;
+    pure.max(mixed as u64)
+}
