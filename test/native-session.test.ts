@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import * as assert from 'node:assert/strict';
 import {Worker} from 'node:worker_threads';
-import {suckerPunchGame, trivialPriorityKO} from '../src/cases';
+import {OneVsOneSolver} from '../src/solver';
+import {leftoversThreeHKO, suckerPunchGame, trivialPriorityKO} from '../src/cases';
 import {compileContextFromBattle, stateFromBattle} from '../src/engine';
 import {createBattle, refreshMoveRequest, setHP} from '../src/showdown-adapter';
 import {
@@ -182,7 +183,7 @@ test('pair goals validate atomically and do not inherit the root tolerance', {sk
   assert.ok(blocked.rootConverged && !blocked.focusSatisfied && !blocked.exact);
   assert.equal(blocked.stopReason, 'memory_limit');
   const before = s.snapshot();
-  for (const focus of [undefined, {kind: 'root'}, {kind: 'row', row: 1}, {kind: 'col', col: 1}] as const) {
+  for (const focus of [{kind: 'row', row: 1}, {kind: 'col', col: 1}] as const) {
     assert.throws(() => s.advance({focus, focusGoal}), /pair/);
   }
   assert.throws(() => s.advance({focus: pair, focusGoal, focusTolerance: 0}), /focusTolerance/);
@@ -257,7 +258,7 @@ test('opaque BigInt handles, payload validation and legacy ABI v2 solve', {skip}
   }
   const options = encodeAdvanceOptions();
   const initial = core.snapshotSessionNative(id);
-  for (const tag of [4, 5]) {
+  for (const tag of [4, 5, 6, 7]) {
     const invalid = Buffer.from(options);
     invalid[28] = tag;
     invalid[33] = 1;
@@ -267,6 +268,17 @@ test('opaque BigInt handles, payload validation and legacy ABI v2 solve', {skip}
       invalid.writeDoubleLE(value, 34);
       assert.throws(() => core.advanceSessionNative(id, invalid), /target/);
     }
+  }
+  for (const tag of [6, 7]) {
+    const frame = Buffer.from(options);
+    frame[28] = tag;
+    for (const [index, byte] of [[28, 8], [29, 1], [31, 1], [33, 2]]) {
+      const invalid = Buffer.from(frame);
+      invalid[index] = byte;
+      assert.throws(() => core.advanceSessionNative(id, invalid));
+    }
+    assert.throws(() => core.advanceSessionNative(id, frame.subarray(0, 41)), /EOF/);
+    assert.throws(() => core.advanceSessionNative(id, Buffer.concat([frame, Buffer.of(0)])), /trailing/);
   }
   assert.deepEqual(core.snapshotSessionNative(id), initial);
   assert.throws(() => core.advanceSessionNative(id, Buffer.concat([options, Buffer.of(0)])), /trailing/);
@@ -378,7 +390,7 @@ test('trivialPriorityKO stays within a small retained allocation budget', {skip}
 test('advance codec reads the focus and goal fields once', () => {
   let reads = 0;
   const focus = {get kind() { return ++reads === 1 ? 'root' : 'pair'; }} as FocusTarget;
-  assert.throws(() => encodeAdvanceOptions({focus, focusGoal: {kind: 'lowerAtLeast', target: 0}}), /pair/);
+  assert.equal(encodeAdvanceOptions({focus, focusGoal: {kind: 'lowerAtLeast', target: 0}})[28], 7);
   assert.equal(reads, 1);
   const once = <T extends object>(obj: T) => {
     const fields = new Set<PropertyKey>();
@@ -388,7 +400,88 @@ test('advance codec reads the focus and goal fields once', () => {
       return Reflect.get(target, key);
     }});
   };
-  const options = {focus: {kind: 'pair', row: 1, col: 2}, focusGoal: {kind: 'lowerAtLeast', target: -0.2}} as const;
-  assert.deepEqual(encodeAdvanceOptions({focus: once(options.focus), focusGoal: once(options.focusGoal)}),
-    encodeAdvanceOptions(options));
+  for (const target of [{kind: 'root'}, {kind: 'pair', row: 1, col: 2}] as const) {
+    const options = {focus: target, focusGoal: {kind: 'lowerAtLeast', target: -0.2}} as const;
+    assert.deepEqual(encodeAdvanceOptions(once({focus: once(options.focus), focusGoal: once(options.focusGoal)})),
+      encodeAdvanceOptions(options));
+  }
 });
+
+test('ABI v2 encodes implicit and explicit directional roots identically', () => {
+  for (const [tag, kind] of [['06', 'upperAtMost'], ['07', 'lowerAtLeast']] as const) {
+    for (const focus of [undefined, {kind: 'root'}] as const) {
+      const options = {maxSearchMs: 1, maxNodes: 2, maxBytes: 3, focus, focusGoal: {kind, target: -0.25}};
+      assert.equal(encodeAdvanceOptions(options).toString('hex'),
+        '5647434e020008000100000000000000020000000300000000000000' + tag + '0000000000000000000000d0bf');
+      assert.throws(() => encodeAdvanceOptions({...options, focusTolerance: 0}), /focusTolerance/);
+      for (const target of [NaN, Infinity, -Infinity, -1 - Number.EPSILON, 1 + Number.EPSILON]) {
+        assert.throws(() => encodeAdvanceOptions({...options, focusGoal: {kind, target}}), /target/);
+      }
+    }
+  }
+});
+
+for (const threads of [1, 8]) {
+  test(`root goals resolve before caps and resume a width-converged session at ${threads}T`, {skip}, t => {
+    for (const p2Wins of [false, true]) {
+      const s = createNativeSession(winningBattle(p2Wins), {threads, tolerance: 2, enablePrior: false});
+      t.after(() => s.close());
+      const win: FocusGoal = p2Wins ? {kind: 'upperAtMost', target: -1} : {kind: 'lowerAtLeast', target: 1};
+      const opposite: FocusGoal = p2Wins ? {kind: 'lowerAtLeast', target: -1 + Number.EPSILON / 2}
+        : {kind: 'upperAtMost', target: 1 - Number.EPSILON / 2};
+      let last = s.snapshot();
+      for (const [focusGoal, limits, reason] of [
+        [{kind: 'upperAtMost', target: 1}, {maxBytes: 1}, null],
+        [{kind: 'lowerAtLeast', target: -1}, {maxNodes: 1}, null],
+        [win, {maxNodes: 1}, 'max_nodes'],
+        [opposite, {maxBytes: 1}, 'memory_limit'],
+        [win, {focus: {kind: 'root'}, maxSearchMs: 1000}, null],
+        [opposite, {maxBytes: 1}, 'stalled'],
+        [win, {maxBytes: 1}, null],
+        [undefined, {focusTolerance: 0}, null],
+      ] as const) {
+        const result = s.advance({focusGoal, ...limits});
+        nested(last, result);
+        assert.ok(result.rootConverged);
+        assert.equal(result.stopReason, reason);
+        assert.equal(result.focusSatisfied, reason === null);
+        if (reason === 'stalled') assert.deepEqual([result.lowerBound, result.upperBound], [win.target, win.target]);
+        last = result;
+      }
+      const before = s.snapshot();
+      assert.throws(() => s.advance({focusGoal: win, focusTolerance: 0}), /focusTolerance/);
+      assert.deepEqual(s.snapshot(), before);
+    }
+  });
+}
+
+for (const fixture of [trivialPriorityKO, leftoversThreeHKO, suckerPunchGame]) {
+  test(`directional root publications enclose the exact ${fixture.name} solution at 1T and 8T`, {skip}, t => {
+    const exact = new OneVsOneSolver().solve(fixture().battle).value;
+    for (const threads of [1, 8]) {
+      const s = createNativeSession(fixture().battle, {threads, enablePrior: false, tolerance: 0.01});
+      t.after(() => s.close());
+      let last = s.snapshot();
+      const check = (result: SnapshotResult) => {
+        assert.ok(result.lowerBound <= exact && exact <= result.upperBound);
+        assert.deepEqual(s.analyze().anomalies, []);
+      };
+      check(last);
+      for (const maxNodes of [1, 4, 16, 64, 256, 4096, 100000]) {
+        for (const kind of ['upperAtMost', 'lowerAtLeast'] as const) {
+          const target = kind === 'upperAtMost' ? Math.min(1, exact + 0.005) : Math.max(-1, exact - 0.005);
+          const result = s.advance({maxNodes, maxSearchMs: 1000, focusGoal: {kind, target}});
+          nested(last, result);
+          check(result);
+          assert.equal(result.focusSatisfied, kind === 'upperAtMost' ? result.upperBound <= target : result.lowerBound >= target);
+          last = result;
+        }
+        if (last.rootConverged) break;
+      }
+      const width = s.advance({maxSearchMs: 1000});
+      nested(last, width);
+      check(width);
+      assert.ok(width.rootConverged && width.focusSatisfied);
+    }
+  });
+}

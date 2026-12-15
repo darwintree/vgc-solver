@@ -4,7 +4,17 @@ use crate::solver::arena::{
     BoundSnapshot, NodeMatrix, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON, FRONTIER_TIE_EPSILON,
 };
 
-use super::{FrontierConfig, FrontierScratch, SelectionPolicy};
+use super::{FocusGoal, FrontierConfig, FrontierScratch, SelectionPolicy};
+
+impl FrontierConfig {
+    /// Per-pass direction, independent of the residual at the current node.
+    pub(super) fn lower_target(&self) -> Option<f64> {
+        match self.focus_goal {
+            Some(FocusGoal::LowerAtLeast(target)) => Some(target),
+            _ => None,
+        }
+    }
+}
 
 /// Mirrors `selectionPolicyForRoot`.
 pub fn selection_policy_for_root(

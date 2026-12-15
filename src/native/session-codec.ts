@@ -29,7 +29,7 @@ export interface AdvanceOptions {
   maxBytes?: number;
   focus?: FocusTarget;
   focusTolerance?: number;
-  /** Pair-only threshold in P1 utility units. Mutually exclusive with focusTolerance. */
+  /** Root (default) or pair threshold in P1 utility units. Mutually exclusive with focusTolerance. */
   focusGoal?: FocusGoal;
 }
 
@@ -92,10 +92,10 @@ export function encodeAdvanceOptions({
   }
   let value = 0;
   if (focusGoal !== undefined) {
-    if (kind !== 'pair') throw new RangeError('focusGoal requires pair focus');
+    if (kind !== 'root' && kind !== 'pair') throw new RangeError('focusGoal requires root or pair focus');
     if (focusTolerance !== undefined) throw new RangeError('Cannot combine focusGoal and focusTolerance');
-    if (goalKind === 'upperAtMost') tag = 4;
-    else if (goalKind === 'lowerAtLeast') tag = 5;
+    if (goalKind === 'upperAtMost') tag = kind === 'root' ? 6 : 4;
+    else if (goalKind === 'lowerAtLeast') tag = kind === 'root' ? 7 : 5;
     else throw new RangeError('Invalid focusGoal kind');
     value = target!;
     if (!Number.isFinite(value) || value < -1 || value > 1) {

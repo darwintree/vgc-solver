@@ -8,6 +8,91 @@ fn set_endpoint(matrix: &mut NodeMatrix, idx: usize, side: usize, value: f64) {
     matrix.set_test_bounds(idx, bounds);
 }
 
+fn lower_pick(matrix: &NodeMatrix, worker_id: usize, target: f64) -> usize {
+    let cfg = FrontierConfig {
+        focus_goal: Some(crate::solver::frontier::FocusGoal::LowerAtLeast(target)),
+        selection_policy: SelectionPolicy::Security,
+        worker_id,
+        ..Default::default()
+    };
+    choose(
+        &ChunkedArena::new(),
+        &cfg,
+        matrix,
+        None,
+        true,
+        &mut FrontierScratch::new(),
+        BoundSnapshot::default_unbounded(),
+        true,
+    )
+    .unwrap()
+    .i
+}
+
+#[test]
+fn lower_row_counts_fractional_progress_and_keeps_probe_pressure_after_tiny_ticks() {
+    let mut matrix = NodeMatrix::new(6, 6);
+    for j in 0..5 {
+        set_endpoint(&mut matrix, j, 0, -0.9998);
+    }
+    set_endpoint(&mut matrix, 6, 0, -0.95);
+    refresh_axis_stats(&mut matrix);
+    assert_eq!(lower_pick(&matrix, 0, -0.9), 1);
+    matrix.row_opaque_probes[0].store(128, Ordering::Relaxed);
+    assert_eq!(lower_pick(&matrix, 0, -0.9), 1);
+
+    // Even against a fresh row, a tiny lead need not justify more probes.
+    set_endpoint(&mut matrix, 6, 0, -1.);
+    refresh_axis_stats(&mut matrix);
+    assert_eq!(lower_pick(&matrix, 0, -0.9), 1);
+    matrix.row_opaque_probes[0].store(0, Ordering::Relaxed);
+    matrix.row_stall_probes[0].store(128, Ordering::Relaxed);
+    assert_eq!(lower_pick(&matrix, 0, -0.9), 1);
+}
+
+#[test]
+fn lower_progress_caps_surplus_and_prefers_more_replies_at_threshold_on_a_tie() {
+    let mut matrix = NodeMatrix::new(6, 6);
+    set_endpoint(&mut matrix, 0, 0, 1.);
+    set_endpoint(&mut matrix, 6, 0, -0.625);
+    set_endpoint(&mut matrix, 7, 0, -0.625);
+    refresh_axis_stats(&mut matrix);
+    assert_eq!(lower_pick(&matrix, 0, -0.5), 1);
+    set_endpoint(&mut matrix, 7, 0, -0.875);
+    refresh_axis_stats(&mut matrix);
+    assert_eq!(lower_pick(&matrix, 1, -0.5), 0);
+}
+
+#[test]
+fn lower_goal_spreads_tied_rows_across_odd_workers_and_discounts_observed_work() {
+    use crate::solver::arena::BoundedOutcome;
+    use crate::solver::signatures::{box_format::lazy_tail_bucket, SolverTransitionOutcome};
+    let mut matrix = NodeMatrix::new(2, 16);
+    assert_ne!(lower_pick(&matrix, 1, 0.), lower_pick(&matrix, 3, 0.));
+    let gid = matrix.get_or_create_group(0, 0).0;
+    let item = SolverTransitionOutcome::Concrete {
+        prob: 1. / 64.,
+        state: Default::default(),
+        faint_mask: 0,
+    };
+    let SolverTransitionOutcome::MonotoneBox(tail) = lazy_tail_bucket(vec![item; 64]).unwrap()
+    else {
+        unreachable!()
+    };
+    matrix.group_mut(gid).outcomes = Some(vec![BoundedOutcome::monotone_box(tail)]);
+    assert_eq!(lower_pick(&matrix, 0, 0.), 1);
+    let leaf = BoundedOutcome::concrete_lazy(1. / 64., crate::state::PersistentState::default(), 0);
+    matrix.group_mut(gid).outcomes = Some(vec![leaf; 64]);
+    assert_eq!(lower_pick(&matrix, 0, 0.), 1);
+    matrix.group_mut(gid).outcomes = Some(vec![BoundedOutcome::concrete_lazy(
+        1.,
+        crate::state::PersistentState::default(),
+        0,
+    )]);
+    matrix.group_mut(gid).next_outcome_uid = 65;
+    assert_eq!(lower_pick(&matrix, 0, 0.), 1);
+}
+
 #[test]
 fn alternative_requires_a_majority_against_the_current_incumbent() {
     for lower in [true, false] {

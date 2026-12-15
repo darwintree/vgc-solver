@@ -175,12 +175,34 @@ pub fn select_frontier_with_path(
     path_out: &mut Vec<(NodeId, usize, usize)>,
 ) -> Option<FrontierAction> {
     let turn = scratch.focus_turn.wrapping_add(config.worker_id as u32);
-    let guided = config.focus_goal.is_some() && ((turn >> 1) & 1) == 0;
-    if guided && matches!(config.focus, FocusTarget::Pair(..)) {
-        // focus::choose owns the turn increment. Replay a dead end with
-        // the same direction and a clean path before reporting no work.
+    // Root bypasses focus::choose. Consume its turn before the checkpoint
+    // so retry keeps it, while a pair replays the same focus::choose turn.
+    if config.focus == FocusTarget::Root && config.focus_goal.is_some() {
+        scratch.focus_turn = scratch.focus_turn.wrapping_add(1);
+    }
+    // Reserve one ordinary pass for counterevidence. On the other seven,
+    // the direction survives loss of the numeric residual, including retries.
+    let ordinary;
+    let config = if config.lower_target().is_some() && turn & 7 == 7 {
+        ordinary = FrontierConfig {
+            focus_goal: None,
+            ..*config
+        };
+        &ordinary
+    } else {
+        config
+    };
+    let guided = match config.focus_goal {
+        Some(FocusGoal::LowerAtLeast(_)) => true,
+        Some(FocusGoal::UpperAtMost(_)) => turn & 2 == 0,
+        None => false,
+    };
+    if guided && matches!(config.focus, FocusTarget::Root | FocusTarget::Pair(..)) {
         let checkpoint = (
             scratch.focus_turn,
+            scratch.proof_turn,
+            scratch.auto_joint,
+            scratch.auto_joint_root_width,
             scratch.mono_corner_turn,
             scratch.child_scratch.limit_reached,
         );
@@ -190,6 +212,9 @@ pub fn select_frontier_with_path(
         }
         (
             scratch.focus_turn,
+            scratch.proof_turn,
+            scratch.auto_joint,
+            scratch.auto_joint_root_width,
             scratch.mono_corner_turn,
             scratch.child_scratch.limit_reached,
         ) = checkpoint;

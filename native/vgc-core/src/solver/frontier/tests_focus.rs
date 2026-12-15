@@ -175,11 +175,9 @@ fn pair_proof_alternates_from_each_workers_starting_direction() {
     }
 }
 
-#[test]
-fn large_security_descendant_selects_its_local_direction() {
-    let arena = ChunkedArena::new();
-    let root = node_with_matrix(&arena, 1, 1, 100);
-    let child = node_with_matrix(&arena, 6, 6, 90);
+fn security_branch(arena: &ChunkedArena) -> (NodeId, NodeId) {
+    let root = node_with_matrix(arena, 1, 1, 100);
+    let child = node_with_matrix(arena, 6, 6, 90);
     {
         let mut m = arena.get(root).matrix.get().unwrap().write().unwrap();
         let gid = m.get_or_create_group(0, 0).0;
@@ -197,6 +195,13 @@ fn large_security_descendant_selects_its_local_direction() {
         }
         refresh_axis_stats(&mut m);
     }
+    (root, child)
+}
+
+#[test]
+fn large_security_descendant_selects_its_local_direction() {
+    let arena = ChunkedArena::new();
+    let (root, child) = security_branch(&arena);
     let config = FrontierConfig {
         focus: FocusTarget::Pair(0, 0),
         selection_policy: SelectionPolicy::Security,
@@ -214,13 +219,46 @@ fn large_security_descendant_selects_its_local_direction() {
 }
 
 #[test]
-fn joint_descendant_rotates_hp_corners_and_skips_closed_ones() {
-    use crate::solver::signatures::MonotoneBoxData;
+fn lower_goal_keeps_the_row_without_a_witness_despite_negative_prior_and_local_turns() {
     let arena = ChunkedArena::new();
-    let root = node_with_matrix(&arena, 1, 1, 100);
-    let child = node_with_matrix(&arena, 1, 1, 90);
-    let lo = node_with_matrix(&arena, 1, 1, 70);
-    let hi = node_with_matrix(&arena, 1, 1, 80);
+    let (root, child) = security_branch(&arena);
+    let lock = arena.get(child).matrix.get().unwrap();
+    lock.write().unwrap().prior = Some(Box::new(crate::solver::prior::Prior {
+        guide_axes: true,
+        value: -0.9,
+        row: vec![1. / 6.; 6],
+        col: vec![1. / 6.; 6],
+        cells: vec![0.; 36],
+    }));
+    for (start, focus) in [(child, FocusTarget::Root), (root, FocusTarget::Pair(0, 0))] {
+        let config = FrontierConfig {
+            focus,
+            focus_goal: Some(FocusGoal::LowerAtLeast(0.)),
+            selection_policy: SelectionPolicy::Security,
+            ..Default::default()
+        };
+        let mut scratch = FrontierScratch::new();
+        for _ in 0..7 {
+            assert!(matches!(
+                select_frontier(&arena, start, &config, &mut scratch),
+                Some(FrontierAction::ExpandCell { node, i: 0, j: 1, .. }) if node == child
+            ));
+        }
+        if start == child {
+            assert!(matches!(
+                select_frontier(&arena, start, &config, &mut scratch),
+                Some(FrontierAction::ExpandCell { node, i: 1, j: 0, .. }) if node == child
+            ));
+        }
+    }
+}
+
+fn joint_branch(arena: &ChunkedArena) -> (NodeId, NodeId, NodeId) {
+    use crate::solver::signatures::MonotoneBoxData;
+    let root = node_with_matrix(arena, 1, 1, 100);
+    let child = node_with_matrix(arena, 1, 1, 90);
+    let lo = node_with_matrix(arena, 1, 1, 70);
+    let hi = node_with_matrix(arena, 1, 1, 80);
     let mut outcome = BoundedOutcome::monotone_box(
         MonotoneBoxData {
             prob: 1.,
@@ -248,6 +286,58 @@ fn joint_descendant_rotates_hp_corners_and_skips_closed_ones() {
         let gid = m.get_or_create_group(0, 0).0;
         m.group_mut(gid).outcomes = Some(vec![edge]);
     }
+    (root, lo, hi)
+}
+
+#[test]
+fn lower_goal_keeps_joint_descendants_on_the_lower_corner_except_on_ordinary_passes() {
+    let arena = ChunkedArena::new();
+    let (root, lo, hi) = joint_branch(&arena);
+    for focus in [FocusTarget::Root, FocusTarget::Pair(0, 0)] {
+        let config = FrontierConfig {
+            focus,
+            focus_goal: Some(FocusGoal::LowerAtLeast(0.)),
+            selection_policy: SelectionPolicy::Joint,
+            ..Default::default()
+        };
+        let mut scratch = FrontierScratch::new();
+        // An unfocused joint root consumes a corner turn before the child.
+        scratch.mono_corner_turn = u32::from(focus != FocusTarget::Root);
+        for turn in 0..8 {
+            let expected = if turn == 7 { hi } else { lo };
+            assert!(matches!(
+                select_frontier(&arena, root, &config, &mut scratch),
+                Some(FrontierAction::ExpandCell { node, .. }) if node == expected
+            ));
+        }
+    }
+}
+
+#[test]
+fn impossible_lower_goal_stops_on_a_strict_upper_certificate() {
+    for focus in [FocusTarget::Root, FocusTarget::Pair(0, 0)] {
+        let (mut ctx, _) = deterministic_ko();
+        ctx.sides.swap(0, 1);
+        let state = make_state(&ctx);
+        let mut session = SolverSession::new(ctx, state, Default::default());
+        let report = session
+            .advance(AdvanceOptions {
+                focus,
+                focus_goal: Some(FocusGoal::LowerAtLeast(0.)),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(!report.focus_satisfied);
+        assert_eq!(report.result.stop_reason.as_deref(), Some("stalled"));
+        assert!(report.result.upper_bound < 0.);
+        assert!(report.result.payoff_matrix_upper[0] < 0.);
+    }
+}
+
+#[test]
+fn joint_descendant_rotates_hp_corners_and_skips_closed_ones() {
+    let arena = ChunkedArena::new();
+    let (root, lo, hi) = joint_branch(&arena);
     let config = FrontierConfig {
         focus: FocusTarget::Pair(0, 0),
         worker_id: 1,

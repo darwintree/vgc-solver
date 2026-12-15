@@ -23,8 +23,8 @@ pub struct AdvanceOptions {
 impl AdvanceOptions {
     pub(crate) fn validate_focus(&self) -> Result<(), &'static str> {
         if let Some(goal) = self.focus_goal {
-            if !matches!(self.focus, FocusTarget::Pair(..)) {
-                return Err("focus goal requires pair focus");
+            if !matches!(self.focus, FocusTarget::Root | FocusTarget::Pair(..)) {
+                return Err("focus goal requires root or pair focus");
             }
             if self.focus_tolerance.is_some() {
                 return Err("cannot combine focus goal and focus tolerance");

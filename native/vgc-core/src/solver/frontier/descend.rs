@@ -150,27 +150,10 @@ pub(super) fn plan_node(
         proof.lower = lower;
         Some(candidate)
     } else {
-        if at_root
-            && (node_policy == SelectionPolicy::Security
-                || config.selection_policy == SelectionPolicy::Auto)
-        {
-            scratch.begin_turn();
-            proof.lower = choose_direction(config, &matrix, bound, scratch);
-        }
         None
     };
-    let local_turn = !at_root && is_large && node_policy == SelectionPolicy::Security;
-    let step_lower = if local_turn {
-        let turn = matrix
-            .local_visit_turn
-            .load(Ordering::Relaxed)
-            .wrapping_add(1);
-        super::policy::local_direction(&matrix, bound, proof.lower, turn)
-    } else {
-        proof.lower
-    };
-    // The root pair is fixed. Below it a failed witness ends guidance
-    // for this path, leaving the ordinary chooser at this very node.
+    // Only a fixed pair already has a cell target. A root goal needs
+    // the same full-reply witness allocation as a descendant matrix.
     let guided = proof.residual.take().and_then(|goal| {
         if let Some(pair) = selected {
             return Some((pair, goal));
@@ -183,6 +166,33 @@ pub(super) fn plan_node(
         ))
     });
     let cell_goal = guided.map(|(_, goal)| goal);
+    let guided_root = at_root && !focused && cell_goal.is_some();
+    let goal_lower = config.lower_target().is_some();
+    if at_root && !focused {
+        // Only ordinary choices advance the direction counters. Otherwise
+        // sampling every eighth turn can always hit the same prior override.
+        if goal_lower {
+            proof.lower = true;
+        } else if let Some(goal) = cell_goal {
+            proof.lower = goal.lower();
+        } else if node_policy == SelectionPolicy::Security
+            || config.selection_policy == SelectionPolicy::Auto
+        {
+            scratch.begin_turn();
+            proof.lower = choose_direction(config, &matrix, bound, scratch);
+        }
+    }
+    let local_turn =
+        !goal_lower && !at_root && is_large && node_policy == SelectionPolicy::Security;
+    let step_lower = if local_turn {
+        let turn = matrix
+            .local_visit_turn
+            .load(Ordering::Relaxed)
+            .wrapping_add(1);
+        super::policy::local_direction(&matrix, bound, proof.lower, turn)
+    } else {
+        proof.lower
+    };
     let cand = guided
         .map(|(candidate, _)| candidate)
         .or(selected)
@@ -287,12 +297,12 @@ pub(super) fn plan_node(
     let gid = gid?;
 
     if probe {
+        let prefer_row = goal_lower || (node_policy == SelectionPolicy::Security && step_lower);
         if is_large {
             if scratch.child_scratch.path.len() >= 6 {
-                let row = node_policy == SelectionPolicy::Security && step_lower;
-                let count = if row { matrix.n } else { matrix.m };
+                let count = if prefer_row { matrix.n } else { matrix.m };
                 let sibling = with_scan!(&matrix, |scan| (0..count).find_map(|k| {
-                    let (i, j) = if row { (cand.i, k) } else { (k, cand.j) };
+                    let (i, j) = if prefer_row { (cand.i, k) } else { (k, cand.j) };
                     if !scan.is_unexpanded(i, j) {
                         return None;
                     }
@@ -312,13 +322,7 @@ pub(super) fn plan_node(
         } else {
             let (row_strat, col_strat) = joint::node_strategies(config, &matrix, scratch);
             if let Some(sibling) = with_scan!(&matrix, |scan| small_matrix_sibling(
-                &scan,
-                cand,
-                node_policy,
-                step_lower,
-                row_strat,
-                col_strat,
-                min_gap,
+                &scan, cand, prefer_row, row_strat, col_strat, min_gap,
             )) {
                 path_out.push((cur_id, sibling.i, sibling.j));
                 return Some(Next::Action(FrontierAction::ExpandCell {
@@ -331,7 +335,7 @@ pub(super) fn plan_node(
         }
     }
 
-    let prefer_lower = if node_policy == SelectionPolicy::Security {
+    let prefer_lower = if goal_lower || guided_root || node_policy == SelectionPolicy::Security {
         step_lower
     } else {
         let turn = scratch.mono_corner_turn;
@@ -429,14 +433,12 @@ fn local_policy(matrix: &NodeMatrix) -> SelectionPolicy {
 fn small_matrix_sibling(
     scan: &Scan<impl CellRead>,
     chosen: Candidate,
-    policy: SelectionPolicy,
-    step_lower: bool,
+    prefer_row: bool,
     row_strategy: Option<&[f64]>,
     col_strategy: Option<&[f64]>,
     min_gap: f64,
 ) -> Option<Candidate> {
     let matrix = scan.matrix;
-    let prefer_row = policy == SelectionPolicy::Security && step_lower;
     let mut best: Option<(Candidate, u8, f64)> = None;
     for i in 0..matrix.m {
         let rw = row_strategy.and_then(|s| s.get(i)).copied().unwrap_or(0.0);

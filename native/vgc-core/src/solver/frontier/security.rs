@@ -52,6 +52,38 @@ pub(super) fn probe_pure(
     lower_mixed != upper_mixed
 }
 
+#[derive(Clone, Copy, Default)]
+struct LowerRow {
+    progress: f64,
+    met: usize,
+    unreachable: f64,
+    extra_cost: f64,
+}
+
+// Read retained work only. Retired UIDs count previous replacements. Sample
+// both ends for child replies and pending splits (the deferred tail is last).
+fn extra_work(arena: &ChunkedArena, group: &crate::solver::arena::cell::CellEquivClass) -> f64 {
+    let Some(outcomes) = group.outcomes.as_deref() else {
+        return 0.;
+    };
+    let mut work = outcomes.len().max(group.next_outcome_uid as usize - 1);
+    let (head, rest) = outcomes.split_at(outcomes.len().min(4));
+    for outcome in head.iter().chain(rest.iter().rev().take(4)) {
+        if let Some(data) = &outcome.box_data {
+            work += data.tail.as_ref().map_or(0, |tail| tail.len());
+            if !data.can_lower {
+                for axis in &data.axes {
+                    work += axis.entries().len().saturating_sub(1);
+                }
+            }
+        }
+        if let Some(replies) = outcome.child.and_then(|id| arena.get(id).actions2.get()) {
+            work += replies.len().saturating_sub(1);
+        }
+    }
+    (work.max(1) as f64).sqrt() - 1.
+}
+
 struct Axis<'a> {
     matrix: &'a NodeMatrix,
     lower: bool,
@@ -150,6 +182,59 @@ impl<'a> Axis<'a> {
                 && (mean > TIE
                     || (mean.abs() <= TIE
                         && self.signed(self.optimistic[a] - self.optimistic[b]) > TIE)))
+    }
+
+    fn lower_row(&self, arena: &ChunkedArena, target: f64, worker: usize) -> Option<usize> {
+        let matrix = self.matrix;
+        let fraction = |v: f64| ((v + 1.) / (target + 1.)).clamp(0., 1.);
+        // Missing coordinates have zero progress and unit useful capacity.
+        let mut rows: smallvec::SmallVec<[LowerRow; 16]> =
+            smallvec::smallvec![LowerRow::default(); matrix.m];
+        with_scan!(matrix, |scan| {
+            for group in &matrix.groups {
+                let mut cost = None;
+                for coord in &group.coords {
+                    let i = coord.i as usize;
+                    let (lo, hi) = scan.bounds(i, coord.j as usize);
+                    let row = &mut rows[i];
+                    row.progress += fraction(lo);
+                    if lo >= target {
+                        row.met += 1;
+                    } else {
+                        row.unreachable += 1. - fraction(hi);
+                        row.extra_cost += *cost.get_or_insert_with(|| extra_work(arena, group));
+                    }
+                }
+            }
+        });
+        // Rotate consecutive odd workers too, even on a two-row matrix.
+        let start = worker.div_ceil(2) % matrix.m;
+        let mut best = None;
+        let n = self.responses as f64;
+        for offset in 0..matrix.m {
+            let i = (start + offset) % matrix.m;
+            let row = rows[i];
+            let remaining = n - row.progress;
+            let useful = remaining - row.unreachable;
+            if self.optimistic[i] <= self.incumbent + TIE || useful <= 0. {
+                continue;
+            }
+            // Fade rotation pressure with the outstanding fraction, not
+            // with the first positive change in any one reply.
+            let opaque = self.opaque[i].load(Ordering::Relaxed).max(0) as f64 / 32.;
+            let stalls = self.stalls[i].load(Ordering::Relaxed).max(0) as f64 / (2. * n).max(64.);
+            let rank = (
+                self.optimistic[i] >= target,
+                row.progress - (opaque + stalls) * remaining / n,
+                row.met,
+                useful / (n - row.met as f64 + row.extra_cost),
+                self.prior.filter(|p| p.guide_axes).map_or(0., |p| p.row[i]),
+            );
+            if best.is_none_or(|(_, prev)| rank > prev) {
+                best = Some((i, rank));
+            }
+        }
+        best.map(|(i, _)| i)
     }
 
     fn select(&self, width: f64, root_turn: Option<u32>) -> usize {
@@ -485,10 +570,16 @@ pub(crate) fn choose(
     if mixed && !probe_pure(config, matrix, bound, axis.large) {
         return joint::choose_unexpanded(config, matrix, false, conc, scratch);
     }
-    let a = axis.select(
-        config.scheduler_width,
-        at_root.then_some(scratch.proof_turn),
-    );
+    let a = config
+        .lower_target()
+        .filter(|&target| step_lower && target > DEFAULT_LOWER)
+        .and_then(|target| axis.lower_row(arena, target, config.worker_id))
+        .unwrap_or_else(|| {
+            axis.select(
+                config.scheduler_width,
+                at_root.then_some(scratch.proof_turn),
+            )
+        });
     let opt = axis.signed(axis.optimistic[a]);
     let chosen = if opt > axis.signed(axis.floor[a]) + TIE {
         axis.response(

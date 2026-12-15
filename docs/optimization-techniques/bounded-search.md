@@ -57,24 +57,26 @@ try {
 
 `focus` 默认为 `{kind: 'root'}`。也可用 `{kind: 'row', row: i}` 收窄 P1 纯行安全区间、`{kind: 'col', col: j}` 收窄 P2 纯列安全区间，或用 `pair` 收窄单格。根收敛后仍可继续聚焦。每次调用的 `focusTolerance` 默认取会话容差，可单独调小。`rootConverged` 与 `converged` 表示根达到会话容差，`focusSatisfied` 表示本次目标达标，`exact` 仍要求完整证书。根收敛时仍可能因时间或内存限制停止。
 
-仅对 `pair`，可用 `focusGoal: {kind: 'upperAtMost', target: 0.2}` 或 `{kind: 'lowerAtLeast', target: 0.2}` 指定单侧目标。`target` 必须是 `[-1, 1]` 内的有限数，不能同时传 `focusTolerance`。设该格已发布的 P1 效用区间为 `[l, u]`，阈值为 `t`。
+省略 `focus`、指定 `root` 或指定 `pair` 时，可用 `focusGoal: {kind: 'upperAtMost', target: 0.2}` 或 `{kind: 'lowerAtLeast', target: 0.2}` 指定单侧目标。`target` 必须是 `[-1, 1]` 内的有限数，不能同时传 `focusTolerance`。行或列聚焦只支持宽度目标。ABI v2 的 `AdvanceOptions` 仍占 42 字节。偏移 28 的标签 4、5 分别表示单格上界、下界目标，6、7 分别表示根上界、下界目标。根目标的行列均为零，所有单侧目标的容差标志均为假，阈值写在偏移 34 的同一浮点字段。使用新标签前请用 `npm run build:native` 重新构建插件。
+
+设根或该格已发布的 P1 效用区间为 `[l, u]`，阈值为 `t`。
 
 | 目标 | 达标即停，`focusSatisfied: true` | 反证即停，`focusSatisfied: false` 且 `stopReason: 'stalled'` |
 | --- | --- | --- |
 | `upperAtMost` | `u <= t` | `l > t` |
 | `lowerAtLeast` | `l >= t` | `u < t` |
 
-每次 `advance()` 开始时和根矩阵发布新区间时都立即检查目标。达标时 `stopReason: null`。比较直接使用已发布的浮点端点，不加容差。若 `l < u`，则 `upperAtMost(l)` 和 `lowerAtLeast(u)` 仍未决。即使根已收敛或该格宽度小于会话容差，也要等到有单侧证书或搜索停止。
+每次 `advance()` 在先验计算和预算准入之前检查目标，终局和续跑也一样。根矩阵发布新区间时再次检查，目标判定优先于同时触发的预算停止。达标时 `stopReason: null`。比较直接使用已发布的浮点端点，不加容差。若 `l < u`，则 `upperAtMost(l)` 和 `lowerAtLeast(u)` 仍未决。即使根已收敛或该格宽度小于会话容差，也要等到有单侧证书或搜索停止。
 
-调用者先读 `focusSatisfied`。若为假，按表中严格不等式检查 `payoffMatrixIntervals[i][j]`。只有满足反证条件才能判定目标不成立。ABI v2 沿用 `stalled`，搜索本身停滞也会返回这个原因。没有反证时仍属未决，保留 `time`、`max_nodes`、`memory_limit` 等实际停止原因，之后可增加预算续跑。
+调用者先读 `focusSatisfied`。若为假，根目标检查 `lowerBound` 和 `upperBound`，单格目标检查 `payoffMatrixIntervals[i][j]`。只有满足反证条件才能判定目标不成立。ABI v2 沿用 `stalled`，搜索本身停滞也会返回这个原因。没有反证时仍属未决，保留 `time`、`max_nodes`、`memory_limit` 等实际停止原因，之后可增加预算续跑。
 
 同一会话可以依次切换阈值、方向或行动格。每次请求独立指定目标，省略 `focusGoal` 时按宽度判断。`snapshot()` 保留最近一次有效 `advance()` 的达标状态和停止原因，参数校验失败不覆盖它们。单侧目标不改变根容差或 `exact` 的判定。
 
 每个工作线程对指定行动格交替选择下界和上界，起始方向按线程编号错开。大矩阵后继的 `security` 策略根据局部区间和访问次数选择方向，`joint` 根据局部区间轮换 HP 角点。指定 `focusGoal` 时仍按上述方式交替调度，同时内部调度容差设为 0，影响前沿候选和惰性初始化的准入条件。
 
-Rust 仅在 `pair` 指定单侧目标时启用[跨层残差调度](../../native/vgc-core/src/solver/residual.rs)。每四次选点中，两次沿当前路径传递目标，两次使用常规调度。随机层按概率汇总最新端点，未解析质量保留完整区间。矩阵层用上界解的 P2 策略检查所有行，或用下界解的 P1 策略检查所有列。两层都按目标缺口与加权区间宽度的较小值排序。选中项能单独补足缺口时承担全部缺口，否则按加权宽度比例分摊。
+Rust 在 `root` 或 `pair` 指定单侧目标时启用[跨层残差调度](../../native/vgc-core/src/solver/residual.rs)。各线程按编号错开，每四次选点中，两次沿当前路径传递目标，两次使用常规调度。根目标先在根矩阵分配残差，再按请求方向将选中格的局部目标传给随机层。单格目标直接从指定格开始。随机层按概率汇总最新端点，未解析质量保留完整区间。矩阵层用上界解的 P2 策略检查所有行，或用下界解的 P1 策略检查所有列。两层都按目标缺口与加权区间宽度的较小值排序。选中项能单独补足缺口时承担全部缺口，否则按加权宽度比例分摊。
 
-局部目标只影响展开顺序。见证失效或没有候选时，在当前节点恢复常规选点；路径走不通时，同轮从根重试常规遍历。HP 盒仍可探测另一角点或拆分。共享节点不保存目标，达标和反证仍只看根行动格已发布的区间。
+局部目标只影响展开顺序。见证缺失、失效、矩阵区间完全相同或没有可用候选时，在当前节点恢复常规选点。路径走不通时，恢复常规调度状态并在同轮从根重试，仅成功路径计入访问统计。HP 盒仍可探测另一角点或拆分。共享节点不保存目标，达标和反证仍只看本次请求对应的根或单格已发布区间。
 
 `maxSearchMs` 限制本次搜索时间，`maxNodes` 和 `maxBytes` 分别限制累计节点数和保留存储的分配。时间和字节上限设为零时不限。`stats.retainedBytes` 是搜索图等保留分配的记账值，不等于进程 RSS。遇到 `memory_limit` 可提高预算续跑。`snapshot()` 与 `analyze()` 不推进搜索。快照的 `stats.advanceSearchMs` 为零，`stats.searchMs` 为累计值。
 

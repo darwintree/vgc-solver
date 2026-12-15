@@ -66,7 +66,11 @@ pub fn encode_advance_options(o: &AdvanceOptions) -> Result<Vec<u8>, AbiError> {
     );
     w.write_u64(safe_int(o.max_bytes as u64, "max_bytes")?);
     let (tag, i, j) = match o.focus {
-        FocusTarget::Root => (0, 0, 0),
+        FocusTarget::Root => match o.focus_goal {
+            None => (0, 0, 0),
+            Some(FocusGoal::UpperAtMost(_)) => (6, 0, 0),
+            Some(FocusGoal::LowerAtLeast(_)) => (7, 0, 0),
+        },
         FocusTarget::Row(i) => (1, i, 0),
         FocusTarget::Col(j) => (2, 0, j),
         FocusTarget::Pair(i, j) => {
@@ -101,7 +105,7 @@ pub fn decode_advance_options(bytes: &[u8]) -> Result<AdvanceOptions, AbiError> 
         .map_err(|_| AbiError::InvalidValue("max_bytes"))?;
     let tag = r.read_u8()?;
     let focus = match (tag, r.read_u16()?, r.read_u16()?) {
-        (0, 0, 0) => FocusTarget::Root,
+        (0 | 6 | 7, 0, 0) => FocusTarget::Root,
         (1, i, 0) => FocusTarget::Row(i),
         (2, 0, j) => FocusTarget::Col(j),
         (3..=5, i, j) => FocusTarget::Pair(i, j),
@@ -111,8 +115,8 @@ pub fn decode_advance_options(bytes: &[u8]) -> Result<AdvanceOptions, AbiError> 
     let value = r.read_f64()?;
     r.ensure_eof()?;
     let focus_goal = match tag {
-        4 => Some(FocusGoal::UpperAtMost(value)),
-        5 => Some(FocusGoal::LowerAtLeast(value)),
+        4 | 6 => Some(FocusGoal::UpperAtMost(value)),
+        5 | 7 => Some(FocusGoal::LowerAtLeast(value)),
         _ => {
             nonnegative(value, "focus_tolerance")?;
             None
@@ -228,7 +232,7 @@ mod tests {
         for (idx, value) in [
             (15, 1),
             (27, 1),
-            (28, 6),
+            (28, 8),
             (29, 1),
             (31, 1),
             (33, 2),
@@ -257,7 +261,7 @@ mod tests {
             assert_eq!(&bytes[34..], &goal.target().to_le_bytes());
             assert_eq!(decode_advance_options(&bytes), Ok(options));
             check_frame(&bytes, |buf| decode_advance_options(buf).is_err());
-            for focus in [FocusTarget::Root, FocusTarget::Row(3), FocusTarget::Col(7)] {
+            for focus in [FocusTarget::Row(3), FocusTarget::Col(7)] {
                 assert!(encode_advance_options(&AdvanceOptions { focus, ..options }).is_err());
             }
             assert!(encode_advance_options(&AdvanceOptions {
@@ -271,6 +275,54 @@ mod tests {
             for target in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.01, 1.01] {
                 bytes[34..].copy_from_slice(&target.to_le_bytes());
                 assert!(decode_advance_options(&bytes).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn root_goals_have_canonical_v2_frames() {
+        for (tag, goal) in [
+            (6, FocusGoal::UpperAtMost(-0.25)),
+            (7, FocusGoal::LowerAtLeast(-0.25)),
+        ] {
+            let options = AdvanceOptions {
+                max_search_ms: 1,
+                max_nodes: 2,
+                max_bytes: 3,
+                focus_goal: Some(goal),
+                ..Default::default()
+            };
+            let frame = [
+                b'V', b'G', b'C', b'N', 2, 0, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0,
+                0, 0, 0, 0, tag, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xd0, 0xbf,
+            ];
+            assert_eq!(encode_advance_options(&options).unwrap(), frame);
+            assert_eq!(decode_advance_options(&frame), Ok(options));
+            check_frame(&frame, |buf| decode_advance_options(buf).is_err());
+            for (offset, byte) in [
+                (28, 8),
+                (28, 255),
+                (29, 1),
+                (30, 1),
+                (31, 1),
+                (32, 1),
+                (33, 1),
+                (33, 2),
+            ] {
+                let mut bad = frame;
+                bad[offset] = byte;
+                assert!(decode_advance_options(&bad).is_err());
+            }
+            for value in [
+                f64::NAN,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                (-1_f64).next_down(),
+                1_f64.next_up(),
+            ] {
+                let mut bad = frame;
+                bad[34..].copy_from_slice(&value.to_le_bytes());
+                assert!(decode_advance_options(&bad).is_err());
             }
         }
     }

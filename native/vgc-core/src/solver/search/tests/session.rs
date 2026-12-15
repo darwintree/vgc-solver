@@ -26,7 +26,13 @@ fn nested(old: &BoundedSolveResult, new: &BoundedSolveResult) {
 }
 
 #[test]
-fn pair_thresholds_stop_on_partial_publications_and_preserve_pending_work() {
+fn thresholds_stop_on_partial_publications_and_preserve_pending_work() {
+    for focus in [FocusTarget::Root, FocusTarget::Pair(0, 0)] {
+        check_partial_publications(focus);
+    }
+}
+
+fn check_partial_publications(focus: FocusTarget) {
     use FocusGoal::{LowerAtLeast, UpperAtMost};
     for (utility, goal, satisfied) in [
         (-1., UpperAtMost(-0.4), true),
@@ -50,7 +56,7 @@ fn pair_thresholds_stop_on_partial_publications_and_preserve_pending_work() {
         }
         session.pending.push(child);
         let limits = AdvanceOptions {
-            focus: FocusTarget::Pair(0, 0),
+            focus,
             focus_goal: Some(goal),
             ..Default::default()
         };
@@ -61,8 +67,14 @@ fn pair_thresholds_stop_on_partial_publications_and_preserve_pending_work() {
             (!satisfied).then_some("stalled")
         );
         assert!(!first.root_converged && !first.result.exact);
-        let lo = first.result.payoff_matrix_lower[0];
-        let hi = first.result.payoff_matrix_upper[0];
+        let (lo, hi) = if focus == FocusTarget::Root {
+            (first.result.lower_bound, first.result.upper_bound)
+        } else {
+            (
+                first.result.payoff_matrix_lower[0],
+                first.result.payoff_matrix_upper[0],
+            )
+        };
         assert!((hi - lo - 0.5).abs() < 1e-12);
         assert_eq!(first.result.stats.transition_calls, 0);
         assert_eq!(session.pending, [child]);
@@ -107,12 +119,18 @@ fn pair_thresholds_stop_on_partial_publications_and_preserve_pending_work() {
 }
 
 #[test]
-fn pending_pair_resumes_with_the_current_request() {
+fn pending_goals_resume_with_the_current_request() {
+    for focus in [FocusTarget::Root, FocusTarget::Pair(0, 0)] {
+        check_resume(focus);
+    }
+}
+
+fn check_resume(focus: FocusTarget) {
     use FocusGoal::{LowerAtLeast, UpperAtMost};
     let (ctx, state) = deterministic_ko();
     let mut session = SolverSession::new(ctx, state, Default::default());
     let limits = AdvanceOptions {
-        focus: FocusTarget::Pair(0, 0),
+        focus,
         focus_goal: Some(UpperAtMost(-1.)),
         ..Default::default()
     };
@@ -148,7 +166,40 @@ fn pending_pair_resumes_with_the_current_request() {
 }
 
 #[test]
-fn invalid_pair_goals_leave_the_last_advance_intact() {
+fn terminal_root_goals_take_precedence_over_caps() {
+    use FocusGoal::{LowerAtLeast, UpperAtMost};
+    for (winner, value) in [(0, 1_f64), (1, -1.), (2, 0.)] {
+        let (ctx, mut state) = deterministic_ko();
+        state.phase = BattlePhase::Ended { winner };
+        let mut session = SolverSession::new(ctx, state, Default::default());
+        for goal in [
+            UpperAtMost(value),
+            LowerAtLeast(value),
+            UpperAtMost(value.next_down().max(-1.)),
+            LowerAtLeast(value.next_up().min(1.)),
+        ] {
+            let next = session
+                .advance(AdvanceOptions {
+                    focus_goal: Some(goal),
+                    max_nodes: 1,
+                    max_bytes: 1,
+                    ..Default::default()
+                })
+                .unwrap();
+            let success = goal.target() == value;
+            assert!(next.root_converged && next.result.exact);
+            assert_eq!(next.focus_satisfied, success);
+            assert_eq!(
+                next.result.stop_reason.as_deref(),
+                (!success).then_some("stalled")
+            );
+            assert_eq!(next.result.stats.transition_calls, 0);
+        }
+    }
+}
+
+#[test]
+fn invalid_goals_leave_the_last_advance_intact() {
     let (ctx, state) = deterministic_ko();
     let mut session = SolverSession::new(ctx, state, Default::default());
     let valid = AdvanceOptions {
@@ -161,6 +212,16 @@ fn invalid_pair_goals_leave_the_last_advance_intact() {
     assert_eq!(done.result.stop_reason.as_deref(), Some("stalled"));
     let before = session.snapshot();
     for invalid in [
+        AdvanceOptions {
+            focus: FocusTarget::Root,
+            focus_tolerance: Some(0.),
+            ..valid
+        },
+        AdvanceOptions {
+            focus: FocusTarget::Root,
+            focus_goal: Some(FocusGoal::UpperAtMost(f64::INFINITY)),
+            ..valid
+        },
         AdvanceOptions {
             focus: FocusTarget::Row(0),
             ..valid
@@ -328,7 +389,13 @@ fn checked_uids_cannot_wrap() {
 }
 
 #[test]
-fn pair_goals_resume_after_node_and_memory_caps_in_serial_and_parallel() {
+fn goals_resume_after_node_and_memory_caps_in_serial_and_parallel() {
+    for focus in [FocusTarget::Root, FocusTarget::Pair(0, 0)] {
+        check_caps(focus);
+    }
+}
+
+fn check_caps(focus: FocusTarget) {
     use FocusGoal::{LowerAtLeast, UpperAtMost};
     for threads in [1, 8] {
         for (reverse, goal, satisfied) in [
@@ -342,11 +409,11 @@ fn pair_goals_resume_after_node_and_memory_caps_in_serial_and_parallel() {
             if reverse {
                 ctx.sides.swap(0, 1);
             }
-            let mut opts = options(10_000, 1e-6);
+            let mut opts = options(10_000, 2.);
             opts.threads = threads;
             let mut session = SolverSession::new(ctx.clone(), make_state(&ctx), opts.into());
             let limits = AdvanceOptions {
-                focus: FocusTarget::Pair(0, 0),
+                focus,
                 focus_goal: Some(goal),
                 ..opts.into()
             };
@@ -364,6 +431,7 @@ fn pair_goals_resume_after_node_and_memory_caps_in_serial_and_parallel() {
                     })
                     .unwrap();
                 nested(&before, &next.result);
+                assert!(next.root_converged);
                 assert_eq!(next.result.stop_reason.as_deref(), stop);
                 assert_eq!(next.focus_satisfied, stop.is_none());
                 let truth = if reverse { -1. } else { 1. };
@@ -389,6 +457,12 @@ fn pair_goals_resume_after_node_and_memory_caps_in_serial_and_parallel() {
 
 #[test]
 fn every_publication_encloses_the_solved_chance_and_mixed_games() {
+    for focus in [FocusTarget::Root, FocusTarget::Pair(0, 0)] {
+        check_publications(focus);
+    }
+}
+
+fn check_publications(focus: FocusTarget) {
     use crate::solver::frontier::{select_frontier, FrontierAction, FrontierScratch};
     use crate::solver::search::frontier_config;
     // A 2x2 subgame with diagonal (1,d) and both off-diagonal payoffs
@@ -413,7 +487,7 @@ fn every_publication_encloses_the_solved_chance_and_mixed_games() {
             let run = Advance::new(
                 session.shared(),
                 AdvanceOptions {
-                    focus: FocusTarget::Pair(0, 0),
+                    focus,
                     focus_goal: Some(goal),
                     ..Default::default()
                 },

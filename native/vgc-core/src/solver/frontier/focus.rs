@@ -93,7 +93,7 @@ pub(super) fn choose(
     let priority = turn % 3;
     let col = matches!(focus, FocusTarget::Col(_));
     let lower = match focus {
-        FocusTarget::Pair(..) => turn.is_multiple_of(2),
+        FocusTarget::Pair(..) => config.lower_target().is_some() || turn.is_multiple_of(2),
         _ => (priority == 0) != col,
     };
     let (rows, cols) = focus.ranges(matrix);
