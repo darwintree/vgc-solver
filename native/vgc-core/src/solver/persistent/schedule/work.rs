@@ -25,10 +25,10 @@ fn unpack(code: u32) -> (Class, usize) {
     ([Lower, Upper, Repair, Fair][n % 4], n / 4)
 }
 
-fn mark_spent(store: &mut Store, id: NodeId) -> Result<()> {
+fn mark_spent(store: &mut Store, id: NodeId, spent: [bool; 2]) -> Result<()> {
     let mut s = store.summary(id)?;
-    if !s.spent {
-        s.spent = true;
+    if s.spent != spent {
+        s.spent = spent;
         store.save(s)?;
         store.wake(s.parents)?;
     }
@@ -72,7 +72,7 @@ fn local_choice(
                 let (r, c) = if upper { (y, x) } else { (x, y) };
                 let k = r * view.cols + c;
                 let cell = view.at(k);
-                if !cell.live() {
+                if !cell.live(class) {
                     continue;
                 }
 
@@ -127,21 +127,30 @@ impl Scheduler {
             seen: view.at(k).bounds,
             ..Account::default()
         });
-        let trail = self.trails.entry(k).or_default();
+        // Keep sharing exact prefixes (including cycle deferrals) until
+        // crossing a split. Then pin that continuation to its direction.
+        let lane = (k, class.lane());
+        let shared = (k, SHARED_LANE);
+        let key = if self.trails.contains_key(&lane) {
+            lane
+        } else {
+            shared
+        };
+        let trail = self.trails.entry(key).or_default();
         if trail.raise_at != 0 && account.units >= trail.raise_at {
             trail.raise();
         }
         let probe = !trail.frames().is_empty() && account.units >= account.probe;
         if probe {
-            let top = view.at(k).select(true);
+            let top = view.at(k);
             account.probe = account.units + 32 + account.units.isqrt();
-            if top.more && !top.child.is_some_and(|(_, fresh)| fresh) {
+            if top.more && !top.overdue(class).is_some_and(|(_, fresh)| fresh) {
                 widen(&mut root.rev, store, game, k)?;
                 root.certify(store)?;
                 return Ok(0);
             }
             if top
-                .child
+                .overdue(class)
                 .is_some_and(|(child, _)| child != trail.frames()[0].0)
             {
                 trail.rewind();
@@ -150,7 +159,7 @@ impl Scheduler {
         // A backup can close the tip while this obligation is preempted.
         let mut id = trail.focus();
         let mut s = store.summary(id)?;
-        while id != ROOT && (s.spent || s.bounds.lower == s.bounds.upper) {
+        while id != ROOT && (class.exhausted(s) || s.bounds.lower == s.bounds.upper) {
             trail.pop();
             id = trail.focus();
             s = store.summary(id)?;
@@ -159,16 +168,14 @@ impl Scheduler {
         let mut local;
         let local_view;
         let (rev, selection, cell) = if id == ROOT {
-            let fair = probe || class == Fair;
-            let mut cell = view.at(k).select(fair);
-            if cell.child.is_some_and(|(id, _)| !trail.allows(id)) {
+            let mut cell = view.at(k);
+            if cell.child(class).is_some_and(|(id, _)| !trail.allows(id)) {
                 let g = root
                     .rev
                     .inspect_group(store, k as u32, |child| trail.allows(child))?;
-                if let Some(next) = if fair { g.overdue } else { g.best } {
-                    cell.child = Some((next.id, next.model.len == 0));
-                } else if cell.more {
-                    cell.child = None;
+                let filtered = view::Cell::from_group(&g);
+                if filtered.live(class) {
+                    cell = filtered;
                 } else {
                     // All shallow continuations have been tried.
                     trail.raise();
@@ -177,18 +184,18 @@ impl Scheduler {
             (&mut root.rev, k, cell)
         } else {
             local = Revision::load(store, s)?;
-            local_view = View::filtered(store, &local, class == Fair, |child| trail.allows(child))?;
+            local_view = View::filtered(store, &local, |child| trail.allows(child))?;
             let region = store.region(id)?;
             let rows = game.action_order(&region, 0, local_view.rows)?;
             let cols = game.action_order(&region, 1, local_view.cols)?;
             validate(&rows, local_view.rows)?;
             validate(&cols, local_view.cols)?;
             let Some(choice) = local_choice(&local_view, &rows, &cols, class, self.target) else {
-                if local_view.blocked {
+                if local_view.blocked(class) {
                     trail.defer_branch(account.units, false);
                 } else {
                     trail.pop();
-                    mark_spent(store, id)?;
+                    mark_spent(store, id, local_view.spent())?;
                 }
                 return Ok(depth);
             };
@@ -197,15 +204,19 @@ impl Scheduler {
         };
         // Interleave discovery with exploitation. Fresh children are
         // initialized before extending an already large Cartesian product.
-        let request = cell.more
-            && cell
-                .child
-                .is_none_or(|(_, fresh)| !fresh && account.units % 4 == 3);
+        let candidate = if probe && id == ROOT {
+            cell.overdue(class)
+                .filter(|&(id, _)| trail.allows(id))
+                .or(cell.child(class))
+        } else {
+            cell.child(class)
+        };
+        let request =
+            cell.more && candidate.is_none_or(|(_, fresh)| !fresh && account.units % 4 == 3);
         // A high-mass child may win the normal ranking while a smaller
         // sibling is still unvisited. Spend a widening turn on it first.
         let sibling = cell
-            .select(true)
-            .child
+            .overdue(class)
             .filter(|&(id, fresh)| fresh && trail.allows(id));
         if request && sibling.is_none() {
             widen(rev, store, game, selection)?;
@@ -219,7 +230,7 @@ impl Scheduler {
             }
             return Ok(depth);
         }
-        let selected = if request { sibling } else { cell.child };
+        let selected = if request { sibling } else { candidate };
         let (child, _) = selected.ok_or(Error::Corrupt("missing continuation"))?;
         if id == ROOT {
             account.probe = account.units + 32 + account.units.isqrt();
@@ -233,10 +244,18 @@ impl Scheduler {
             backup(store, child)?;
             next = store.summary(child)?;
         }
-        if next.n_rows != 0 && next.bounds.lower < next.bounds.upper && !next.spent && child != ROOT
+        if next.n_rows != 0
+            && next.bounds.lower < next.bounds.upper
+            && !class.exhausted(next)
+            && child != ROOT
         {
-            let fork = cell.more || cell.multiple || (id != ROOT && (s.n_rows > 1 || s.n_cols > 1));
-            trail.descend(child, fork, cell.more || cell.multiple, account.units);
+            let chance = cell.more || cell.multiple[class.lane()];
+            let fork = chance || (id != ROOT && (s.n_rows > 1 || s.n_cols > 1));
+            trail.descend(child, fork, chance, account.units);
+            if cell.split && key == shared {
+                let pinned = self.trails.remove(&shared).unwrap();
+                self.trails.insert(lane, pinned);
+            }
         }
         Ok(depth)
     }
@@ -257,7 +276,8 @@ impl Scheduler {
         // both deferral and consecutive propagation so neither can starve.
         let fresh = node.queued
             && self.round % 8 != 7
-            && action.is_some_and(|(_, k)| v.at(k).child.is_some_and(|(_, fresh)| fresh));
+            && action
+                .is_some_and(|(class, k)| v.at(k).child(class).is_some_and(|(_, fresh)| fresh));
         if store.pending() && (action.is_none() || (!fresh && self.backups < 3)) {
             let id = store.pop()?.ok_or(Error::Corrupt("work queue"))?;
             let s = store.summary(id)?;
@@ -279,14 +299,15 @@ impl Scheduler {
                 backup(store, id)?;
                 if s.n_rows != 0 {
                     if store.summary(id)?.bounds != s.bounds {
-                        if let Some(trail) = self.trails.get_mut(&k) {
-                            trail.improved(id);
+                        for lane in 0..=SHARED_LANE {
+                            if let Some(trail) = self.trails.get_mut(&(k, lane)) {
+                                trail.improved(id);
+                            }
                         }
                     }
                     let r = Revision::load(store, s)?;
-                    if !View::read(store, &r, false)?.live() {
-                        mark_spent(store, id)?;
-                    }
+                    let spent = View::read(store, &r)?.spent();
+                    mark_spent(store, id, spent)?;
                 }
             }
             self.bill(class, k, u64::from(id != ROOT));

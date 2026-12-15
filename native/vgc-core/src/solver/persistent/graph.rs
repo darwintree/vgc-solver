@@ -32,7 +32,11 @@ pub trait Game {
 
 pub struct Outcome {
     pub probability_lower: Score,
+    /// Exact child, or the lower corner of a certified monotone box.
     pub successor: Region,
+    /// A distinct upper endpoint shares the same event and probability.
+    /// Only sparse games can supply boxes.
+    pub upper_successor: Option<Region>,
 }
 
 pub enum Expansion {
@@ -81,6 +85,9 @@ pub(super) fn expand(store: &mut Store, id: NodeId, expansion: Expansion) -> Res
             for outcomes in cells {
                 e.count(outcomes.len())?;
                 for outcome in outcomes {
+                    if outcome.upper_successor.is_some() {
+                        return Err(Error::Invalid("directional outcome in dense matrix"));
+                    }
                     let child = store.intern(&outcome.successor)?;
                     if store.directed && store.summary(child)?.model.len == 0 {
                         store.enqueue(child)?;

@@ -154,6 +154,8 @@ fn doubles_cartesian_hp_cursor_widens_in_batches_across_restart() -> Result<()> 
         p.stats.spe = 150 - 30 * s as u16;
         p.stats.atk = 150;
         p.moves[0].base_power = 120;
+        // Exercise the fully opaque high-fanout fallback.
+        p.moves[0].opt_hp_monotone = 3;
         let mut partner = p.clone();
         partner.stats.spe -= 10;
         side.team.push(partner);
@@ -242,6 +244,7 @@ fn full_cursor_distribution_matches_concrete_native_damage_rolls() -> Result<()>
         mon.max_hp = 400;
         mon.stats.atk = 140;
         mon.moves[0].base_power = 85;
+        mon.moves[0].opt_hp_monotone = 3;
     }
     let state = make_state(&ctx);
     let game = NativeGame::new(ctx.clone())?;

@@ -34,7 +34,7 @@ pub struct NodeSummary {
     pub n_rows: u32,
     pub n_cols: u32,
     // Scheduling only. A spent node has no fresh work, not necessarily an exact proof.
-    pub spent: bool,
+    pub spent: [bool; 2],
     pub origin: u32,
     pub visits: u64,
 }
@@ -354,7 +354,7 @@ impl Store {
             queued: false,
             n_rows: 0,
             n_cols: 0,
-            spent: false,
+            spent: [false; 2],
             origin: 0,
             visits: 0,
         })?;

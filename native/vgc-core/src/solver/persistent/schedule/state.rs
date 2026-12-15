@@ -5,7 +5,8 @@ use crate::solver::persistent::codec::{Decoder, Encoder};
 
 const LEGACY: u32 = 10;
 const TRAILS: u32 = 11;
-const TAG: u32 = 12;
+const SHARED: u32 = 12;
+const TAG: u32 = 13;
 
 impl Scheduler {
     fn encode(&self, cache: [u64; 2]) -> Result<Vec<u8>> {
@@ -52,20 +53,26 @@ impl Scheduler {
                 e.u64(n);
             }
             e.bounds(a.seen);
-            let empty = Trail::default();
-            let trail = self.trails.get(&k).unwrap_or(&empty);
-            e.u64(trail.horizon);
-            e.u64(trail.raise_at);
-            e.count(trail.frames().len())?;
-            for &(id, fork) in trail.frames() {
-                e.u64(id.0);
-                e.u32(fork as u32);
-            }
-            let mut deferred: Vec<_> = trail.deferred.iter().copied().collect();
-            deferred.sort_unstable();
-            e.count(deferred.len())?;
-            for id in deferred {
-                e.u64(id.0);
+            let lanes = [0, 1, 2, SHARED_LANE].map(|lane| self.trails.get(&(k, lane)));
+            let mask = lanes
+                .iter()
+                .enumerate()
+                .fold(0, |mask, (i, t)| mask | ((t.is_some() as u32) << i));
+            e.u32(mask);
+            for trail in lanes.into_iter().flatten() {
+                e.u64(trail.horizon);
+                e.u64(trail.raise_at);
+                e.count(trail.frames().len())?;
+                for &(id, fork) in trail.frames() {
+                    e.u64(id.0);
+                    e.u32(fork as u32);
+                }
+                let mut deferred: Vec<_> = trail.deferred.iter().copied().collect();
+                deferred.sort_unstable();
+                e.count(deferred.len())?;
+                for id in deferred {
+                    e.u64(id.0);
+                }
             }
         }
         Ok(e.finish())
@@ -78,7 +85,7 @@ impl Scheduler {
         }
         let mut d = Decoder::checked(&data)?;
         let tag = d.tag()?;
-        if !matches!(tag, TAG | TRAILS | LEGACY) {
+        if !matches!(tag, TAG | SHARED | TRAILS | LEGACY) {
             return Err(Error::Corrupt("schedule version"));
         }
         let mut state = Self {
@@ -90,7 +97,7 @@ impl Scheduler {
             elapsed_ms: d.u64()?,
             ..Self::default()
         };
-        if tag == TAG {
+        if tag >= SHARED {
             state.selections = d.u64()?;
             state.fair_turns = d.u64()?;
             if state.fair_turns > state.selections || state.selections > state.round {
@@ -132,7 +139,7 @@ impl Scheduler {
                 cold: d.u64()?,
             });
         }
-        for _ in 0..d.count(132)? {
+        for _ in 0..d.count(112)? {
             let k = d.u32()? as usize;
             let account = Account {
                 units: d.u64()?,
@@ -156,7 +163,18 @@ impl Scheduler {
                 by_class: [d.u64()?, d.u64()?, d.u64()?, d.u64()?],
                 seen: d.bounds()?,
             };
-            if tag != LEGACY {
+            let mask = match tag {
+                LEGACY => 0,
+                TAG => d.u32()?,
+                _ => 1 << SHARED_LANE,
+            };
+            if mask > 15 {
+                return Err(Error::Corrupt("trail lanes"));
+            }
+            for lane in 0..=SHARED_LANE {
+                if mask & (1 << lane) == 0 {
+                    continue;
+                }
                 let mut trail = Trail::default();
                 trail.horizon = d.u64()?;
                 trail.raise_at = d.u64()?;
@@ -182,7 +200,7 @@ impl Scheduler {
                         return Err(Error::Corrupt("deferred child"));
                     }
                 }
-                state.trails.insert(k, trail);
+                state.trails.insert((k, lane), trail);
             }
             if k >= state.order.len() * state.replies.len()
                 || state.accounts.insert(k, account).is_some()

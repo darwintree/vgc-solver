@@ -110,6 +110,7 @@ fn edge(to: u32, p: Score) -> Outcome {
     Outcome {
         probability_lower: p,
         successor: state(to),
+        upper_successor: None,
     }
 }
 
@@ -379,6 +380,7 @@ mod native;
 mod revisions;
 
 mod closure;
+mod corners;
 mod cursors;
 mod scheduler;
 mod storage;

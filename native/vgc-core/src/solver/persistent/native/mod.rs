@@ -1,7 +1,9 @@
 //! Native action numbers are indices in legal_side_actions, before any
 //! heuristic sorting. The versioned context key is part of every exact state.
 mod cursor;
+mod folding;
 use super::*;
+use crate::solver::signatures::MonotoneAnalyzer;
 use crate::{
     abi::{
         decode_persistent_state, decode_static_context, encode_persistent_state,
@@ -28,7 +30,7 @@ fn engine_key() -> u64 {
         // action order or cursor semantics, even at the same package version.
         macro_rules! sources {
             ($($path:literal),*) => {{
-                let mut bytes=b"vgc-proof-native-v1".to_vec();
+                let mut bytes=b"vgc-proof-native-v2".to_vec();
                 bytes.extend(ABI_VERSION.to_le_bytes());
                 $(bytes.extend(include_bytes!(concat!("../../../",$path,".rs")));)*
                 Region::exact(bytes).fingerprint()
@@ -59,12 +61,16 @@ fn engine_key() -> u64 {
             "engine/switch",
             "engine/turn",
             "solver/persistent/native/mod",
-            "solver/persistent/native/cursor"
+            "solver/persistent/native/cursor",
+            "solver/persistent/native/folding",
+            "solver/signatures/analyzer",
+            "solver/signatures/analyzer_hp"
         )
     })
 }
 
 pub struct NativeGame {
+    analyzer: MonotoneAnalyzer,
     ctx: StaticContext,
     key: [u8; 20],
 }
@@ -75,14 +81,18 @@ impl NativeGame {
             return Err(Error::Invalid("unsupported native context"));
         }
         let mut key = [0; 20];
-        key[..4].copy_from_slice(b"VGC1");
+        key[..4].copy_from_slice(b"VGC2");
         key[4..12].copy_from_slice(&engine_key().to_le_bytes());
         key[12..].copy_from_slice(
             &Region::exact(encode_static_context(&ctx))
                 .fingerprint()
                 .to_le_bytes(),
         );
-        Ok(Self { ctx, key })
+        Ok(Self {
+            analyzer: MonotoneAnalyzer::new(&ctx),
+            ctx,
+            key,
+        })
     }
 
     pub fn start(
@@ -222,7 +232,7 @@ impl Game for NativeGame {
         if eq_cols.is_empty() {
             eq_cols.push(col);
         }
-        let (total, data) = cursor::build(ctx, step, &mut scratch)?;
+        let (total, data) = cursor::build(self, step, &mut scratch)?;
         Ok(Chance {
             rows: eq_rows,
             cols: eq_cols,

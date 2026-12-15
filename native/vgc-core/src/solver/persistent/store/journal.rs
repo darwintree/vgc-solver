@@ -23,7 +23,13 @@ impl NodeSummary {
         // Reserved zero padding in Phase 1A summaries.
         e.u32(self.n_rows);
         e.u32(self.n_cols);
-        e.u32(self.spent as u32);
+        // Legacy zero/one mean neither/both directions exhausted.
+        e.u32(match self.spent {
+            [false, false] => 0,
+            [true, true] => 1,
+            [true, false] => 2,
+            [false, true] => 3,
+        });
         e.u32(self.origin);
         e.u64(self.visits);
         e.page()
@@ -44,7 +50,13 @@ impl NodeSummary {
             queued: d.u32()? != 0,
             n_rows: d.u32()?,
             n_cols: d.u32()?,
-            spent: d.u32()? != 0,
+            spent: match d.u32()? {
+                0 => [false; 2],
+                1 => [true; 2],
+                2 => [true, false],
+                3 => [false, true],
+                _ => return Err(Error::Corrupt("spent directions")),
+            },
             origin: d.u32()?,
             visits: d.u64()?,
         })

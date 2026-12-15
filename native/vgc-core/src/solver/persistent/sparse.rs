@@ -74,6 +74,11 @@ impl CursorSource {
     }
 }
 
+// Summary pages have 128-byte offsets in a u64 address space, so a
+// valid NodeId never uses bit 63. Exact entries retain the original
+// (mass, child) layout. Only a split entry has a third u64.
+const SPLIT: u64 = 1 << 63;
+
 struct Group {
     id: CellId,
     coordinates: Vec<u32>,
@@ -178,7 +183,7 @@ impl Group {
     fn scan(
         &self,
         store: &mut Store,
-        mut child: impl FnMut(&mut Store, NodeId, Score) -> Result<Interval>,
+        mut child: impl FnMut(&mut Store, NodeId, Score, [bool; 2]) -> Result<Interval>,
     ) -> Result<Interval> {
         let mut head = self.head;
         let mut end = self.done;
@@ -199,7 +204,21 @@ impl Group {
             }
             for _ in 0..n {
                 let p = d.score()?;
-                gains.add(p, child(store, NodeId(d.u64()?), p)?)?;
+                let word = d.u64()?;
+                let lower = NodeId(word & !SPLIT);
+                let bounds = if word & SPLIT == 0 {
+                    child(store, lower, p, [true, true])?
+                } else {
+                    let upper = NodeId(d.u64()?);
+                    if upper == lower || upper.0 >= SPLIT {
+                        return Err(Error::Corrupt("corner pair"));
+                    }
+                    // Dependency order is immutable, including on replay.
+                    let lo = child(store, lower, p, [true, false])?;
+                    let hi = child(store, upper, p, [false, true])?;
+                    Interval::new(lo.lower, hi.upper)?
+                };
+                gains.add(p, bounds)?;
             }
             d.end()?;
             head = prev;
@@ -224,14 +243,18 @@ impl Group {
     }
 }
 
+// Only the ID and initialization status need to stay in the root view.
+pub(super) type Candidate = (NodeId, bool);
+
 pub(super) struct Selection<'a> {
     pub keys: &'a [u32],
     pub bounds: Interval,
     pub more: bool,
-    pub best: Option<NodeSummary>,
-    pub overdue: Option<NodeSummary>,
-    pub blocked: bool,
-    pub multiple: bool,
+    pub best: [Option<Candidate>; 2],
+    pub overdue: [Option<Candidate>; 3],
+    pub blocked: [bool; 2],
+    pub multiple: [bool; 3],
+    pub split: bool,
 }
 
 // MODEL kinds 0 and 1 belong to terminal and dense game expansions.
@@ -545,20 +568,31 @@ impl Revision {
         let g = &self.groups[self
             .find(key)
             .ok_or(Error::Corrupt("root link coordinate"))?];
-        let mut blocked = false;
-        let mut first = None;
-        let mut multiple = false;
-        let mut overdue = None;
-        let mut least = None;
-        let mut best = None;
-        let mut priority = None;
-        let bounds = g.scan(store, |store, id, p| {
+        let mut blocked = [false; 2];
+        let mut first = [None; 3];
+        let mut multiple = [false; 3];
+        let mut split = false;
+        let mut overdue = [None; 3];
+        let mut least = [None; 3];
+        let mut best = [None; 2];
+        let mut priority = [None; 2];
+        let bounds = g.scan(store, |store, id, p, mut sides| {
+            split |= sides != [true; 2];
             let child = store.summary(id)?;
             let b = child.bounds;
-            if p > Score::ZERO && b.lower < b.upper && !child.spent && id != self.owner {
-                multiple |= *first.get_or_insert(id) != id;
+            for (live, spent) in sides.iter_mut().zip(child.spent) {
+                *live &= !spent;
+            }
+            if p > Score::ZERO && b.lower < b.upper && sides.contains(&true) && id != self.owner {
+                for (i, live) in sides.into_iter().chain([true]).enumerate() {
+                    if live {
+                        multiple[i] |= *first[i].get_or_insert(id) != id;
+                    }
+                }
                 if !allowed(id) {
-                    blocked = true;
+                    for (flag, live) in blocked.iter_mut().zip(sides) {
+                        *flag |= live;
+                    }
                     return Ok(b);
                 }
                 let gain = (p.ticks() as u128) * (b.upper.ticks() - b.lower.ticks()) as u128;
@@ -568,13 +602,19 @@ impl Revision {
                     std::cmp::Reverse(id),
                 );
                 let fair = (std::cmp::Reverse(child.visits), rank);
-                if least.is_none_or(|old| fair > old) {
-                    least = Some(fair);
-                    overdue = Some(child);
+                // Directional probes use their own least-visited child.
+                // Fair (index 2) ranges over the union of both endpoints.
+                for (i, live) in sides.into_iter().chain([true]).enumerate() {
+                    if live && least[i].is_none_or(|old| fair > old) {
+                        least[i] = Some(fair);
+                        overdue[i] = Some((id, child.model.len == 0));
+                    }
                 }
-                if priority.is_none_or(|old| rank > old) {
-                    priority = Some(rank);
-                    best = Some(child);
+                for (i, live) in sides.into_iter().enumerate() {
+                    if live && priority[i].is_none_or(|old| rank > old) {
+                        priority[i] = Some(rank);
+                        best[i] = Some((id, child.model.len == 0));
+                    }
                 }
             }
             Ok(b)
@@ -587,6 +627,7 @@ impl Revision {
             overdue,
             blocked,
             multiple,
+            split,
         })
     }
 
@@ -675,10 +716,20 @@ impl Revision {
                         .checked_add(p.ticks())
                         .ok_or(Error::Invalid("mass overflow"))?,
                 )?;
-                let child = store.intern(&out.successor)?;
-                store.link(child, self.owner, Some(g.coordinates[0]))?;
+                let lower = store.intern(&out.successor)?;
+                let upper = match out.upper_successor {
+                    Some(region) => store.intern(&region)?,
+                    None => lower,
+                };
+                store.link(lower, self.owner, Some(g.coordinates[0]))?;
                 e.u64(p.ticks());
-                e.u64(child.0);
+                if lower == upper {
+                    e.u64(lower.0);
+                } else {
+                    store.link(upper, self.owner, Some(g.coordinates[0]))?;
+                    e.u64(lower.0 | SPLIT);
+                    e.u64(upper.0);
+                }
             }
             g.done += count as u64;
             g.head = store.append(BATCH, &e.0)?;
@@ -721,7 +772,7 @@ impl Revision {
             {
                 continue;
             }
-            let b = group.scan(store, |store, id, _| child(store, id))?;
+            let b = group.scan(store, |store, id, _, _| child(store, id))?;
             for &k in &group.coordinates {
                 let (i, j) = (k as usize / self.cols.len(), k as usize % self.cols.len());
                 let (lo, hi) = (b.lower.ticks(), S - b.upper.ticks());

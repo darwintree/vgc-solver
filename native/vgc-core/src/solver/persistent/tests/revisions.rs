@@ -181,7 +181,7 @@ fn close_terminal(g: &mut PersistentGraph, state_id: u32, value: Score) -> Resul
     Ok(())
 }
 
-fn facts(dir: &Temp, mut visit: impl FnMut(u32, &[u8])) -> Result<()> {
+pub(super) fn facts(dir: &Temp, mut visit: impl FnMut(u32, &[u8])) -> Result<()> {
     let file = fs::read(dir.0.join("facts.seg"))?;
     let mut bytes = file.as_slice();
     while !bytes.is_empty() {

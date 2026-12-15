@@ -3,25 +3,44 @@
 use super::*;
 use rustc_hash::FxHashMap;
 
+use sparse::Candidate;
+
 #[derive(Clone, Copy)]
 pub(super) struct Cell {
     pub bounds: Interval,
     pub more: bool,
-    pub child: Option<(NodeId, bool)>,
-    overdue: Option<(NodeId, bool)>,
-    pub multiple: bool,
+    best: [Option<Candidate>; 2],
+    overdue: [Option<Candidate>; 3],
+    pub multiple: [bool; 3],
+    pub split: bool,
 }
 
 impl Cell {
-    pub fn live(self) -> bool {
-        self.more || self.child.is_some()
+    pub fn from_group(g: &sparse::Selection<'_>) -> Self {
+        Self {
+            bounds: g.bounds,
+            more: g.more,
+            best: g.best,
+            overdue: g.overdue,
+            multiple: g.multiple,
+            split: g.split,
+        }
     }
 
-    pub fn select(mut self, fair: bool) -> Self {
-        if fair {
-            self.child = self.overdue;
+    pub fn live(self, class: Class) -> bool {
+        self.more || self.child(class).is_some()
+    }
+
+    pub fn child(self, class: Class) -> Option<Candidate> {
+        if class == Fair {
+            self.overdue(class)
+        } else {
+            self.best[class.lane()]
         }
-        self
+    }
+
+    pub fn overdue(self, class: Class) -> Option<Candidate> {
+        self.overdue[class.lane()]
     }
 }
 
@@ -31,7 +50,7 @@ pub(in crate::solver::persistent) struct View {
     pub(super) cells: FxHashMap<usize, Cell>,
     pub(super) row_upper: Vec<Score>,
     pub(super) col_lower: Vec<Score>,
-    pub(super) blocked: bool,
+    blocked: [bool; 2],
     // Weighted gains for the actual revision, independent of the
     // scheduler's current challenger. Each change touches just two sums.
     lower: Vec<u128>,
@@ -47,18 +66,13 @@ pub(in crate::solver::persistent) struct View {
 }
 
 impl View {
-    pub(in crate::solver::persistent) fn read(
-        store: &mut Store,
-        rev: &Revision,
-        fair: bool,
-    ) -> Result<Self> {
-        Self::filtered(store, rev, fair, |_| true)
+    pub(in crate::solver::persistent) fn read(store: &mut Store, rev: &Revision) -> Result<Self> {
+        Self::filtered(store, rev, |_| true)
     }
 
     pub(super) fn filtered(
         store: &mut Store,
         rev: &Revision,
-        fair: bool,
         allowed: impl Fn(NodeId) -> bool,
     ) -> Result<Self> {
         let (r, c) = rev.weights();
@@ -70,7 +84,7 @@ impl View {
             cells: FxHashMap::default(),
             row_upper: vec![Score::ONE; r.len()],
             col_lower: vec![Score::ZERO; c.len()],
-            blocked: false,
+            blocked: [false; 2],
             lower: vec![0; c.len()],
             complement: vec![0; r.len()],
             pure_lower: 0,
@@ -83,7 +97,7 @@ impl View {
             lower_changed: false,
         };
         for key in rev.keys() {
-            v.refresh(store, rev, key, fair, &allowed)?;
+            v.refresh(store, rev, key, &allowed)?;
         }
         Ok(v)
     }
@@ -93,20 +107,13 @@ impl View {
         store: &mut Store,
         rev: &Revision,
         key: u32,
-        fair: bool,
         allowed: impl Fn(NodeId) -> bool,
     ) -> Result<()> {
         let g = rev.inspect_group(store, key, allowed)?;
-        self.blocked |= g.blocked;
-        let candidate = |s: NodeSummary| (s.id, s.model.len == 0);
-        let cell = Cell {
-            bounds: g.bounds,
-            more: g.more,
-            child: g.best.map(candidate),
-            overdue: g.overdue.map(candidate),
-            multiple: g.multiple,
+        for (flag, blocked) in self.blocked.iter_mut().zip(g.blocked) {
+            *flag |= blocked;
         }
-        .select(fair);
+        let cell = Cell::from_group(&g);
         let (rows, cols) = rev.weights();
         for &k in g.keys {
             let k = k as usize;
@@ -166,13 +173,25 @@ impl View {
         self.cells.get(&k).copied().unwrap_or(Cell {
             bounds: Interval::UNKNOWN,
             more: true,
-            child: None,
-            overdue: None,
-            multiple: false,
+            best: [None; 2],
+            overdue: [None; 3],
+            multiple: [false; 3],
+            split: false,
         })
     }
-    pub(super) fn live(&self) -> bool {
-        self.cells.len() < self.rows * self.cols || self.cells.values().any(|c| c.live())
+    pub(super) fn blocked(&self, class: Class) -> bool {
+        match class {
+            Fair => self.blocked.contains(&true),
+            _ => self.blocked[class.lane()],
+        }
+    }
+
+    pub(super) fn spent(&self) -> [bool; 2] {
+        [Lower, Upper].map(|class| {
+            !self.blocked(class)
+                && self.cells.len() == self.rows * self.cols
+                && !self.cells.values().any(|c| c.live(class))
+        })
     }
     pub(super) fn potential(&self, action: usize, upper: bool) -> u64 {
         if upper {
@@ -210,7 +229,7 @@ impl Root {
 
     fn load(store: &mut Store, node: NodeSummary) -> Result<Self> {
         let rev = Revision::load(store, node)?;
-        let view = View::read(store, &rev, false)?;
+        let view = View::read(store, &rev)?;
         store.dirty_root.clear();
         Ok(Self {
             rev,
@@ -228,13 +247,13 @@ impl Root {
             // Legacy links have no coordinate. Refresh in place so visits
             // that only change child ranking still preserve both caches.
             for key in self.rev.keys() {
-                self.view.refresh(store, &self.rev, key, false, |_| true)?;
+                self.view.refresh(store, &self.rev, key, |_| true)?;
             }
             store.dirty_root.clear();
         } else if !store.dirty_root.is_empty() {
             let mut keys = std::mem::take(&mut store.dirty_root);
             for k in keys.drain() {
-                self.view.refresh(store, &self.rev, k, false, |_| true)?;
+                self.view.refresh(store, &self.rev, k, |_| true)?;
             }
             store.dirty_root = keys;
         }
@@ -259,8 +278,10 @@ impl Root {
                     a.seen = bounds;
                     a.cold = 0;
                     a.until = 0;
-                    if let Some(trail) = state.trails.get_mut(&k) {
-                        trail.rewind();
+                    for lane in 0..=SHARED_LANE {
+                        if let Some(trail) = state.trails.get_mut(&(k, lane)) {
+                            trail.rewind();
+                        }
                     }
                 }
             }

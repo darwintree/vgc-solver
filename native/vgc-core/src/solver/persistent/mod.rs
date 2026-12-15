@@ -3,8 +3,10 @@
 //!
 //! The trusted inputs are canonical states, complete action sets, terminal
 //! scores and lower bounds on disjoint transition masses supplied by Game.
-//! Verification needs no simulator. It replays integer certificates against
-//! those immutable facts. Unknown successors contribute zero gain on both sides.
+//! For directional events Game also certifies that the two corners bound
+//! every concrete successor in the event. Verification replays integer
+//! certificates against these immutable facts without a simulator.
+//! Unknown successors contribute zero gain on both sides.
 
 mod arithmetic;
 pub mod cli;

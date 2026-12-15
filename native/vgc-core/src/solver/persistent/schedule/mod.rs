@@ -30,6 +30,27 @@ pub enum Class {
     Fair,
 }
 use Class::*;
+
+const SHARED_LANE: usize = 3;
+
+impl Class {
+    // Lower and Repair share a continuation. A preempting Upper or Fair
+    // turn must never inherit a path through the other corner.
+    fn lane(self) -> usize {
+        match self {
+            Lower | Repair => 0,
+            Upper => 1,
+            Fair => 2,
+        }
+    }
+
+    fn exhausted(self, node: NodeSummary) -> bool {
+        match self {
+            Fair => node.spent == [true; 2],
+            _ => node.spent[self.lane()],
+        }
+    }
+}
 const SHARES: [i64; 4] = [11, 4, 3, 2];
 const WHEEL: [Class; 20] = [
     Lower, Lower, Upper, Lower, Repair, Lower, Fair, Lower, Upper, Lower, Lower, Repair, Lower,
@@ -86,7 +107,7 @@ pub(super) struct Scheduler {
     replies: Vec<usize>,
     pub(super) best: Vec<u64>,
     accounts: FxHashMap<usize, Account>,
-    trails: FxHashMap<usize, Trail>,
+    trails: FxHashMap<(usize, usize), Trail>,
     rows: Vec<Hypothesis>,
     debt: [i64; 4],
     pub(super) round: u64,
@@ -263,7 +284,7 @@ impl Scheduler {
             for &c in &columns {
                 let cell = v.at(r * v.cols + c);
                 if cell.bounds.upper == Score::ONE {
-                    if let Some((id, _)) = cell.child {
+                    if let Some((id, _)) = cell.child(Upper) {
                         // A transposition shared by several columns of the
                         // same row only discharges one opposing obligation.
                         let (last, count) = common.entry(id).or_insert((usize::MAX, 0));
@@ -283,7 +304,7 @@ impl Scheduler {
             let mut try_column = |c: usize| {
                 let k = r * v.cols + c;
                 let cell = v.at(k);
-                if !cell.live() || cell.bounds.lower == cell.bounds.upper {
+                if !cell.live(Upper) || cell.bounds.lower == cell.bounds.upper {
                     return false;
                 }
                 let a = self.account(k);
@@ -292,7 +313,7 @@ impl Scheduler {
                 }
                 let gain = S - cell.bounds.upper.ticks();
                 let shared = cell
-                    .child
+                    .child(Upper)
                     .and_then(|(id, _)| common.get(&id))
                     .map_or(0, |&(_, count)| count);
                 let support = mixed.map_or(c == counter && v.covered[c] > 0, |w| w.weights[c] > 0);
@@ -380,7 +401,7 @@ impl Scheduler {
                 };
                 let on_support = active(r) || replacement == Some(r);
                 if gain >= goal
-                    || !cell.live()
+                    || !cell.live(class)
                     || high <= low
                     || a.until > self.round
                     || (repair && !on_support && high <= reply)
@@ -414,7 +435,7 @@ impl Scheduler {
                 || c == counter
                 || root.lower.as_ref().is_some_and(|w| w.weights[r] > 0)
                 || root.upper.as_ref().is_some_and(|w| w.weights[c] > 0);
-            v.at(k).live().then_some((k, active))
+            v.at(k).live(Fair).then_some((k, active))
         })
     }
 
