@@ -66,6 +66,8 @@ src/stock-rule-profile.ts  跨线程规则一致性检查
 src/cases.ts             基础局面与六个突袭扩展局面
 src/demo.ts              命令行输出
 src/benchmark.ts         局面及 PP 可选的性能基准
+native/vgc-core/src/     原生 Rust 战斗引擎、多线程内存有界求解器（solver/search/、solver/dominance/）与磁盘持久证明引擎（solver/persistent/）
+native/vgc-core/src/bin/vgc-proof.rs  独立可续跑持久证明 CLI（start / resume / inspect / verify）
 ```
 
 ## 当前边界
