@@ -77,6 +77,44 @@ fn analyzer_1v1_monotone_modes() {
 }
 
 #[test]
+fn hp_range_matches_pointwise_checks_across_ability_thresholds() {
+    // A small odd maximum lets us exhaust all intervals, including zero and empty ranges.
+    const MAX_HP: u16 = 11;
+    let fire = mv(
+        b"ember",
+        TypeId::Fire,
+        MoveCategory::Special,
+        MoveSpecialKind::Standard,
+    );
+    let mut mon = poke(empty_ability(), empty_item(), vec![fire]);
+    mon.max_hp = MAX_HP;
+    for (game, idx) in [(GameType::Singles, 0), (GameType::Doubles, 1)] {
+        let team = vec![mon.clone(); idx + 1];
+        let mut ctx = make_ctx(game, team.clone(), team);
+        for threshold in 0..=5 {
+            let ab = &mut ctx.sides[1].team[idx].ability_spec;
+            ab.id_hash = fnv1a_id(b"threshold");
+            ab.opt_hp_threshold = threshold;
+            ab.pinch_type = TypeId::Fire;
+            let a = MonotoneAnalyzer::new(&ctx);
+            let mut st = make_state(&ctx);
+            for heal in [false, true] {
+                st.sides[1].pokemon[idx].aqua_ring = heal;
+                for lo in 0..=MAX_HP {
+                    for hi in 0..=MAX_HP {
+                        assert_eq!(
+                            a.is_poke_hp_range_monotone(&ctx, &st, 1, idx, lo, hi),
+                            (lo..=hi).all(|hp| a.is_poke_hp_monotone(&ctx, &st, 1, idx, hp)),
+                            "{game:?} threshold={threshold} heal={heal} {lo}..={hi}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn analyzer_doubles_survive_and_no_drain() {
     let tackle = mv(
         b"tackle",
@@ -118,6 +156,7 @@ fn analyzer_doubles_survive_and_no_drain() {
         a2.classify_poke_hp(&ctx2, &st2, 0, 0, 200),
         AxisMonoMode::NoDrainOpp
     );
+    assert!(!a2.is_poke_hp_range_monotone(&ctx2, &st2, 0, 0, 1, 200));
 }
 
 #[test]

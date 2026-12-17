@@ -15,6 +15,7 @@ pub mod protect;
 pub(crate) mod reclaim;
 mod residual;
 pub mod search;
+pub mod sided;
 pub mod signatures;
 pub mod worker;
 

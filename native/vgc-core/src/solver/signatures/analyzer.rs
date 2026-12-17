@@ -501,6 +501,24 @@ impl MonotoneAnalyzer {
         self.classify_poke_hp(ctx, state, side_idx, poke_idx, hp) == AxisMonoMode::Unconditional
     }
 
+    /// Equivalent to checking every HP in `lo..=hi` against the same state.
+    /// Both classifiers reject zero. For positive HP, the only varying gates
+    /// (current and potential Mega abilities) require hp <= max_hp / 3,
+    /// hp <= max_hp / 2, or hp < max_hp. Healing and all other checks are
+    /// fixed, so if hi passes, every smaller positive HP also passes.
+    #[inline]
+    pub(crate) fn is_poke_hp_range_monotone(
+        &self,
+        ctx: &StaticContext,
+        state: &PersistentState,
+        side_idx: usize,
+        poke_idx: usize,
+        lo: u16,
+        hi: u16,
+    ) -> bool {
+        lo > hi || (lo != 0 && self.is_poke_hp_monotone(ctx, state, side_idx, poke_idx, hi))
+    }
+
     /// Each proving action faces every opposing response. Precompute their
     /// union once so backup and Protect see the same evidence in O(m + n).
     pub fn action_flags(
