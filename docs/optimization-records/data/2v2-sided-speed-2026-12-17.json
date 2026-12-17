@@ -1,0 +1,2360 @@
+{
+  "depth": 10,
+  "warmup": 0,
+  "perTagRuns": 1,
+  "hash": "SHA-256 over JSON.stringify(scores) and JSON.stringify(witness) per side",
+  "runs": [
+    {
+      "tag": "old",
+      "key": "2700388082_r2",
+      "workers": 1,
+      "secondsPerSide": 240,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": true,
+      "peakMiB": 283.3,
+      "root": {
+        "lower": 0.5132640148142646,
+        "upper": 0.6069062500192206,
+        "width": 0.09364223520495596,
+        "widthPp": 9.364223520495596,
+        "under10pp": true
+      },
+      "prepareMs": 537.6655,
+      "searchMs": 183182.190458,
+      "totalMs": 184334.5085,
+      "sideSearchMs": [
+        109463.962875,
+        73718.227583
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "bb04b27bde6d6ca608210b3ec7668592a3991ac70fa4ed3311ac9b5bcac9b2e7",
+          "witnessSha256": "da4947e4e24f73497363139325c3b8a13b5d5dfb57b826b1db96aed0b8f88602",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 794193,
+          "transitions": 4369198,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              18,
+              0.35804599013413335
+            ],
+            [
+              44,
+              0.12798496194222186
+            ],
+            [
+              47,
+              0.5139690479236448
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "effaf5dfa3d8cdd6021ed75ffdaaeac366e6afcd9eac5133c4eaf9d0842bea5d",
+          "witnessSha256": "ab6d280ec7a43398bad9063f38ca6a81d9a999f3650998977d208df7d6796620",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 4166879,
+          "transitions": 2753976,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              73,
+              0.12244139623089975
+            ],
+            [
+              91,
+              0.049523430997694955
+            ],
+            [
+              93,
+              0.34107021600053056
+            ],
+            [
+              99,
+              0.4869649567708747
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "old",
+      "key": "2700388082_r3",
+      "workers": 1,
+      "secondsPerSide": 240,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "01f16c6c3ee06e956b14d0cde96266a35a39467fe9ed65e81c7d4dfa6175d77d",
+      "matching": true,
+      "peakMiB": 310.6,
+      "root": {
+        "lower": 0.531469598619199,
+        "upper": 0.6306002455199261,
+        "width": 0.09913064690072715,
+        "widthPp": 9.913064690072716,
+        "under10pp": true
+      },
+      "prepareMs": 28.50875000000001,
+      "searchMs": 192255.48162599996,
+      "totalMs": 192360.97525000002,
+      "sideSearchMs": [
+        110238.99091699999,
+        82016.49070899999
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "da401305d7288d4f2f13456f2652981361fd096055454dc97195f0a8011f0d47",
+          "witnessSha256": "f0ba3a7afc1a49c1526f00b201cb31a9b0d98cfb163070918d18babeb186cc6a",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 1005168,
+          "transitions": 4369198,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              18,
+              0.36331018176485436
+            ],
+            [
+              44,
+              0.10449017883217739
+            ],
+            [
+              47,
+              0.5321996394029683
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "7be1f1a045765cc898b8abbf628334317b8481463a19a3e931a3631fecf1fe04",
+          "witnessSha256": "6991ab999ae74677dbe50aaf9c0f5e1bcad50003f3f883ec2e6d2131ee258053",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 2692940,
+          "transitions": 3181230,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              73,
+              0.10459565003439274
+            ],
+            [
+              91,
+              0.07116669795432323
+            ],
+            [
+              93,
+              0.3392525879948709
+            ],
+            [
+              99,
+              0.48498506401641317
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "old",
+      "key": "2699726408_r2",
+      "workers": 1,
+      "secondsPerSide": 240,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "a69396898c19e3af400b0000ee42d6aaa02da61ce09450499db5e1be7f455a8f",
+      "stateSha256": "5920ca9ce50a79a9365c0c1a75ad344522476e11302909112d521ba7e93bc4c1",
+      "matching": true,
+      "peakMiB": 311.6,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 26.74975000000003,
+      "searchMs": 758.2780829999999,
+      "totalMs": 834.76775,
+      "sideSearchMs": [
+        456.075083,
+        302.203
+      ],
+      "sides": [
+        {
+          "candidates": [
+            47,
+            37,
+            17,
+            41,
+            7,
+            31,
+            40,
+            11
+          ],
+          "scoreSha256": "120a2e15db064112d7c5d7f31b318afbd3a6bd9fe06698f4891266827d14f335",
+          "witnessSha256": "48ff5c4f7b4dac60a8853b240ce0a1f129179ccd19ca27f720b7830f631d7612",
+          "cells": 768,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 339,
+          "transitions": 9933,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              47,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            32,
+            80,
+            37,
+            85,
+            35,
+            36,
+            53,
+            83
+          ],
+          "scoreSha256": "325de71b0802a1d95d769561b3898b723255ef713717040f9aea0f283c30a492",
+          "witnessSha256": "1b93d1ef7b858108651268c36486390124b2501f7448be630f01107b2a32e594",
+          "cells": 800,
+          "stop": "capacity",
+          "finishedDepth": 0,
+          "values": 0,
+          "transitions": 535,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              32,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "old",
+      "key": "2704411887_r3",
+      "workers": 1,
+      "secondsPerSide": 240,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "7ee3b73cfd83a8b123ee166aafbfb9f017c9b5c2978cd2d12c0ada7778eabc9f",
+      "stateSha256": "7c09ea5cd132741d061e3da0da885515292adbad9d9a57f1361d6ea45272bc4c",
+      "matching": true,
+      "peakMiB": 365,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 25.69762600000004,
+      "searchMs": 365.656041,
+      "totalMs": 423.015042,
+      "sideSearchMs": [
+        150.751458,
+        214.904583
+      ],
+      "sides": [
+        {
+          "candidates": [
+            15,
+            18,
+            7,
+            10,
+            155,
+            158,
+            154,
+            157
+          ],
+          "scoreSha256": "c81b729f203f61b4c363e82a3d19bb0fdc9a48d1bf8b523ab3dc39b50c6f29cb",
+          "witnessSha256": "8185e068c3b515d757148cfedbb2cbcfaefd9eb3463275234046126b11b75529",
+          "cells": 512,
+          "stop": "capacity",
+          "finishedDepth": 0,
+          "values": 0,
+          "transitions": 20,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              15,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            10,
+            17,
+            15,
+            23,
+            18,
+            63,
+            9,
+            58
+          ],
+          "scoreSha256": "b7d8240e7c746ee912e68dbdfcf50884d931505cbdf96043583fbe5767824d32",
+          "witnessSha256": "34f4d3f9126028f56b9ae165a93df136489d173b4e087b49d6508fe160e90d62",
+          "cells": 1600,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 0,
+          "transitions": 1601,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              10,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "old",
+      "key": "2704565612_r3",
+      "workers": 1,
+      "secondsPerSide": 240,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "dc670a6621fead098c84f4fac7a0d1f3a0f2f1031dd3988d4ad4554f3acf6b67",
+      "stateSha256": "3f7a76ec48767e5e8ba9223969b846c32129d8e88158803e85b1628d23a7ccac",
+      "matching": true,
+      "peakMiB": 384.1,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 26.38037499999998,
+      "searchMs": 1109.9098760000002,
+      "totalMs": 1188.8201669999999,
+      "sideSearchMs": [
+        582.2887920000001,
+        527.621084
+      ],
+      "sides": [
+        {
+          "candidates": [
+            57,
+            67,
+            1,
+            59,
+            11,
+            65,
+            49,
+            51
+          ],
+          "scoreSha256": "057fc7a32cc07cf301f7a5264d4fd8b6100737cce891f50f98b526eaa64b4b6a",
+          "witnessSha256": "54ea4295fe4a8c9dbdc0d6a95a04601e3b3681863663a5d28922b0270801c886",
+          "cells": 480,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 16,
+          "transitions": 3129,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              57,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            14,
+            11,
+            4,
+            8,
+            1,
+            54,
+            51,
+            5
+          ],
+          "scoreSha256": "b0445158422506d4305fa945a2f4e2a4ed992b33ca04666c44bfc1da5c5cd09d",
+          "witnessSha256": "10bb27f8cd4220c89db7450744aee971689cc854098f22d6573207d751914da3",
+          "cells": 640,
+          "stop": "capacity",
+          "finishedDepth": 0,
+          "values": 0,
+          "transitions": 60,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              14,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "old",
+      "key": "2702195166_r2",
+      "workers": 1,
+      "secondsPerSide": 240,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "c8f35ca812c20895037558398c791e57078607195f0b4f50cc64c1a7f185cff5",
+      "stateSha256": "f3e77aa50f13c1295b2b1973bfb09c0ccbb09373b85a73c7a51439f9fe1672e0",
+      "matching": true,
+      "peakMiB": 384.6,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 24.713000000000036,
+      "searchMs": 5213.262459,
+      "totalMs": 5278.707375,
+      "sideSearchMs": [
+        2024.110959,
+        3189.1515
+      ],
+      "sides": [
+        {
+          "candidates": [
+            27,
+            26,
+            9,
+            8,
+            29,
+            11,
+            45,
+            21
+          ],
+          "scoreSha256": "3c592a8fda57fd79c6cb4e43a57c4b564acaece2eb0c49c1973b6e4d0e0aa70f",
+          "witnessSha256": "f5c44269c5b139c2677ad2a0ab2d7f254ae595a4b6c711c9ba674f8e9a09bf97",
+          "cells": 480,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 738,
+          "transitions": 79978,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              27,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            0,
+            24,
+            26,
+            54,
+            2,
+            56,
+            1,
+            3
+          ],
+          "scoreSha256": "67fe0b507b9f2280bbb9c073cc2b4ebf43b1bf5ddef6f94fe4ba8c50468747d2",
+          "witnessSha256": "b5f373501d6d8a63d11965a0ef7bf94b8d3eeecedac601089dbbf7b24a8762c0",
+          "cells": 384,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 1211,
+          "transitions": 52014,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "old",
+      "key": "2700284144_r2",
+      "workers": 1,
+      "secondsPerSide": 240,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "aad0143fb14e4b4f6b18a47f8a0a7dc619795f97cfc418db38ad1415d09b5336",
+      "stateSha256": "3711fcc856b74588553f0b4c694314b02e3a158bc4a3f2b53a1f3692b360f677",
+      "matching": true,
+      "peakMiB": 316,
+      "root": {
+        "lower": 0.19350947606644925,
+        "upper": 1,
+        "width": 0.8064905239335508,
+        "widthPp": 80.64905239335508,
+        "under10pp": false
+      },
+      "prepareMs": 26.960041000000004,
+      "searchMs": 26470.467917,
+      "totalMs": 26621.132958,
+      "sideSearchMs": [
+        21307.718709,
+        5162.749208
+      ],
+      "sides": [
+        {
+          "candidates": [
+            3,
+            9,
+            45,
+            15,
+            21,
+            27,
+            33,
+            39
+          ],
+          "scoreSha256": "7fbc848db320aabc8a0d0eee36846e6d2b115e35fa7b2d9913fc95be7c24bb31",
+          "witnessSha256": "85cec70e80ea5a0833f1d4cf8d6386289ea5df399f2ffcf7a77d49bf33be3562",
+          "cells": 480,
+          "stop": "capacity",
+          "finishedDepth": 2,
+          "values": 16387,
+          "transitions": 2074508,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              9,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            46,
+            4,
+            49,
+            43,
+            7,
+            1,
+            37,
+            40
+          ],
+          "scoreSha256": "b52bb6f93001664b5225a830f959654e520ca53e8f7d26bb1512363f6ee4f6a6",
+          "witnessSha256": "f4ac9502e364aba33ae6b6493763538ce5668d063ac57aa7169a66c8addc7dbe",
+          "cells": 384,
+          "stop": "capacity",
+          "finishedDepth": 2,
+          "values": 7325,
+          "transitions": 301938,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              46,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "old",
+      "key": "2698512543_r2",
+      "workers": 1,
+      "secondsPerSide": 240,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "e37c45441e14bc1fe3945b80bd1ed83e1899418479dfc3c705089203044a6264",
+      "stateSha256": "87b2fb82ed64c2776c11f686a6108697e1851608f3d1c43f682e5e89613bc952",
+      "matching": true,
+      "peakMiB": 353,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 29.301584000000062,
+      "searchMs": 2920.3700000000003,
+      "totalMs": 2991.234541,
+      "sideSearchMs": [
+        354.844375,
+        2565.525625
+      ],
+      "sides": [
+        {
+          "candidates": [
+            21,
+            22,
+            3,
+            4,
+            9,
+            27,
+            18,
+            19
+          ],
+          "scoreSha256": "fc9f6486a65a50e8c695afd8d04309bba52e33e002f71f00a1f54b9e9bbf7e07",
+          "witnessSha256": "d379a8b48ba7df8f446b71e0726a4b030ce3d10c09d389155341fdbd89710aaf",
+          "cells": 960,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 75,
+          "transitions": 2997,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              21,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            99,
+            88,
+            94,
+            105,
+            87,
+            93,
+            100,
+            106
+          ],
+          "scoreSha256": "586b7cd18b88b4c6444389469b81485d3ab3290b82fa945267ad17c444bdb6db",
+          "witnessSha256": "56deb7c390c1dd862bf533edaac4194198492745bb77d9a990309c346a8c63e3",
+          "cells": 576,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 7676,
+          "transitions": 222430,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              99,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "one",
+      "key": "2700388082_r2",
+      "workers": 1,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": true,
+      "peakMiB": 371.328125,
+      "root": {
+        "lower": 0.5132640148142646,
+        "upper": 0.6069062500192206,
+        "width": 0.09364223520495596,
+        "widthPp": 9.364223520495596,
+        "under10pp": true
+      },
+      "prepareMs": 24.346791999999958,
+      "searchMs": 31456.267416000002,
+      "totalMs": 31531.379916,
+      "sideSearchMs": [
+        13832.182375,
+        17624.085041000002
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "bb04b27bde6d6ca608210b3ec7668592a3991ac70fa4ed3311ac9b5bcac9b2e7",
+          "witnessSha256": "da4947e4e24f73497363139325c3b8a13b5d5dfb57b826b1db96aed0b8f88602",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 685954,
+          "transitions": 602265,
+          "turnCacheHits": 3766933,
+          "share": [
+            [
+              18,
+              0.35804599013413335
+            ],
+            [
+              44,
+              0.12798496194222186
+            ],
+            [
+              47,
+              0.5139690479236448
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "effaf5dfa3d8cdd6021ed75ffdaaeac366e6afcd9eac5133c4eaf9d0842bea5d",
+          "witnessSha256": "ab6d280ec7a43398bad9063f38ca6a81d9a999f3650998977d208df7d6796620",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 3338917,
+          "transitions": 479556,
+          "turnCacheHits": 2274420,
+          "share": [
+            [
+              73,
+              0.12244139623089975
+            ],
+            [
+              91,
+              0.049523430997694955
+            ],
+            [
+              93,
+              0.34107021600053056
+            ],
+            [
+              99,
+              0.4869649567708747
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "one",
+      "key": "2700388082_r3",
+      "workers": 1,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "01f16c6c3ee06e956b14d0cde96266a35a39467fe9ed65e81c7d4dfa6175d77d",
+      "matching": true,
+      "peakMiB": 362.515625,
+      "root": {
+        "lower": 0.531469598619199,
+        "upper": 0.6306002455199261,
+        "width": 0.09913064690072715,
+        "widthPp": 9.913064690072716,
+        "under10pp": true
+      },
+      "prepareMs": 24.59945799999995,
+      "searchMs": 34885.903334,
+      "totalMs": 34989.874208999994,
+      "sideSearchMs": [
+        14792.678584000001,
+        20093.22475
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "da401305d7288d4f2f13456f2652981361fd096055454dc97195f0a8011f0d47",
+          "witnessSha256": "f0ba3a7afc1a49c1526f00b201cb31a9b0d98cfb163070918d18babeb186cc6a",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 790604,
+          "transitions": 602466,
+          "turnCacheHits": 3766732,
+          "share": [
+            [
+              18,
+              0.36331018176485436
+            ],
+            [
+              44,
+              0.10449017883217739
+            ],
+            [
+              47,
+              0.5321996394029683
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "7be1f1a045765cc898b8abbf628334317b8481463a19a3e931a3631fecf1fe04",
+          "witnessSha256": "6991ab999ae74677dbe50aaf9c0f5e1bcad50003f3f883ec2e6d2131ee258053",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 1838509,
+          "transitions": 532998,
+          "turnCacheHits": 2648232,
+          "share": [
+            [
+              73,
+              0.10459565003439274
+            ],
+            [
+              91,
+              0.07116669795432323
+            ],
+            [
+              93,
+              0.3392525879948709
+            ],
+            [
+              99,
+              0.48498506401641317
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "one",
+      "key": "2699726408_r2",
+      "workers": 1,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "a69396898c19e3af400b0000ee42d6aaa02da61ce09450499db5e1be7f455a8f",
+      "stateSha256": "5920ca9ce50a79a9365c0c1a75ad344522476e11302909112d521ba7e93bc4c1",
+      "matching": true,
+      "peakMiB": 324.53125,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 28.166708999999983,
+      "searchMs": 808.0684590000001,
+      "totalMs": 878.0163749999999,
+      "sideSearchMs": [
+        474.661834,
+        333.406625
+      ],
+      "sides": [
+        {
+          "candidates": [
+            47,
+            37,
+            17,
+            41,
+            7,
+            31,
+            40,
+            11
+          ],
+          "scoreSha256": "120a2e15db064112d7c5d7f31b318afbd3a6bd9fe06698f4891266827d14f335",
+          "witnessSha256": "48ff5c4f7b4dac60a8853b240ce0a1f129179ccd19ca27f720b7830f631d7612",
+          "cells": 768,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 339,
+          "transitions": 9933,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              47,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            32,
+            80,
+            37,
+            85,
+            35,
+            36,
+            53,
+            83
+          ],
+          "scoreSha256": "325de71b0802a1d95d769561b3898b723255ef713717040f9aea0f283c30a492",
+          "witnessSha256": "1b93d1ef7b858108651268c36486390124b2501f7448be630f01107b2a32e594",
+          "cells": 800,
+          "stop": "capacity",
+          "finishedDepth": 0,
+          "values": 0,
+          "transitions": 535,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              32,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "one",
+      "key": "2704411887_r3",
+      "workers": 1,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "7ee3b73cfd83a8b123ee166aafbfb9f017c9b5c2978cd2d12c0ada7778eabc9f",
+      "stateSha256": "7c09ea5cd132741d061e3da0da885515292adbad9d9a57f1361d6ea45272bc4c",
+      "matching": true,
+      "peakMiB": 372.765625,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 24.56312499999995,
+      "searchMs": 358.907917,
+      "totalMs": 414.43137499999995,
+      "sideSearchMs": [
+        146.020625,
+        212.887292
+      ],
+      "sides": [
+        {
+          "candidates": [
+            15,
+            18,
+            7,
+            10,
+            155,
+            158,
+            154,
+            157
+          ],
+          "scoreSha256": "c81b729f203f61b4c363e82a3d19bb0fdc9a48d1bf8b523ab3dc39b50c6f29cb",
+          "witnessSha256": "8185e068c3b515d757148cfedbb2cbcfaefd9eb3463275234046126b11b75529",
+          "cells": 512,
+          "stop": "capacity",
+          "finishedDepth": 0,
+          "values": 0,
+          "transitions": 20,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              15,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            10,
+            17,
+            15,
+            23,
+            18,
+            63,
+            9,
+            58
+          ],
+          "scoreSha256": "b7d8240e7c746ee912e68dbdfcf50884d931505cbdf96043583fbe5767824d32",
+          "witnessSha256": "34f4d3f9126028f56b9ae165a93df136489d173b4e087b49d6508fe160e90d62",
+          "cells": 1600,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 0,
+          "transitions": 1601,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              10,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "one",
+      "key": "2704565612_r3",
+      "workers": 1,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "dc670a6621fead098c84f4fac7a0d1f3a0f2f1031dd3988d4ad4554f3acf6b67",
+      "stateSha256": "3f7a76ec48767e5e8ba9223969b846c32129d8e88158803e85b1628d23a7ccac",
+      "matching": true,
+      "peakMiB": 503.265625,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 24.979250000000068,
+      "searchMs": 1084.290707,
+      "totalMs": 1156.36575,
+      "sideSearchMs": [
+        556.481916,
+        527.808791
+      ],
+      "sides": [
+        {
+          "candidates": [
+            57,
+            67,
+            1,
+            59,
+            11,
+            65,
+            49,
+            51
+          ],
+          "scoreSha256": "057fc7a32cc07cf301f7a5264d4fd8b6100737cce891f50f98b526eaa64b4b6a",
+          "witnessSha256": "54ea4295fe4a8c9dbdc0d6a95a04601e3b3681863663a5d28922b0270801c886",
+          "cells": 480,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 16,
+          "transitions": 3129,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              57,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            14,
+            11,
+            4,
+            8,
+            1,
+            54,
+            51,
+            5
+          ],
+          "scoreSha256": "b0445158422506d4305fa945a2f4e2a4ed992b33ca04666c44bfc1da5c5cd09d",
+          "witnessSha256": "10bb27f8cd4220c89db7450744aee971689cc854098f22d6573207d751914da3",
+          "cells": 640,
+          "stop": "capacity",
+          "finishedDepth": 0,
+          "values": 0,
+          "transitions": 60,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              14,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "one",
+      "key": "2702195166_r2",
+      "workers": 1,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "c8f35ca812c20895037558398c791e57078607195f0b4f50cc64c1a7f185cff5",
+      "stateSha256": "f3e77aa50f13c1295b2b1973bfb09c0ccbb09373b85a73c7a51439f9fe1672e0",
+      "matching": true,
+      "peakMiB": 424.234375,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 24.655707999999994,
+      "searchMs": 5119.287208,
+      "totalMs": 5195.093375,
+      "sideSearchMs": [
+        2028.6818329999999,
+        3090.605375
+      ],
+      "sides": [
+        {
+          "candidates": [
+            27,
+            26,
+            9,
+            8,
+            29,
+            11,
+            45,
+            21
+          ],
+          "scoreSha256": "3c592a8fda57fd79c6cb4e43a57c4b564acaece2eb0c49c1973b6e4d0e0aa70f",
+          "witnessSha256": "f5c44269c5b139c2677ad2a0ab2d7f254ae595a4b6c711c9ba674f8e9a09bf97",
+          "cells": 480,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 738,
+          "transitions": 79978,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              27,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            0,
+            24,
+            26,
+            54,
+            2,
+            56,
+            1,
+            3
+          ],
+          "scoreSha256": "67fe0b507b9f2280bbb9c073cc2b4ebf43b1bf5ddef6f94fe4ba8c50468747d2",
+          "witnessSha256": "b5f373501d6d8a63d11965a0ef7bf94b8d3eeecedac601089dbbf7b24a8762c0",
+          "cells": 384,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 1211,
+          "transitions": 52014,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              0,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "one",
+      "key": "2700284144_r2",
+      "workers": 1,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "aad0143fb14e4b4f6b18a47f8a0a7dc619795f97cfc418db38ad1415d09b5336",
+      "stateSha256": "3711fcc856b74588553f0b4c694314b02e3a158bc4a3f2b53a1f3692b360f677",
+      "matching": true,
+      "peakMiB": 334.234375,
+      "root": {
+        "lower": 0.19350947606644925,
+        "upper": 1,
+        "width": 0.8064905239335508,
+        "widthPp": 80.64905239335508,
+        "under10pp": false
+      },
+      "prepareMs": 27.00704200000004,
+      "searchMs": 25518.75125,
+      "totalMs": 25644.632667,
+      "sideSearchMs": [
+        21522.643417000003,
+        3996.107833
+      ],
+      "sides": [
+        {
+          "candidates": [
+            3,
+            9,
+            45,
+            15,
+            21,
+            27,
+            33,
+            39
+          ],
+          "scoreSha256": "7fbc848db320aabc8a0d0eee36846e6d2b115e35fa7b2d9913fc95be7c24bb31",
+          "witnessSha256": "85cec70e80ea5a0833f1d4cf8d6386289ea5df399f2ffcf7a77d49bf33be3562",
+          "cells": 480,
+          "stop": "capacity",
+          "finishedDepth": 2,
+          "values": 16387,
+          "transitions": 2074508,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              9,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            46,
+            4,
+            49,
+            43,
+            7,
+            1,
+            37,
+            40
+          ],
+          "scoreSha256": "b52bb6f93001664b5225a830f959654e520ca53e8f7d26bb1512363f6ee4f6a6",
+          "witnessSha256": "f4ac9502e364aba33ae6b6493763538ce5668d063ac57aa7169a66c8addc7dbe",
+          "cells": 384,
+          "stop": "capacity",
+          "finishedDepth": 2,
+          "values": 7325,
+          "transitions": 301938,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              46,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "one",
+      "key": "2698512543_r2",
+      "workers": 1,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "e37c45441e14bc1fe3945b80bd1ed83e1899418479dfc3c705089203044a6264",
+      "stateSha256": "87b2fb82ed64c2776c11f686a6108697e1851608f3d1c43f682e5e89613bc952",
+      "matching": true,
+      "peakMiB": 385.59375,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 27.731875000000016,
+      "searchMs": 2947.358292,
+      "totalMs": 3021.333584,
+      "sideSearchMs": [
+        379.07770899999997,
+        2568.2805829999998
+      ],
+      "sides": [
+        {
+          "candidates": [
+            21,
+            22,
+            3,
+            4,
+            9,
+            27,
+            18,
+            19
+          ],
+          "scoreSha256": "fc9f6486a65a50e8c695afd8d04309bba52e33e002f71f00a1f54b9e9bbf7e07",
+          "witnessSha256": "d379a8b48ba7df8f446b71e0726a4b030ce3d10c09d389155341fdbd89710aaf",
+          "cells": 960,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 75,
+          "transitions": 2997,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              21,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            99,
+            88,
+            94,
+            105,
+            87,
+            93,
+            100,
+            106
+          ],
+          "scoreSha256": "586b7cd18b88b4c6444389469b81485d3ab3290b82fa945267ad17c444bdb6db",
+          "witnessSha256": "56deb7c390c1dd862bf533edaac4194198492745bb77d9a990309c346a8c63e3",
+          "cells": 576,
+          "stop": "capacity",
+          "finishedDepth": 1,
+          "values": 7676,
+          "transitions": 222430,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              99,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "pair",
+      "key": "2700388082_r2",
+      "workers": 2,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": true,
+      "peakMiB": 476.28125,
+      "root": {
+        "lower": 0.5132640148142646,
+        "upper": 0.6069062500192206,
+        "width": 0.09364223520495596,
+        "widthPp": 9.364223520495596,
+        "under10pp": true
+      },
+      "prepareMs": 481.4170830000001,
+      "searchMs": 19217.723083,
+      "totalMs": 20167.43325,
+      "sideSearchMs": [
+        15329.646083,
+        19217.723083
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "bb04b27bde6d6ca608210b3ec7668592a3991ac70fa4ed3311ac9b5bcac9b2e7",
+          "witnessSha256": "da4947e4e24f73497363139325c3b8a13b5d5dfb57b826b1db96aed0b8f88602",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 685954,
+          "transitions": 602265,
+          "turnCacheHits": 3766933,
+          "share": [
+            [
+              18,
+              0.35804599013413335
+            ],
+            [
+              44,
+              0.12798496194222186
+            ],
+            [
+              47,
+              0.5139690479236448
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "effaf5dfa3d8cdd6021ed75ffdaaeac366e6afcd9eac5133c4eaf9d0842bea5d",
+          "witnessSha256": "ab6d280ec7a43398bad9063f38ca6a81d9a999f3650998977d208df7d6796620",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 3338917,
+          "transitions": 479556,
+          "turnCacheHits": 2274420,
+          "share": [
+            [
+              73,
+              0.12244139623089975
+            ],
+            [
+              91,
+              0.049523430997694955
+            ],
+            [
+              93,
+              0.34107021600053056
+            ],
+            [
+              99,
+              0.4869649567708747
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "pair",
+      "key": "2700388082_r3",
+      "workers": 2,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "01f16c6c3ee06e956b14d0cde96266a35a39467fe9ed65e81c7d4dfa6175d77d",
+      "matching": true,
+      "peakMiB": 455.875,
+      "root": {
+        "lower": 0.531469598619199,
+        "upper": 0.6306002455199261,
+        "width": 0.09913064690072715,
+        "widthPp": 9.913064690072716,
+        "under10pp": true
+      },
+      "prepareMs": 25.519458000000036,
+      "searchMs": 19326.618583,
+      "totalMs": 19383.245916,
+      "sideSearchMs": [
+        14393.115166,
+        19326.618583
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "da401305d7288d4f2f13456f2652981361fd096055454dc97195f0a8011f0d47",
+          "witnessSha256": "f0ba3a7afc1a49c1526f00b201cb31a9b0d98cfb163070918d18babeb186cc6a",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 790604,
+          "transitions": 602466,
+          "turnCacheHits": 3766732,
+          "share": [
+            [
+              18,
+              0.36331018176485436
+            ],
+            [
+              44,
+              0.10449017883217739
+            ],
+            [
+              47,
+              0.5321996394029683
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "7be1f1a045765cc898b8abbf628334317b8481463a19a3e931a3631fecf1fe04",
+          "witnessSha256": "6991ab999ae74677dbe50aaf9c0f5e1bcad50003f3f883ec2e6d2131ee258053",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 1838509,
+          "transitions": 532998,
+          "turnCacheHits": 2648232,
+          "share": [
+            [
+              73,
+              0.10459565003439274
+            ],
+            [
+              91,
+              0.07116669795432323
+            ],
+            [
+              93,
+              0.3392525879948709
+            ],
+            [
+              99,
+              0.48498506401641317
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "pairB",
+      "key": "2700388082_r2",
+      "workers": 2,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": true,
+      "peakMiB": 452.140625,
+      "root": {
+        "lower": 0.5132640148142646,
+        "upper": 0.6069062500192206,
+        "width": 0.09364223520495596,
+        "widthPp": 9.364223520495596,
+        "under10pp": true
+      },
+      "prepareMs": 25.242041000000096,
+      "searchMs": 18460.178208999998,
+      "totalMs": 18521.94675,
+      "sideSearchMs": [
+        14699.627625,
+        18460.178208999998
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "bb04b27bde6d6ca608210b3ec7668592a3991ac70fa4ed3311ac9b5bcac9b2e7",
+          "witnessSha256": "da4947e4e24f73497363139325c3b8a13b5d5dfb57b826b1db96aed0b8f88602",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 685954,
+          "transitions": 602265,
+          "turnCacheHits": 3766933,
+          "share": [
+            [
+              18,
+              0.35804599013413335
+            ],
+            [
+              44,
+              0.12798496194222186
+            ],
+            [
+              47,
+              0.5139690479236448
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "effaf5dfa3d8cdd6021ed75ffdaaeac366e6afcd9eac5133c4eaf9d0842bea5d",
+          "witnessSha256": "ab6d280ec7a43398bad9063f38ca6a81d9a999f3650998977d208df7d6796620",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 3338917,
+          "transitions": 479556,
+          "turnCacheHits": 2274420,
+          "share": [
+            [
+              73,
+              0.12244139623089975
+            ],
+            [
+              91,
+              0.049523430997694955
+            ],
+            [
+              93,
+              0.34107021600053056
+            ],
+            [
+              99,
+              0.4869649567708747
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "pairB",
+      "key": "2700388082_r3",
+      "workers": 2,
+      "secondsPerSide": 120,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "01f16c6c3ee06e956b14d0cde96266a35a39467fe9ed65e81c7d4dfa6175d77d",
+      "matching": true,
+      "peakMiB": 412.671875,
+      "root": {
+        "lower": 0.531469598619199,
+        "upper": 0.6306002455199261,
+        "width": 0.09913064690072715,
+        "widthPp": 9.913064690072716,
+        "under10pp": true
+      },
+      "prepareMs": 33.94074899999998,
+      "searchMs": 20441.340624999997,
+      "totalMs": 20512.592125,
+      "sideSearchMs": [
+        15479.062291,
+        20441.340624999997
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "da401305d7288d4f2f13456f2652981361fd096055454dc97195f0a8011f0d47",
+          "witnessSha256": "f0ba3a7afc1a49c1526f00b201cb31a9b0d98cfb163070918d18babeb186cc6a",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 790604,
+          "transitions": 602466,
+          "turnCacheHits": 3766732,
+          "share": [
+            [
+              18,
+              0.36331018176485436
+            ],
+            [
+              44,
+              0.10449017883217739
+            ],
+            [
+              47,
+              0.5321996394029683
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "7be1f1a045765cc898b8abbf628334317b8481463a19a3e931a3631fecf1fe04",
+          "witnessSha256": "6991ab999ae74677dbe50aaf9c0f5e1bcad50003f3f883ec2e6d2131ee258053",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 1838509,
+          "transitions": 532998,
+          "turnCacheHits": 2648232,
+          "share": [
+            [
+              73,
+              0.10459565003439274
+            ],
+            [
+              91,
+              0.07116669795432323
+            ],
+            [
+              93,
+              0.3392525879948709
+            ],
+            [
+              99,
+              0.48498506401641317
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "base1",
+      "key": "2700388082_r2",
+      "workers": 1,
+      "secondsPerSide": 1,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": false,
+      "peakMiB": 269.71875,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 40.12958299999997,
+      "searchMs": 2000.163333,
+      "totalMs": 3221.819708,
+      "sideSearchMs": [
+        1000.1043329999999,
+        1000.0590000000001
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "441661aa83854088e7d5c9bae068793311711c4243a90550264e5abb3265597f",
+          "witnessSha256": "b964592d887733416a34d1a4735dbffa8c3bc886fda4cad22340936d6fe7e681",
+          "cells": 600,
+          "stop": "time",
+          "finishedDepth": 1,
+          "values": 73,
+          "transitions": 19371,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              17,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "533b465220a3d55e651cabefef1b16cbc866c018b46ab0e5df4418b44c5b343e",
+          "witnessSha256": "fe9070fb823a62fcfd4fac40506288cdf6a267c09822ed8bdfe566c872769306",
+          "cells": 320,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 83141,
+          "transitions": 138434,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              73,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "base3",
+      "key": "2700388082_r2",
+      "workers": 1,
+      "secondsPerSide": 3,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": false,
+      "peakMiB": 288.890625,
+      "root": {
+        "lower": 0,
+        "upper": 1,
+        "width": 1,
+        "widthPp": 100,
+        "under10pp": false
+      },
+      "prepareMs": 24.580416999999937,
+      "searchMs": 11460.457041,
+      "totalMs": 11504.745791,
+      "sideSearchMs": [
+        8460.442332999999,
+        3000.014708
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "daabd2b9250ce5cc7a7e45ff67bb89fcfd853733a4a94b93a3ee234485a63858",
+          "witnessSha256": "77d5373bd2759e7e438314ba1b1f3abad02ed47c9a13e60165b86338fb68a47a",
+          "cells": 600,
+          "stop": "time",
+          "finishedDepth": 1,
+          "values": 22,
+          "transitions": 7336,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              17,
+              1
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "dc83121f35bb2b00a28febb84ac3409ce1465b1579a273933524e0855a3dccb2",
+          "witnessSha256": "fe9070fb823a62fcfd4fac40506288cdf6a267c09822ed8bdfe566c872769306",
+          "cells": 320,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 247023,
+          "transitions": 334154,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              73,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "base10",
+      "key": "2700388082_r2",
+      "workers": 1,
+      "secondsPerSide": 10,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": false,
+      "peakMiB": 310.953125,
+      "root": {
+        "lower": 0.002073599816044851,
+        "upper": 1,
+        "width": 0.9979264001839552,
+        "widthPp": 99.79264001839552,
+        "under10pp": false
+      },
+      "prepareMs": 24.715874999999997,
+      "searchMs": 20000.481832999998,
+      "totalMs": 20057.057500000003,
+      "sideSearchMs": [
+        10000.456708,
+        10000.025125
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "a0f2b2b94ef73aa0743e62f30b794492a81dad078583dae4e69b2e9b0ed12fdb",
+          "witnessSha256": "e6496e7a48dbb8a70c9b69b6f16ae81e08a6f745e163576235c54de07e9142fe",
+          "cells": 600,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 12217,
+          "transitions": 446385,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              17,
+              0.5023360322052981
+            ],
+            [
+              18,
+              0.4976639677947019
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "824addb04b0dd3a541d19fd796c3865d3bf914a6429d5c0ca6f075ff13e1ecba",
+          "witnessSha256": "6b0f9a42419d00d489b6d0b7326c9f7231c501615da55050c3a93211cad4b202",
+          "cells": 320,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 582839,
+          "transitions": 707182,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              73,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "base30",
+      "key": "2700388082_r2",
+      "workers": 1,
+      "secondsPerSide": 30,
+      "binarySha256": "37c5f3d1a2b85bca17a85c9209a376dd9ca9726f7d77d9d73c248e670656717a",
+      "addonSha256": "f27687ca00bdbd06f151d70f36c08c1260c0eeabf1d160ff8a749e4440019a43",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": false,
+      "peakMiB": 307.578125,
+      "root": {
+        "lower": 0.002073599816044851,
+        "upper": 1,
+        "width": 0.9979264001839552,
+        "widthPp": 99.79264001839552,
+        "under10pp": false
+      },
+      "prepareMs": 26.13087500000007,
+      "searchMs": 60000.182124,
+      "totalMs": 60110.245500000005,
+      "sideSearchMs": [
+        30000.175833,
+        30000.006290999998
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "a0f2b2b94ef73aa0743e62f30b794492a81dad078583dae4e69b2e9b0ed12fdb",
+          "witnessSha256": "e6496e7a48dbb8a70c9b69b6f16ae81e08a6f745e163576235c54de07e9142fe",
+          "cells": 600,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 36432,
+          "transitions": 1344968,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              17,
+              0.5023360322052981
+            ],
+            [
+              18,
+              0.4976639677947019
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "48e22d6b1b60b3b870af06e0536a46a113f0f59a07016e999691c9b9731014ca",
+          "witnessSha256": "869d96aed341129f948c72c77be9698d9ed5cde855f719d84de12fa5729298a3",
+          "cells": 320,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 2778885,
+          "transitions": 1510496,
+          "turnCacheHits": 0,
+          "share": [
+            [
+              73,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "duo1",
+      "key": "2700388082_r2",
+      "workers": 2,
+      "secondsPerSide": 1,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": false,
+      "peakMiB": 445.078125,
+      "root": {
+        "lower": 0.002076843050598614,
+        "upper": 1,
+        "width": 0.9979231569494015,
+        "widthPp": 99.79231569494014,
+        "under10pp": false
+      },
+      "prepareMs": 27.854791999999968,
+      "searchMs": 1000.031167,
+      "totalMs": 1042.41875,
+      "sideSearchMs": [
+        1000.031167,
+        1000.082916
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "f1b7e9b506d952b4359c19bbdbd1713ff8426d2f181f5e7ffb5cb78781ad9bc2",
+          "witnessSha256": "1cfb8df8ceef6fa45cc8d176b11bbbf44accd1a0c2486a3a493f8762aa67a2d6",
+          "cells": 600,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 544,
+          "transitions": 43064,
+          "turnCacheHits": 31093,
+          "share": [
+            [
+              17,
+              0.5015576558937139
+            ],
+            [
+              18,
+              0.4984423441062861
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "c1f925e310524a43f29177d06f029e7198644b7d3ee0e6f502520eb57fdc0ce4",
+          "witnessSha256": "a92fd3a210d465b6163e31fed770be3823206cc0e5c7435b646c65b805783088",
+          "cells": 320,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 4204,
+          "transitions": 56745,
+          "turnCacheHits": 62519,
+          "share": [
+            [
+              73,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "duo3",
+      "key": "2700388082_r2",
+      "workers": 2,
+      "secondsPerSide": 3,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": false,
+      "peakMiB": 491.6875,
+      "root": {
+        "lower": 0.003787878703581249,
+        "upper": 1,
+        "width": 0.9962121212964188,
+        "widthPp": 99.62121212964188,
+        "under10pp": false
+      },
+      "prepareMs": 24.862332999999968,
+      "searchMs": 3000.372666,
+      "totalMs": 3042.551666,
+      "sideSearchMs": [
+        3000.016417,
+        3000.372666
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "7316032bdc5f8ad2ec07791d6b2933e4af438fb6c87fda04e26f7af2f8ad232b",
+          "witnessSha256": "6dbd7cbddd2a6124a1c32647b8288e92a1468d96c3dd5901e298f5e334d475f3",
+          "cells": 600,
+          "stop": "time",
+          "finishedDepth": 2,
+          "values": 3125,
+          "transitions": 136428,
+          "turnCacheHits": 275266,
+          "share": [
+            [
+              17,
+              0.09090908932231383
+            ],
+            [
+              18,
+              0.9090909106776862
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "a165b543152bcdd4f2778267e7e351d1d61b8be416f06b9e129a8b48bb24234a",
+          "witnessSha256": "0d3a691541f72de53984c144dd60f525807fd1ee0d68d73874b5722e537d96f1",
+          "cells": 320,
+          "stop": "time",
+          "finishedDepth": 4,
+          "values": 39775,
+          "transitions": 149879,
+          "turnCacheHits": 259517,
+          "share": [
+            [
+              73,
+              1
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "duo10",
+      "key": "2700388082_r2",
+      "workers": 2,
+      "secondsPerSide": 10,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": false,
+      "peakMiB": 480.3125,
+      "root": {
+        "lower": 0.2836126097409292,
+        "upper": 0.9931567711729685,
+        "width": 0.7095441614320394,
+        "widthPp": 70.95441614320393,
+        "under10pp": false
+      },
+      "prepareMs": 23.691583000000076,
+      "searchMs": 10000.0715,
+      "totalMs": 10049.984999999999,
+      "sideSearchMs": [
+        10000.0715,
+        10000.008917000001
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "b6fe0c8a500b0da83c0b0d069679220891ebb28d1ee3758d68b8252c4520b5f2",
+          "witnessSha256": "0a36eab0e11498e9e0667d1121200cbb355bfbeb89e6b9b3613b350c2d62bf0b",
+          "cells": 600,
+          "stop": "time",
+          "finishedDepth": 6,
+          "values": 154312,
+          "transitions": 505616,
+          "turnCacheHits": 3181928,
+          "share": [
+            [
+              17,
+              0.6317648140277816
+            ],
+            [
+              18,
+              0.3682351859722184
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "65a75b3f02fb1df44a26efc6a3ffbb1bb2975a44de87b93eea895e57020edee8",
+          "witnessSha256": "50e428da3a02c1d914c79a0c57cb55d3f4700f31141199e1a38c5b72d6c1fccd",
+          "cells": 320,
+          "stop": "time",
+          "finishedDepth": 6,
+          "values": 1251161,
+          "transitions": 376678,
+          "turnCacheHits": 1172158,
+          "share": [
+            [
+              73,
+              0.9642693290441489
+            ],
+            [
+              91,
+              0.019681861355554834
+            ],
+            [
+              93,
+              0.01604880960029626
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "duo30",
+      "key": "2700388082_r2",
+      "workers": 2,
+      "secondsPerSide": 30,
+      "binarySha256": "57fbdc8b91a24886a2427c6d9ba5734054f9e9aea87b03016d7d3044c9e85fae",
+      "addonSha256": "b03c8ef27ab0e308e2f1ce0f889fcbc42e424e51ce70ae2ae559331c96398815",
+      "contextSha256": "8f058d1e5112e0169091bad33b2537f300857d303ea46783ee457c1bc568b753",
+      "stateSha256": "beb4fe7078939ab63c91646169bf885b5ae9c1e9dd0384b92609c5816c108a1d",
+      "matching": true,
+      "peakMiB": 483.328125,
+      "root": {
+        "lower": 0.5132640148142646,
+        "upper": 0.6069062500192206,
+        "width": 0.09364223520495596,
+        "widthPp": 9.364223520495596,
+        "under10pp": true
+      },
+      "prepareMs": 24.362457999999993,
+      "searchMs": 17365.958040999998,
+      "totalMs": 17417.748833,
+      "sideSearchMs": [
+        13770.757167,
+        17365.958040999998
+      ],
+      "sides": [
+        {
+          "candidates": [
+            17,
+            18,
+            44,
+            46,
+            47,
+            48
+          ],
+          "scoreSha256": "bb04b27bde6d6ca608210b3ec7668592a3991ac70fa4ed3311ac9b5bcac9b2e7",
+          "witnessSha256": "da4947e4e24f73497363139325c3b8a13b5d5dfb57b826b1db96aed0b8f88602",
+          "cells": 600,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 685954,
+          "transitions": 602265,
+          "turnCacheHits": 3766933,
+          "share": [
+            [
+              18,
+              0.35804599013413335
+            ],
+            [
+              44,
+              0.12798496194222186
+            ],
+            [
+              47,
+              0.5139690479236448
+            ]
+          ]
+        },
+        {
+          "candidates": [
+            73,
+            91,
+            93,
+            99
+          ],
+          "scoreSha256": "effaf5dfa3d8cdd6021ed75ffdaaeac366e6afcd9eac5133c4eaf9d0842bea5d",
+          "witnessSha256": "ab6d280ec7a43398bad9063f38ca6a81d9a999f3650998977d208df7d6796620",
+          "cells": 320,
+          "stop": "completed",
+          "finishedDepth": 10,
+          "values": 3338917,
+          "transitions": 479556,
+          "turnCacheHits": 2274420,
+          "share": [
+            [
+              73,
+              0.12244139623089975
+            ],
+            [
+              91,
+              0.049523430997694955
+            ],
+            [
+              93,
+              0.34107021600053056
+            ],
+            [
+              99,
+              0.4869649567708747
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}
