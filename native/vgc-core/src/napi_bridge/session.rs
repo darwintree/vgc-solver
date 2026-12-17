@@ -32,6 +32,7 @@ pub(super) unsafe fn register(env: napi_env, exports: napi_value) -> bool {
         && export_fn(env, exports, b"advanceSessionNative\0", advance)
         && export_fn(env, exports, b"snapshotSessionNative\0", snapshot)
         && export_fn(env, exports, b"closeSessionNative\0", close)
+        && export_fn(env, exports, b"closeSessionSyncNative\0", close_sync)
         && export_fn(env, exports, b"liveSessionCount\0", live_count)
 }
 
@@ -146,6 +147,15 @@ extern "C" fn close(env: napi_env, info: napi_callback_info) -> napi_value {
     unsafe {
         invoke(env, info, |[id]| {
             let closed = handles::close(env as usize, handle(env, id)?)?;
+            Ok(create_js_bool(env, closed)?)
+        })
+    }
+}
+
+extern "C" fn close_sync(env: napi_env, info: napi_callback_info) -> napi_value {
+    unsafe {
+        invoke(env, info, |[id]| {
+            let closed = handles::close_sync(env as usize, handle(env, id)?)?;
             Ok(create_js_bool(env, closed)?)
         })
     }

@@ -120,19 +120,48 @@ pub(super) fn with_session<T>(
     }
 }
 
-pub(super) fn close(env: usize, id: u64) -> HandleResult<bool> {
+fn take_session(env: usize, id: u64) -> HandleResult<Option<SolverSession>> {
     let Some(slot) = lookup(env, id)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let session = acquire(&slot)?.take();
     remove(env, id);
-    Ok(session.is_some())
+    Ok(session)
+}
+
+pub(super) fn close(env: usize, id: u64) -> HandleResult<bool> {
+    Ok(take_session(env, id)?.is_some())
+}
+
+pub(super) fn close_sync(env: usize, id: u64) -> HandleResult<bool> {
+    let Some(mut session) = take_session(env, id)? else {
+        return Ok(false);
+    };
+    session.close_sync();
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::solver::search::tests::deterministic_ko;
+
+    #[test]
+    fn close_sync_releases_graph_before_return_and_is_idempotent() {
+        let env = 3;
+        register(env).unwrap();
+        let (ctx, state) = deterministic_ko();
+        let session = SolverSession::new(ctx, state, Default::default());
+        let memory = Arc::downgrade(&session.shared().memory);
+        let id = insert(env, session).unwrap();
+
+        assert_eq!(close_sync(env, id), Ok(true));
+        assert!(memory.upgrade().is_none());
+        assert_eq!(with_session(env, id, |_| Ok(())), Err(CLOSED));
+        assert_eq!(close_sync(env, id), Ok(false));
+        assert_eq!(close(env, id), Ok(false));
+        cleanup(env);
+    }
 
     #[test]
     fn isolation_busy_panic_and_environment_reuse() {

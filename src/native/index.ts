@@ -33,6 +33,7 @@ export {
   type SelectionPolicy,
 } from './solver-codec';
 export {createNativeSession, type NativeSession, type SnapshotResult} from './session';
+export {refineNativeBattle, type RefinementOptions, type RefinementResult} from './refinement';
 export * from './session-codec';
 export {solveBattleNative, trySolveBattleNative} from './solve-battle';
 
@@ -88,6 +89,7 @@ export function hasNativeSessions(addon: NativeCoreAddon | null): addon is Nativ
 }
 
 export interface NativeCoreAddon extends Partial<NativeSessionAddon> {
+  closeSessionSyncNative?(handle: bigint): boolean;
   nativeEngineInfo(): NativeEngineInfo;
   roundTripContextAndState(ctxBuf: Uint8Array, stateBuf: Uint8Array): NativeRoundTripResult;
   checkAdmission(ctxBuf: Uint8Array): NativeAdmissionReport;
