@@ -1,0 +1,1039 @@
+{
+  "replay": "gen9championsvgc2026regmcbo3-2698386833",
+  "turn": 5,
+  "sourceSha256": "0f788e965eff677f0aebc78a53b7133193641e7a494d3319de54bb1cc334e141",
+  "contextSha256": "53fcd715eee3d569adc059fa03eabe4c0e714c5478f3351e1546f6b211ef0f42",
+  "stateSha256": "8483390db724e0ab6aad238a487ff0d56b0d86dc3818b1bc2bf37ecec22c612b",
+  "verifiedEvents": 130,
+  "witness": {
+    "replay": "gen9championsvgc2026regmcbo3-2698386833",
+    "turn": 5,
+    "seed": [
+      1,
+      2,
+      3,
+      13
+    ],
+    "teams": [
+      [
+        [
+          "Floette-Eternal",
+          8,
+          0,
+          18,
+          32,
+          0,
+          8
+        ],
+        [
+          "Kingambit",
+          4,
+          16,
+          10,
+          0,
+          32,
+          4
+        ],
+        [
+          "Aerodactyl",
+          2,
+          25,
+          7,
+          0,
+          0,
+          32
+        ],
+        [
+          "Kommo-o",
+          2,
+          0,
+          0,
+          32,
+          0,
+          32
+        ]
+      ],
+      [
+        [
+          "Arcanine-Hisui",
+          2,
+          32,
+          0,
+          0,
+          4,
+          28
+        ],
+        [
+          "Staraptor",
+          7,
+          10,
+          11,
+          0,
+          6,
+          32
+        ],
+        [
+          "Rillaboom",
+          17,
+          32,
+          0,
+          0,
+          17,
+          0
+        ],
+        [
+          "Milotic",
+          32,
+          0,
+          29,
+          0,
+          5,
+          0
+        ]
+      ]
+    ],
+    "damageDraws": [
+      15,
+      15,
+      0,
+      15,
+      9,
+      15,
+      15,
+      0,
+      15,
+      15,
+      0,
+      15,
+      14,
+      5,
+      0,
+      13,
+      15,
+      0
+    ],
+    "criticalHitIndices": [
+      2
+    ],
+    "choices": [
+      [
+        "move 2 mega, move 1 1",
+        "move 2 1, move 3"
+      ],
+      [
+        "",
+        "switch 3"
+      ],
+      [
+        "switch 3, move 4",
+        "move 2 1, move 2 2 mega"
+      ],
+      [
+        "switch 4, move 1 1",
+        "move 2 1, move 2 2"
+      ],
+      [
+        "move 1, move 3 1",
+        "switch 4, move 2 2"
+      ],
+      [
+        "switch 4",
+        ""
+      ],
+      [
+        "move 4, move 1",
+        "move 3 2, move 4"
+      ],
+      [
+        "switch 3",
+        ""
+      ],
+      [
+        "move 1, move 4",
+        "move 3 1, move 1 2"
+      ],
+      [
+        "move 1, move 1 2",
+        "move 3 1, move 1 2"
+      ]
+    ]
+  },
+  "projection": "One feasible stat allocation verified against the full public replay",
+  "field": {
+    "weather": "",
+    "weatherTurns": 0,
+    "terrain": "grassy",
+    "terrainTurns": 2,
+    "trickRoomTurns": 0,
+    "gravityTurns": 0,
+    "magicRoomTurns": 0,
+    "wonderRoomTurns": 0,
+    "fairyLockTurns": 0,
+    "lastMoveId": "clangingscales"
+  },
+  "roster": [
+    {
+      "species": "Kommo-o",
+      "active": true,
+      "hp": 120,
+      "maxHp": 152,
+      "token": "78/100",
+      "candidates": [
+        119,
+        120
+      ],
+      "statPoints": {
+        "hp": 2,
+        "atk": 0,
+        "def": 0,
+        "spa": 32,
+        "spd": 0,
+        "spe": 32
+      },
+      "status": "",
+      "ability": "soundproof",
+      "item": "lifeorb",
+      "nature": "Modest",
+      "stats": {
+        "atk": 117,
+        "def": 145,
+        "spa": 167,
+        "spd": 125,
+        "spe": 137
+      },
+      "stages": {
+        "atk": 0,
+        "def": -1,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "clangingscales": 7,
+        "aurasphere": 20,
+        "vacuumwave": 20,
+        "protect": 8
+      }
+    },
+    {
+      "species": "Aerodactyl",
+      "active": true,
+      "hp": 55,
+      "maxHp": 157,
+      "token": "35/100",
+      "candidates": [
+        55,
+        56
+      ],
+      "statPoints": {
+        "hp": 2,
+        "atk": 25,
+        "def": 7,
+        "spa": 0,
+        "spd": 0,
+        "spe": 32
+      },
+      "status": "",
+      "ability": "unnerve",
+      "item": "hardstone",
+      "nature": "Jolly",
+      "stats": {
+        "atk": 150,
+        "def": 92,
+        "spa": 72,
+        "spd": 95,
+        "spe": 200
+      },
+      "stages": {
+        "atk": 0,
+        "def": 0,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "tailwind": 16,
+        "rockslide": 12,
+        "dualwingbeat": 12,
+        "protect": 8
+      }
+    },
+    {
+      "species": "Floette-Mega",
+      "active": false,
+      "hp": 66,
+      "maxHp": 157,
+      "token": "42/100",
+      "candidates": [
+        66,
+        67
+      ],
+      "statPoints": {
+        "hp": 8,
+        "atk": 0,
+        "def": 18,
+        "spa": 32,
+        "spd": 0,
+        "spe": 8
+      },
+      "status": "",
+      "ability": "fairyaura",
+      "item": "floettite",
+      "nature": "Modest",
+      "stats": {
+        "atk": 94,
+        "def": 125,
+        "spa": 227,
+        "spd": 168,
+        "spe": 130
+      },
+      "stages": {
+        "atk": 0,
+        "def": 0,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "moonblast": 16,
+        "dazzlinggleam": 11,
+        "lightofruin": 8,
+        "protect": 8
+      }
+    },
+    {
+      "species": "Milotic",
+      "active": true,
+      "hp": 154,
+      "maxHp": 202,
+      "token": "76/100",
+      "candidates": [
+        154,
+        155
+      ],
+      "statPoints": {
+        "hp": 32,
+        "atk": 0,
+        "def": 29,
+        "spa": 0,
+        "spd": 5,
+        "spe": 0
+      },
+      "status": "",
+      "ability": "competitive",
+      "item": "sitrusberry",
+      "nature": "Calm",
+      "stats": {
+        "atk": 72,
+        "def": 128,
+        "spa": 120,
+        "spd": 165,
+        "spe": 101
+      },
+      "stages": {
+        "atk": 0,
+        "def": 0,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "coil": 20,
+        "hypnosis": 20,
+        "icebeam": 12,
+        "muddywater": 12
+      }
+    },
+    {
+      "species": "Staraptor-Mega",
+      "active": true,
+      "hp": 124,
+      "maxHp": 167,
+      "token": "74/100",
+      "candidates": [
+        124,
+        125
+      ],
+      "statPoints": {
+        "hp": 7,
+        "atk": 10,
+        "def": 11,
+        "spa": 0,
+        "spd": 6,
+        "spe": 32
+      },
+      "status": "",
+      "ability": "contrary",
+      "item": "staraptite",
+      "nature": "Jolly",
+      "stats": {
+        "atk": 170,
+        "def": 131,
+        "spa": 72,
+        "spd": 116,
+        "spe": 178
+      },
+      "stages": {
+        "atk": 0,
+        "def": 2,
+        "spa": 0,
+        "spd": 2,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "bravebird": 16,
+        "closecombat": 5,
+        "protect": 7,
+        "tailwind": 16
+      }
+    },
+    {
+      "species": "Rillaboom",
+      "active": false,
+      "hp": 81,
+      "maxHp": 192,
+      "token": "42/100",
+      "candidates": [
+        81,
+        82
+      ],
+      "statPoints": {
+        "hp": 17,
+        "atk": 32,
+        "def": 0,
+        "spa": 0,
+        "spd": 17,
+        "spe": 0
+      },
+      "status": "",
+      "ability": "grassysurge",
+      "item": "miracleseed",
+      "nature": "Adamant",
+      "stats": {
+        "atk": 194,
+        "def": 110,
+        "spa": 72,
+        "spd": 107,
+        "spe": 105
+      },
+      "stages": {
+        "atk": 0,
+        "def": 0,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "fakeout": 12,
+        "grassyglide": 18,
+        "highhorsepower": 12,
+        "woodhammer": 16
+      }
+    }
+  ],
+  "status": "v3 model with arithmetic margin, research checkpoint",
+  "root": {
+    "proof": 247056016,
+    "scale": 9223372036854775808,
+    "published": [
+      0,
+      7430028554156389821
+    ],
+    "current": [
+      0,
+      7430028554156389821
+    ],
+    "supportsPublished": true,
+    "currentWidthLt20pct": false,
+    "p1": {
+      "denominator": 62,
+      "strategy": [
+        {
+          "index": 0,
+          "weight": 1,
+          "name": "Clanging Scales, Tailwind",
+          "command": "move 1, move 1"
+        },
+        {
+          "index": 1,
+          "weight": 1,
+          "name": "Clanging Scales, Rock Slide",
+          "command": "move 1, move 2"
+        },
+        {
+          "index": 2,
+          "weight": 1,
+          "name": "Clanging Scales, Dual Wingbeat +1",
+          "command": "move 1, move 3 +1"
+        },
+        {
+          "index": 3,
+          "weight": 1,
+          "name": "Clanging Scales, Dual Wingbeat +2",
+          "command": "move 1, move 3 +2"
+        },
+        {
+          "index": 4,
+          "weight": 1,
+          "name": "Clanging Scales, Dual Wingbeat -1",
+          "command": "move 1, move 3 -1"
+        },
+        {
+          "index": 5,
+          "weight": 1,
+          "name": "Clanging Scales, Protect",
+          "command": "move 1, move 4"
+        },
+        {
+          "index": 6,
+          "weight": 1,
+          "name": "Clanging Scales, Switch Floette",
+          "command": "move 1, switch 3"
+        },
+        {
+          "index": 7,
+          "weight": 1,
+          "name": "Aura Sphere +1, Tailwind",
+          "command": "move 2 +1, move 1"
+        },
+        {
+          "index": 8,
+          "weight": 1,
+          "name": "Aura Sphere +1, Rock Slide",
+          "command": "move 2 +1, move 2"
+        },
+        {
+          "index": 9,
+          "weight": 1,
+          "name": "Aura Sphere +1, Dual Wingbeat +1",
+          "command": "move 2 +1, move 3 +1"
+        },
+        {
+          "index": 10,
+          "weight": 1,
+          "name": "Aura Sphere +1, Dual Wingbeat +2",
+          "command": "move 2 +1, move 3 +2"
+        },
+        {
+          "index": 11,
+          "weight": 1,
+          "name": "Aura Sphere +1, Dual Wingbeat -1",
+          "command": "move 2 +1, move 3 -1"
+        },
+        {
+          "index": 12,
+          "weight": 1,
+          "name": "Aura Sphere +1, Protect",
+          "command": "move 2 +1, move 4"
+        },
+        {
+          "index": 13,
+          "weight": 1,
+          "name": "Aura Sphere +1, Switch Floette",
+          "command": "move 2 +1, switch 3"
+        },
+        {
+          "index": 14,
+          "weight": 1,
+          "name": "Aura Sphere +2, Tailwind",
+          "command": "move 2 +2, move 1"
+        },
+        {
+          "index": 15,
+          "weight": 1,
+          "name": "Aura Sphere +2, Rock Slide",
+          "command": "move 2 +2, move 2"
+        },
+        {
+          "index": 16,
+          "weight": 1,
+          "name": "Aura Sphere +2, Dual Wingbeat +1",
+          "command": "move 2 +2, move 3 +1"
+        },
+        {
+          "index": 17,
+          "weight": 1,
+          "name": "Aura Sphere +2, Dual Wingbeat +2",
+          "command": "move 2 +2, move 3 +2"
+        },
+        {
+          "index": 18,
+          "weight": 1,
+          "name": "Aura Sphere +2, Dual Wingbeat -1",
+          "command": "move 2 +2, move 3 -1"
+        },
+        {
+          "index": 19,
+          "weight": 1,
+          "name": "Aura Sphere +2, Protect",
+          "command": "move 2 +2, move 4"
+        },
+        {
+          "index": 20,
+          "weight": 1,
+          "name": "Aura Sphere +2, Switch Floette",
+          "command": "move 2 +2, switch 3"
+        },
+        {
+          "index": 21,
+          "weight": 1,
+          "name": "Aura Sphere -2, Tailwind",
+          "command": "move 2 -2, move 1"
+        },
+        {
+          "index": 22,
+          "weight": 1,
+          "name": "Aura Sphere -2, Rock Slide",
+          "command": "move 2 -2, move 2"
+        },
+        {
+          "index": 23,
+          "weight": 1,
+          "name": "Aura Sphere -2, Dual Wingbeat +1",
+          "command": "move 2 -2, move 3 +1"
+        },
+        {
+          "index": 24,
+          "weight": 1,
+          "name": "Aura Sphere -2, Dual Wingbeat +2",
+          "command": "move 2 -2, move 3 +2"
+        },
+        {
+          "index": 25,
+          "weight": 1,
+          "name": "Aura Sphere -2, Dual Wingbeat -1",
+          "command": "move 2 -2, move 3 -1"
+        },
+        {
+          "index": 26,
+          "weight": 1,
+          "name": "Aura Sphere -2, Protect",
+          "command": "move 2 -2, move 4"
+        },
+        {
+          "index": 27,
+          "weight": 1,
+          "name": "Aura Sphere -2, Switch Floette",
+          "command": "move 2 -2, switch 3"
+        },
+        {
+          "index": 28,
+          "weight": 1,
+          "name": "Vacuum Wave +1, Tailwind",
+          "command": "move 3 +1, move 1"
+        },
+        {
+          "index": 29,
+          "weight": 1,
+          "name": "Vacuum Wave +1, Rock Slide",
+          "command": "move 3 +1, move 2"
+        },
+        {
+          "index": 30,
+          "weight": 1,
+          "name": "Vacuum Wave +1, Dual Wingbeat +1",
+          "command": "move 3 +1, move 3 +1"
+        },
+        {
+          "index": 31,
+          "weight": 1,
+          "name": "Vacuum Wave +1, Dual Wingbeat +2",
+          "command": "move 3 +1, move 3 +2"
+        },
+        {
+          "index": 32,
+          "weight": 1,
+          "name": "Vacuum Wave +1, Dual Wingbeat -1",
+          "command": "move 3 +1, move 3 -1"
+        },
+        {
+          "index": 33,
+          "weight": 1,
+          "name": "Vacuum Wave +1, Protect",
+          "command": "move 3 +1, move 4"
+        },
+        {
+          "index": 34,
+          "weight": 1,
+          "name": "Vacuum Wave +1, Switch Floette",
+          "command": "move 3 +1, switch 3"
+        },
+        {
+          "index": 35,
+          "weight": 1,
+          "name": "Vacuum Wave +2, Tailwind",
+          "command": "move 3 +2, move 1"
+        },
+        {
+          "index": 36,
+          "weight": 1,
+          "name": "Vacuum Wave +2, Rock Slide",
+          "command": "move 3 +2, move 2"
+        },
+        {
+          "index": 37,
+          "weight": 1,
+          "name": "Vacuum Wave +2, Dual Wingbeat +1",
+          "command": "move 3 +2, move 3 +1"
+        },
+        {
+          "index": 38,
+          "weight": 1,
+          "name": "Vacuum Wave +2, Dual Wingbeat +2",
+          "command": "move 3 +2, move 3 +2"
+        },
+        {
+          "index": 39,
+          "weight": 1,
+          "name": "Vacuum Wave +2, Dual Wingbeat -1",
+          "command": "move 3 +2, move 3 -1"
+        },
+        {
+          "index": 40,
+          "weight": 1,
+          "name": "Vacuum Wave +2, Protect",
+          "command": "move 3 +2, move 4"
+        },
+        {
+          "index": 41,
+          "weight": 1,
+          "name": "Vacuum Wave +2, Switch Floette",
+          "command": "move 3 +2, switch 3"
+        },
+        {
+          "index": 42,
+          "weight": 1,
+          "name": "Vacuum Wave -2, Tailwind",
+          "command": "move 3 -2, move 1"
+        },
+        {
+          "index": 43,
+          "weight": 1,
+          "name": "Vacuum Wave -2, Rock Slide",
+          "command": "move 3 -2, move 2"
+        },
+        {
+          "index": 44,
+          "weight": 1,
+          "name": "Vacuum Wave -2, Dual Wingbeat +1",
+          "command": "move 3 -2, move 3 +1"
+        },
+        {
+          "index": 45,
+          "weight": 1,
+          "name": "Vacuum Wave -2, Dual Wingbeat +2",
+          "command": "move 3 -2, move 3 +2"
+        },
+        {
+          "index": 46,
+          "weight": 1,
+          "name": "Vacuum Wave -2, Dual Wingbeat -1",
+          "command": "move 3 -2, move 3 -1"
+        },
+        {
+          "index": 47,
+          "weight": 1,
+          "name": "Vacuum Wave -2, Protect",
+          "command": "move 3 -2, move 4"
+        },
+        {
+          "index": 48,
+          "weight": 1,
+          "name": "Vacuum Wave -2, Switch Floette",
+          "command": "move 3 -2, switch 3"
+        },
+        {
+          "index": 49,
+          "weight": 1,
+          "name": "Protect, Tailwind",
+          "command": "move 4, move 1"
+        },
+        {
+          "index": 50,
+          "weight": 1,
+          "name": "Protect, Rock Slide",
+          "command": "move 4, move 2"
+        },
+        {
+          "index": 51,
+          "weight": 1,
+          "name": "Protect, Dual Wingbeat +1",
+          "command": "move 4, move 3 +1"
+        },
+        {
+          "index": 52,
+          "weight": 1,
+          "name": "Protect, Dual Wingbeat +2",
+          "command": "move 4, move 3 +2"
+        },
+        {
+          "index": 53,
+          "weight": 1,
+          "name": "Protect, Dual Wingbeat -1",
+          "command": "move 4, move 3 -1"
+        },
+        {
+          "index": 54,
+          "weight": 1,
+          "name": "Protect, Protect",
+          "command": "move 4, move 4"
+        },
+        {
+          "index": 55,
+          "weight": 1,
+          "name": "Protect, Switch Floette",
+          "command": "move 4, switch 3"
+        },
+        {
+          "index": 56,
+          "weight": 1,
+          "name": "Switch Floette, Tailwind",
+          "command": "switch 3, move 1"
+        },
+        {
+          "index": 57,
+          "weight": 1,
+          "name": "Switch Floette, Rock Slide",
+          "command": "switch 3, move 2"
+        },
+        {
+          "index": 58,
+          "weight": 1,
+          "name": "Switch Floette, Dual Wingbeat +1",
+          "command": "switch 3, move 3 +1"
+        },
+        {
+          "index": 59,
+          "weight": 1,
+          "name": "Switch Floette, Dual Wingbeat +2",
+          "command": "switch 3, move 3 +2"
+        },
+        {
+          "index": 60,
+          "weight": 1,
+          "name": "Switch Floette, Dual Wingbeat -1",
+          "command": "switch 3, move 3 -1"
+        },
+        {
+          "index": 61,
+          "weight": 1,
+          "name": "Switch Floette, Protect",
+          "command": "switch 3, move 4"
+        }
+      ],
+      "binding": [
+        {
+          "index": 69,
+          "name": "Muddy Water, Protect",
+          "command": "move 4, move 3"
+        }
+      ],
+      "replyTicks": [
+        13762739775840,
+        255240047061115,
+        16091712606997053,
+        17688029602330,
+        205677782081590,
+        5007418419831532,
+        14776593323238,
+        43411301700876,
+        260208935304990,
+        8752638801402,
+        49376042480919,
+        16091712606997042,
+        8752638801402,
+        30951469809212,
+        5007418419831528,
+        13707642941368,
+        26606138406686,
+        260208935304990,
+        14790274145406,
+        49376042480919,
+        16091712606997042,
+        14790798720841,
+        29975942296776,
+        5007418419831528,
+        13704373196138,
+        18205593568705,
+        260208935304990,
+        28072022586555,
+        49376042480919,
+        16091712606997046,
+        28072022586555,
+        29975942296776,
+        5007418419831530,
+        34260932990345,
+        43411301700876,
+        260208935304990,
+        9202669508355,
+        40976187300769,
+        16091712606997046,
+        9202672523573,
+        34404238303802,
+        5007438992099526,
+        41723773263,
+        10052828259642,
+        260208935304990,
+        9279296120736,
+        40976187300769,
+        16091712606997053,
+        9279296120736,
+        21576087116626,
+        5008297171114287,
+        9498063583508,
+        8400544837981,
+        260208935304990,
+        8400544837981,
+        49376042480919,
+        16091712606997050,
+        8400544837981,
+        29975942296776,
+        5007418419831530,
+        34269107353420,
+        319704452911803,
+        260208935304990,
+        9152905780250,
+        107270944337731,
+        16091712606997023,
+        9152905780250,
+        78058915163836,
+        5008170780773790,
+        0,
+        8889619843628,
+        260208935304989,
+        836528291401416,
+        836528291401417,
+        6625130188435663,
+        836528291401416,
+        836528291401416,
+        5049296516203036,
+        8854337097615,
+        836528291401417
+      ]
+    },
+    "p2": {
+      "denominator": 281474976710656,
+      "strategy": [
+        {
+          "index": 45,
+          "weight": 131798675647422,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 149676301063234,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ],
+      "binding": [
+        {
+          "index": 49,
+          "name": "Protect, Tailwind",
+          "command": "move 4, move 1"
+        }
+      ],
+      "replyTicks": [
+        7424113449995503275,
+        7409696829923518487,
+        7007777722032439798,
+        6014894654758597346,
+        4910517284273820779,
+        7390771281615089167,
+        7426721785044006742,
+        7421071745526032611,
+        7409696829923517716,
+        7007777722032439798,
+        6014894654758597346,
+        4910517284273820779,
+        7390771281615089167,
+        7264792717878616090,
+        7428958055949406844,
+        7409696829923518487,
+        7007777722032439798,
+        6014894654758597346,
+        4910517284273820779,
+        7390771281615089167,
+        7374600609994019979,
+        4738489634640942283,
+        7409696829923519264,
+        7007777722032439798,
+        6014894380372600941,
+        4910517284273820779,
+        7390771281615089167,
+        6479183735497443053,
+        7419793115973778295,
+        7415877109884878601,
+        7348057373356115702,
+        7352314307395371796,
+        6895280230218716435,
+        7424638641182123858,
+        7421974079599047011,
+        7404754405536736500,
+        7422618880816109298,
+        7358103374975694177,
+        6889191427593145176,
+        7050486350661119940,
+        7411133890235958427,
+        7297954239499493409,
+        6555066016307405428,
+        6855002754587588067,
+        6809804395772173745,
+        6809804395772174065,
+        6344186034444961503,
+        7390771281615089167,
+        7338452865131843270,
+        7430028554156389821,
+        6476315352273043010,
+        7344868928337681442,
+        7339773392822421923,
+        7405084337313558679,
+        7377174035639755249,
+        7222951864201371308,
+        6344186034444960384,
+        7417253434798315174,
+        7354835852466148290,
+        7123542356572486344,
+        6855213432821899857,
+        7315936350302391615
+      ]
+    }
+  },
+  "audit": {
+    "model_lower": 0,
+    "model_upper": 7430028554156389821,
+    "max_cell_loss": 565769716,
+    "sum_cell_losses": 257955360196,
+    "cells": 5105268,
+    "turns": 5282750,
+    "proofs": 175235,
+    "strategy_trees": 131752,
+    "collision_ticks": 736971600345,
+    "margin": 994926960541,
+    "lower": 0,
+    "upper": 7430029549083350362,
+    "scale": 9223372036854775808,
+    "width_lt_20pct": false
+  },
+  "search": {
+    "elapsedSeconds": 305.795,
+    "threads": 1,
+    "cacheMiB": 96,
+    "nodes": 560949,
+    "diskMiB": 197.365,
+    "warmup": 0
+  }
+}

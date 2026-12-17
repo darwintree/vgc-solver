@@ -1,0 +1,454 @@
+{
+  "scale": 9223372036854775808,
+  "training": [
+    {
+      "tag": "B",
+      "args": "1 73 64 64 160 997 2 2 20",
+      "stats": {
+        "root": "1,73",
+        "shape": "64,64",
+        "pairs": "160",
+        "trials": "208",
+        "phases": "970869",
+        "infosets": "111",
+        "seed": "997",
+        "depth": "2",
+        "rollout": "2",
+        "prepare_s": "0.001295",
+        "train_s": "5.316302",
+        "total_s": "5.317597"
+      },
+      "maxRSS": 3751936,
+      "p1": [
+        7,
+        3,
+        59,
+        11,
+        57
+      ],
+      "p2": [
+        33,
+        41,
+        22,
+        57,
+        38
+      ]
+    },
+    {
+      "tag": "C",
+      "args": "50 45 64 80 144 997 2 2 20",
+      "stats": {
+        "root": "50,45",
+        "shape": "64,80",
+        "pairs": "144",
+        "trials": "166",
+        "phases": "2394942",
+        "infosets": "208",
+        "seed": "997",
+        "depth": "2",
+        "rollout": "2",
+        "prepare_s": "0.000086",
+        "train_s": "13.067793",
+        "total_s": "13.067879"
+      },
+      "maxRSS": 4751360,
+      "p1": [
+        57,
+        7,
+        59,
+        15,
+        63
+      ],
+      "p2": [
+        10,
+        48,
+        37,
+        66,
+        64
+      ]
+    },
+    {
+      "tag": "D",
+      "args": "15 73 64 116 144 997 2 2 20",
+      "stats": {
+        "root": "15,73",
+        "shape": "64,116",
+        "pairs": "144",
+        "trials": "171",
+        "phases": "2689757",
+        "infosets": "141",
+        "seed": "997",
+        "depth": "2",
+        "rollout": "2",
+        "prepare_s": "0.000387",
+        "train_s": "14.897410",
+        "total_s": "14.897797"
+      },
+      "maxRSS": 4358144,
+      "p1": [
+        7,
+        63,
+        59,
+        57,
+        35
+      ],
+      "p2": [
+        12,
+        1,
+        9,
+        114,
+        39
+      ]
+    },
+    {
+      "tag": "E",
+      "args": "49 9 62 80 128 997 2 2 20",
+      "stats": {
+        "root": "49,9",
+        "shape": "62,80",
+        "pairs": "117",
+        "trials": "117",
+        "phases": "2958519",
+        "infosets": "264",
+        "seed": "997",
+        "depth": "2",
+        "rollout": "2",
+        "prepare_s": "0.000486",
+        "train_s": "20.052755",
+        "total_s": "20.053241"
+      },
+      "maxRSS": 5226496,
+      "p1": [
+        1,
+        8,
+        57,
+        15,
+        2
+      ],
+      "p2": [
+        70,
+        63,
+        48,
+        52,
+        45
+      ]
+    },
+    {
+      "tag": "F",
+      "args": "50 9 62 80 128 997 2 2 20",
+      "stats": {
+        "root": "50,9",
+        "shape": "62,80",
+        "pairs": "128",
+        "trials": "128",
+        "phases": "3142401",
+        "infosets": "385",
+        "seed": "997",
+        "depth": "2",
+        "rollout": "2",
+        "prepare_s": "0.000509",
+        "train_s": "19.696956",
+        "total_s": "19.697466"
+      },
+      "maxRSS": 6062080,
+      "p1": [
+        0,
+        49,
+        54,
+        7,
+        56
+      ],
+      "p2": [
+        66,
+        45,
+        39,
+        21,
+        70
+      ]
+    },
+    {
+      "tag": "G",
+      "args": "1 69 64 80 128 997 2 2 20",
+      "stats": {
+        "root": "1,69",
+        "shape": "64,80",
+        "pairs": "128",
+        "trials": "179",
+        "phases": "2343221",
+        "infosets": "183",
+        "seed": "997",
+        "depth": "2",
+        "rollout": "2",
+        "prepare_s": "0.000387",
+        "train_s": "12.912241",
+        "total_s": "12.912629"
+      },
+      "maxRSS": 4620288,
+      "p1": [
+        57,
+        63,
+        47,
+        31,
+        7
+      ],
+      "p2": [
+        37,
+        10,
+        64,
+        73,
+        46
+      ]
+    }
+  ],
+  "comparison": [
+    {
+      "snapshot": "mass",
+      "status": "model, replay pending",
+      "published": [
+        1151237092375887,
+        6348045132513036897
+      ],
+      "proof": 513524636,
+      "p1_1_p2_73": [
+        51864754066887879,
+        9223297006243145359
+      ],
+      "p1_50_p2_45": [
+        0,
+        9204946707639483928
+      ],
+      "p2Support": [
+        {
+          "index": 45,
+          "weight": 133818269401794,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 147656707308862,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ]
+    },
+    {
+      "snapshot": "paired-control/paired-base",
+      "status": "model, replay pending",
+      "published": [
+        1151237092375887,
+        6347279481729714411
+      ],
+      "proof": 514511344,
+      "p1_1_p2_73": [
+        51864754066887879,
+        9217314892821322991
+      ],
+      "p1_50_p2_45": [
+        0,
+        9204946707639483928
+      ],
+      "p2Support": [
+        {
+          "index": 45,
+          "weight": 133818269401794,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 147656707308862,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ]
+    },
+    {
+      "snapshot": "paired-control/paired-base2",
+      "status": "model, replay pending",
+      "published": [
+        1151237092375887,
+        6347279481729714411
+      ],
+      "proof": 514511344,
+      "p1_1_p2_73": [
+        51864754066887879,
+        9217314892821322991
+      ],
+      "p1_50_p2_45": [
+        0,
+        9204946707639483928
+      ],
+      "p2Support": [
+        {
+          "index": 45,
+          "weight": 133818269401794,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 147656707308862,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ]
+    },
+    {
+      "snapshot": "paired-cfr",
+      "status": "model, replay pending",
+      "published": [
+        1151237092375887,
+        6347279481729714411
+      ],
+      "proof": 516297650,
+      "p1_1_p2_73": [
+        51864754066887879,
+        9171900950118864938
+      ],
+      "p1_50_p2_45": [
+        0,
+        9204946707639483928
+      ],
+      "p2Support": [
+        {
+          "index": 45,
+          "weight": 133818269401794,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 147656707308862,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ]
+    },
+    {
+      "snapshot": "paired-cfr2",
+      "status": "model, replay pending",
+      "published": [
+        1151237092375887,
+        6347279481729714411
+      ],
+      "proof": 516297650,
+      "p1_1_p2_73": [
+        51864754066887879,
+        9171695373005692989
+      ],
+      "p1_50_p2_45": [
+        0,
+        9204946707639483928
+      ],
+      "p2Support": [
+        {
+          "index": 45,
+          "weight": 133818269401794,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 147656707308862,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ]
+    },
+    {
+      "snapshot": "candidates",
+      "status": "model, replay pending",
+      "published": [
+        1151237092375887,
+        6346494178659037656
+      ],
+      "proof": 523916917,
+      "p1_1_p2_73": [
+        51864754066887879,
+        9171695373005692989
+      ],
+      "p1_50_p2_45": [
+        0,
+        9203294891601825749
+      ],
+      "p2Support": [
+        {
+          "index": 45,
+          "weight": 133818269401794,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 147656707308862,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ]
+    },
+    {
+      "snapshot": "profile",
+      "status": "model, replay pending",
+      "published": [
+        1151237092375887,
+        6302352220984893219
+      ],
+      "proof": 545652347,
+      "p1_1_p2_73": [
+        51864754066887879,
+        9055822843766455152
+      ],
+      "p1_50_p2_45": [
+        0,
+        9203268955656208530
+      ],
+      "p2Support": [
+        {
+          "index": 45,
+          "weight": 131800151322762,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 149674825387894,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ]
+    }
+  ],
+  "fixedMatrix": [
+    {
+      "matrix": "lower",
+      "source": "verified-1053/hammer.txt",
+      "rows": [
+        1,
+        49
+      ],
+      "cols": [
+        9,
+        69
+      ],
+      "row0Weight": "31945276307488721/33139552470952544",
+      "col0Weight": "31945276307488721/33139552470952544",
+      "score": "38151482029299391774425864040383/305658421574465284352776441327255552"
+    },
+    {
+      "matrix": "upper",
+      "source": "verified-1053/hammer.txt",
+      "rows": [
+        15,
+        50
+      ],
+      "cols": [
+        45,
+        73
+      ],
+      "row0Weight": "1356174911191608503/2868153616117235966",
+      "col0Weight": "1360781243495431473/2868153616117235966",
+      "score": "4556039702847597959193632264447734633/6613511965074905357775644742891077632"
+    }
+  ]
+}

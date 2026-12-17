@@ -1,0 +1,342 @@
+--- a/abi.rs
++++ b/abi.rs
+@@ -889,5 +889,5 @@
+             for e in dist.iter() {
+                 w.write_u16(e.hp);
+-                w.write_f64(e.prob);
++                w.write_f64(e.prob.f);
+             }
+         }
+@@ -1013,5 +1013,5 @@
+             d.push(HpEntry {
+                 hp: e_hp,
+-                prob: e_prob,
++                prob: e_prob.into(),
+             });
+         }
+--- a/engine/branch.rs
++++ b/engine/branch.rs
+@@ -26,5 +26,5 @@
+ pub struct WorkingBranch {
+     pub state: PersistentState,
+-    pub prob: f64,
++    pub prob: crate::probability::P,
+     pub transient: [TransientSide; 2],
+     pub remaining_actions: SmallVec<[PendingQueuedAction; 4]>,
+@@ -34,8 +34,8 @@
+ /// transfers it to the unknown tail. A genuinely impossible event stays zero.
+ #[inline]
+-pub(crate) fn probability_product(p: f64, factor: f64) -> f64 {
++pub(crate) fn probability_product(p: P, factor: P) -> P {
+     let product = p * factor;
+     if product == 0.0 && p > 0.0 && factor > 0.0 {
+-        f64::from_bits(1)
++        panic!("probability underflow")
+     } else {
+         product
+@@ -47,5 +47,5 @@
+ /// An upper bound on conditional mass also bounds its absolute contribution.
+ #[inline]
+-pub(crate) fn conditional_product(p: f64, factor: f64, scratch: &mut TurnScratch) -> f64 {
++pub(crate) fn conditional_product(p: P, factor: P, scratch: &mut TurnScratch) -> P {
+     let product = p * factor;
+     if product == 0.0 && p > 0.0 && factor > 0.0 {
+@@ -57,6 +57,6 @@
+ impl WorkingBranch {
+     #[inline]
+-    pub(crate) fn scale_probability(&mut self, factor: f64) {
+-        self.prob = probability_product(self.prob, factor);
++    pub(crate) fn scale_probability(&mut self, factor: impl Into<P>) {
++        self.prob = probability_product(self.prob, factor.into());
+     }
+
+@@ -65,5 +65,5 @@
+         Self {
+             state,
+-            prob,
++            prob: prob.into(),
+             transient: [TransientSide::default(), TransientSide::default()],
+             remaining_actions: SmallVec::new(),
+@@ -80,5 +80,5 @@
+         Self {
+             state,
+-            prob,
++            prob: prob.into(),
+             transient,
+             remaining_actions,
+@@ -146,5 +146,5 @@
+     let dense = &mut scratch.hp_dense_prob;
+     scratch.hp_dense_idx.clear();
+-    let mut total = 0.0f64;
++    let mut total = P::exact(0.);
+     let mut overflow = false;
+
+@@ -169,5 +169,5 @@
+         if count == 0 || total <= 0.0 {
+             for &hp in &scratch.hp_dense_idx {
+-                dense[hp as usize] = 0.0;
++                dense[hp as usize] = P::exact(0.);
+             }
+             scratch.hp_dense_idx.clear();
+@@ -177,5 +177,5 @@
+         if count == 1 {
+             let hp = scratch.hp_dense_idx[0];
+-            dense[hp as usize] = 0.0;
++            dense[hp as usize] = P::exact(0.);
+             scratch.hp_dense_idx.clear();
+             set_hp_det(p, hp);
+@@ -186,5 +186,5 @@
+         for &hp in &scratch.hp_dense_idx {
+             let prob = dense[hp as usize] / total;
+-            dense[hp as usize] = 0.0;
++            dense[hp as usize] = P::exact(0.);
+             dist.push(HpEntry { hp, prob });
+         }
+@@ -197,12 +197,12 @@
+
+     for &hp in &scratch.hp_dense_idx {
+-        dense[hp as usize] = 0.0;
++        dense[hp as usize] = P::exact(0.);
+     }
+     scratch.hp_dense_idx.clear();
+-    let mut by_hp: FxHashMap<u16, f64> = FxHashMap::default();
+-    total = 0.0;
++    let mut by_hp: FxHashMap<u16, P> = FxHashMap::default();
++    total = P::exact(0.);
+     for &e in entries {
+         if e.prob > 0.0 {
+-            *by_hp.entry(e.hp).or_insert(0.0) += e.prob;
++            *by_hp.entry(e.hp).or_default() += e.prob;
+             total += e.prob;
+         }
+@@ -212,5 +212,5 @@
+         return;
+     }
+-    let mut sorted: SmallVec<[(u16, f64); 16]> = by_hp.into_iter().collect();
++    let mut sorted: SmallVec<[(u16, P); 16]> = by_hp.into_iter().collect();
+     sorted.sort_unstable_by_key(|&(hp, _)| hp);
+     if sorted.len() == 1 {
+@@ -244,5 +244,5 @@
+                 let ep = e.prob * ROLL_PROB;
+                 if ep == 0.0 && e.prob > 0.0 {
+-                    add_unknown_mass(&mut scratch.discarded_mass, e.prob);
++                    add_unknown_mass(&mut scratch.discarded_mass, e.prob.f);
+                     continue;
+                 }
+@@ -260,5 +260,5 @@
+                 buf.push(HpEntry {
+                     hp: base_hp.saturating_sub(dmg).max(min_hp),
+-                    prob: ROLL_PROB,
++                    prob: ROLL_PROB.into(),
+                 });
+             }
+@@ -340,5 +340,5 @@
+     let (mut yes, mut no): (SmallVec<[HpEntry; 16]>, SmallVec<[HpEntry; 16]>) =
+         (SmallVec::new(), SmallVec::new());
+-    let (mut yes_prob, mut no_prob) = (0.0f64, 0.0f64);
++    let (mut yes_prob, mut no_prob) = (P::exact(0.), P::exact(0.));
+     for &e in dist.iter() {
+         if pred(e.hp) {
+@@ -606,5 +606,5 @@
+     scratch: &mut TurnScratch,
+ ) {
+-    let total_p: f64 = indices.iter().map(|&bi| branches[bi].prob).sum();
++    let total_p: P = indices.iter().map(|&bi| branches[bi].prob).sum();
+     let inv_total = 1.0 / total_p;
+     let mut merged: SmallVec<[HpEntry; 32]> = SmallVec::new();
+@@ -647,10 +647,10 @@
+ // Only prune absolute branch probabilities. HP entries are conditional
+ // weights and must survive normalization until their branch is known.
+-fn retain_mass(prob: f64, discarded: &mut f64) -> bool {
++fn retain_mass(prob: P, discarded: &mut f64) -> bool {
+     if prob > EPS {
+         return true;
+     }
+     if prob > 0.0 {
+-        add_unknown_mass(discarded, prob);
++        add_unknown_mass(discarded, prob.f);
+     }
+     false
+@@ -677,5 +677,5 @@
+             build_mid_turn_key_into(ctx, &branches[1], false, &mut scratch.mid_turn_state2);
+         if t0 == t1 && r0 == r1 && scratch.mid_turn_state == scratch.mid_turn_state2 {
+-            branches[0].prob += branches[1].prob;
++            branches[0].prob = branches[0].prob + branches[1].prob;
+             branches.pop();
+         }
+@@ -775,5 +775,5 @@
+             let rep = bucket[0];
+             for &bi in &bucket[1..] {
+-                branches[rep].prob += branches[bi].prob;
++                branches[rep].prob = branches[rep].prob + branches[bi].prob;
+             }
+             alive[rep] = true;
+@@ -791,5 +791,5 @@
+             }
+             if diff_count == 0 {
+-                branches[i0].prob += branches[i1].prob;
++                branches[i0].prob = branches[i0].prob + branches[i1].prob;
+                 alive[i0] = true;
+             } else if diff_count == 1
+@@ -817,5 +817,5 @@
+                     .all(|&slot| same_hp(&branches[r], &branches[bi], slot))
+             }) {
+-                branches[rep].prob += branches[bi].prob;
++                branches[rep].prob = branches[rep].prob + branches[bi].prob;
+             } else {
+                 scratch.merge.exact_map.insert(hp_sig, bi);
+@@ -881,6 +881,6 @@
+ /// Collapses all `HpDist`s in a `PersistentState` directly into `(PersistentState, prob)`
+ /// without carrying dead intra-turn `transient` or `remaining_actions` fields.
+-pub fn expand_state_hp_dists(state: PersistentState, prob: f64) -> Vec<(PersistentState, f64)> {
+-    let mut current: Vec<(PersistentState, f64)> = vec![(state, prob)];
++pub fn expand_state_hp_dists(state: PersistentState, prob: P) -> Vec<(PersistentState, P)> {
++    let mut current: Vec<(PersistentState, P)> = vec![(state, prob)];
+     for s in 0..2 {
+         let team_len = current[0].0.sides[s].pokemon.len();
+@@ -1199,2 +1199,4 @@
+     side_has_active_ability_flag(ctx, state, 1 - side_idx, ability_flag::UNNERVE)
+ }
++
++use crate::probability::P;
+--- a/engine/hit/pipeline.rs
++++ b/engine/hit/pipeline.rs
+@@ -816,5 +816,5 @@
+                 v.push(HpEntry {
+                     hp: pre_b.state.sides[target_side].pokemon[target_idx].hp,
+-                    prob: 1.0,
++                    prob: 1.0.into(),
+                 });
+                 v
+@@ -835,6 +835,6 @@
+         struct JointGroup {
+             dealt: u16,
+-            prob: f64,
+-            def_hp: FxHashMap<u16, f64>,
++            prob: crate::probability::P,
++            def_hp: FxHashMap<u16, crate::probability::P>,
+         }
+         let mut groups: FxHashMap<(i32, bool, bool, u16), JointGroup> = FxHashMap::default();
+@@ -879,5 +879,5 @@
+                     if def_reads { dealt } else { 0 },
+                 );
+-                let pr = conditional_product(he.prob, roll_prob, scratch);
++                let pr = conditional_product(he.prob, roll_prob.into(), scratch);
+                 if pr == 0.0 {
+                     continue;
+@@ -885,5 +885,5 @@
+                 let g = groups.entry(key).or_insert_with(|| JointGroup {
+                     dealt,
+-                    prob: 0.0,
++                    prob: 0.0.into(),
+                     def_hp: FxHashMap::default(),
+                 });
+@@ -892,5 +892,5 @@
+                     g.dealt = dealt;
+                 }
+-                *g.def_hp.entry(new_hp).or_insert(0.0) += pr;
++                *g.def_hp.entry(new_hp).or_default() += pr;
+             }
+         }
+@@ -960,5 +960,5 @@
+                 normal_entries.push(HpEntry {
+                     hp: def_sp.max_hp - d,
+-                    prob: roll_prob,
++                    prob: roll_prob.into(),
+                 });
+                 normal_prob += roll_prob;
+--- a/engine/mod.rs
++++ b/engine/mod.rs
+@@ -37,5 +37,5 @@
+ #[derive(Debug, Clone)]
+ pub struct StepOutcome {
+-    pub prob: f64,
++    pub prob: crate::probability::P,
+     pub terminal: Option<f64>,
+     pub state: PersistentState,
+--- a/engine/speed.rs
++++ b/engine/speed.rs
+@@ -232,7 +232,7 @@
+     }
+
+-    let mut share = branch.prob / tie_count as f64;
++    let share = branch.prob / tie_count as f64;
+     if share == 0.0 && branch.prob > 0.0 {
+-        share = f64::from_bits(1);
++        panic!("speed underflow");
+     }
+     let mut branch_opt = Some(branch);
+--- a/engine/turn.rs
++++ b/engine/turn.rs
+@@ -75,9 +75,9 @@
+         return 0;
+     }
+-    let mut q = rng.unit() * branches.iter().map(|b| b.prob).sum::<f64>();
++    let mut q = rng.unit() * branches.iter().map(|b| b.prob.f).sum::<f64>();
+     let i = branches
+         .iter()
+         .position(|b| {
+-            q -= b.prob;
++            q -= b.prob.f;
+             q < 0.0
+         })
+@@ -85,5 +85,5 @@
+     branches.swap(0, i);
+     branches.truncate(1);
+-    branches[0].prob = 1.0;
++    branches[0].prob = 1.0.into();
+     i
+ }
+@@ -106,5 +106,5 @@
+         return StepResult {
+             outcomes: vec![StepOutcome {
+-                prob: 1.0,
++                prob: 1.0.into(),
+                 terminal: term,
+                 state: s,
+@@ -513,5 +513,5 @@
+                 .into_iter()
+                 .map(|b| StepOutcome {
+-                    prob: 1.0,
++                    prob: 1.0.into(),
+                     terminal: terminal_utility(&b.state),
+                     state: b.state,
+@@ -570,5 +570,5 @@
+                     order.swap(0, i);
+                     order.truncate(1);
+-                    order[0].0.prob = 1.0;
++                    order[0].0.prob = 1.0.into();
+                 }
+             }
+--- a/state/turn.rs
++++ b/state/turn.rs
+@@ -72,5 +72,5 @@
+     pub hp_scratch: HpDist,
+     /// Dense flat scratch for O(N) HP normalization (matching TS `hpScratchProb`).
+-    pub hp_dense_prob: Box<[f64; 1024]>,
++    pub hp_dense_prob: Box<[crate::probability::P; 1024]>,
+     pub hp_dense_idx: Vec<u16>,
+     /// Per-turn damage roll cache keyed by binary `DamageCacheKey` (zero string allocations).
+@@ -99,5 +99,5 @@
+             hp_pool: Vec::with_capacity(64),
+             hp_scratch: HpDist::new(),
+-            hp_dense_prob: Box::new([0.0f64; 1024]),
++            hp_dense_prob: Box::new([crate::probability::P::exact(0.); 1024]),
+             hp_dense_idx: Vec::with_capacity(32),
+             damage_cache: FxHashMap::default(),
+--- a/state.rs
++++ b/state.rs
+@@ -18,5 +18,5 @@
+ pub struct HpEntry {
+     pub hp: u16,
+-    pub prob: f64,
++    pub prob: crate::probability::P,
+ }
+
+@@ -24,5 +24,5 @@
+     #[inline]
+     fn eq(&self, other: &Self) -> bool {
+-        self.hp == other.hp && self.prob.to_bits() == other.prob.to_bits()
++        self.hp == other.hp && self.prob.same(other.prob)
+     }
+ }

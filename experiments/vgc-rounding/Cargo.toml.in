@@ -1,0 +1,11 @@
+[package]
+name = "vgc-rounding"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[dependencies]
+vgc_core = {path = "../../native/vgc-core"}
+rustc-hash = "2.1"
+smallvec = "1.15"
+[profile.release]
+codegen-units=1

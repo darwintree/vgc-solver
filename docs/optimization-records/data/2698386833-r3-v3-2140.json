@@ -1,0 +1,684 @@
+{
+  "replay": "gen9championsvgc2026regmcbo3-2698386833",
+  "turn": 5,
+  "sourceSha256": "0f788e965eff677f0aebc78a53b7133193641e7a494d3319de54bb1cc334e141",
+  "contextSha256": "53fcd715eee3d569adc059fa03eabe4c0e714c5478f3351e1546f6b211ef0f42",
+  "stateSha256": "8483390db724e0ab6aad238a487ff0d56b0d86dc3818b1bc2bf37ecec22c612b",
+  "verifiedEvents": 130,
+  "witness": {
+    "replay": "gen9championsvgc2026regmcbo3-2698386833",
+    "turn": 5,
+    "seed": [
+      1,
+      2,
+      3,
+      13
+    ],
+    "teams": [
+      [
+        [
+          "Floette-Eternal",
+          8,
+          0,
+          18,
+          32,
+          0,
+          8
+        ],
+        [
+          "Kingambit",
+          4,
+          16,
+          10,
+          0,
+          32,
+          4
+        ],
+        [
+          "Aerodactyl",
+          2,
+          25,
+          7,
+          0,
+          0,
+          32
+        ],
+        [
+          "Kommo-o",
+          2,
+          0,
+          0,
+          32,
+          0,
+          32
+        ]
+      ],
+      [
+        [
+          "Arcanine-Hisui",
+          2,
+          32,
+          0,
+          0,
+          4,
+          28
+        ],
+        [
+          "Staraptor",
+          7,
+          10,
+          11,
+          0,
+          6,
+          32
+        ],
+        [
+          "Rillaboom",
+          17,
+          32,
+          0,
+          0,
+          17,
+          0
+        ],
+        [
+          "Milotic",
+          32,
+          0,
+          29,
+          0,
+          5,
+          0
+        ]
+      ]
+    ],
+    "damageDraws": [
+      15,
+      15,
+      0,
+      15,
+      9,
+      15,
+      15,
+      0,
+      15,
+      15,
+      0,
+      15,
+      14,
+      5,
+      0,
+      13,
+      15,
+      0
+    ],
+    "criticalHitIndices": [
+      2
+    ],
+    "choices": [
+      [
+        "move 2 mega, move 1 1",
+        "move 2 1, move 3"
+      ],
+      [
+        "",
+        "switch 3"
+      ],
+      [
+        "switch 3, move 4",
+        "move 2 1, move 2 2 mega"
+      ],
+      [
+        "switch 4, move 1 1",
+        "move 2 1, move 2 2"
+      ],
+      [
+        "move 1, move 3 1",
+        "switch 4, move 2 2"
+      ],
+      [
+        "switch 4",
+        ""
+      ],
+      [
+        "move 4, move 1",
+        "move 3 2, move 4"
+      ],
+      [
+        "switch 3",
+        ""
+      ],
+      [
+        "move 1, move 4",
+        "move 3 1, move 1 2"
+      ],
+      [
+        "move 1, move 1 2",
+        "move 3 1, move 1 2"
+      ]
+    ]
+  },
+  "projection": "One feasible stat allocation verified against the full public replay",
+  "field": {
+    "weather": "",
+    "weatherTurns": 0,
+    "terrain": "grassy",
+    "terrainTurns": 2,
+    "trickRoomTurns": 0,
+    "gravityTurns": 0,
+    "magicRoomTurns": 0,
+    "wonderRoomTurns": 0,
+    "fairyLockTurns": 0,
+    "lastMoveId": "clangingscales"
+  },
+  "roster": [
+    {
+      "species": "Kommo-o",
+      "active": true,
+      "hp": 120,
+      "maxHp": 152,
+      "token": "78/100",
+      "candidates": [
+        119,
+        120
+      ],
+      "statPoints": {
+        "hp": 2,
+        "atk": 0,
+        "def": 0,
+        "spa": 32,
+        "spd": 0,
+        "spe": 32
+      },
+      "status": "",
+      "ability": "soundproof",
+      "item": "lifeorb",
+      "nature": "Modest",
+      "stats": {
+        "atk": 117,
+        "def": 145,
+        "spa": 167,
+        "spd": 125,
+        "spe": 137
+      },
+      "stages": {
+        "atk": 0,
+        "def": -1,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "clangingscales": 7,
+        "aurasphere": 20,
+        "vacuumwave": 20,
+        "protect": 8
+      }
+    },
+    {
+      "species": "Aerodactyl",
+      "active": true,
+      "hp": 55,
+      "maxHp": 157,
+      "token": "35/100",
+      "candidates": [
+        55,
+        56
+      ],
+      "statPoints": {
+        "hp": 2,
+        "atk": 25,
+        "def": 7,
+        "spa": 0,
+        "spd": 0,
+        "spe": 32
+      },
+      "status": "",
+      "ability": "unnerve",
+      "item": "hardstone",
+      "nature": "Jolly",
+      "stats": {
+        "atk": 150,
+        "def": 92,
+        "spa": 72,
+        "spd": 95,
+        "spe": 200
+      },
+      "stages": {
+        "atk": 0,
+        "def": 0,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "tailwind": 16,
+        "rockslide": 12,
+        "dualwingbeat": 12,
+        "protect": 8
+      }
+    },
+    {
+      "species": "Floette-Mega",
+      "active": false,
+      "hp": 66,
+      "maxHp": 157,
+      "token": "42/100",
+      "candidates": [
+        66,
+        67
+      ],
+      "statPoints": {
+        "hp": 8,
+        "atk": 0,
+        "def": 18,
+        "spa": 32,
+        "spd": 0,
+        "spe": 8
+      },
+      "status": "",
+      "ability": "fairyaura",
+      "item": "floettite",
+      "nature": "Modest",
+      "stats": {
+        "atk": 94,
+        "def": 125,
+        "spa": 227,
+        "spd": 168,
+        "spe": 130
+      },
+      "stages": {
+        "atk": 0,
+        "def": 0,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "moonblast": 16,
+        "dazzlinggleam": 11,
+        "lightofruin": 8,
+        "protect": 8
+      }
+    },
+    {
+      "species": "Milotic",
+      "active": true,
+      "hp": 154,
+      "maxHp": 202,
+      "token": "76/100",
+      "candidates": [
+        154,
+        155
+      ],
+      "statPoints": {
+        "hp": 32,
+        "atk": 0,
+        "def": 29,
+        "spa": 0,
+        "spd": 5,
+        "spe": 0
+      },
+      "status": "",
+      "ability": "competitive",
+      "item": "sitrusberry",
+      "nature": "Calm",
+      "stats": {
+        "atk": 72,
+        "def": 128,
+        "spa": 120,
+        "spd": 165,
+        "spe": 101
+      },
+      "stages": {
+        "atk": 0,
+        "def": 0,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "coil": 20,
+        "hypnosis": 20,
+        "icebeam": 12,
+        "muddywater": 12
+      }
+    },
+    {
+      "species": "Staraptor-Mega",
+      "active": true,
+      "hp": 124,
+      "maxHp": 167,
+      "token": "74/100",
+      "candidates": [
+        124,
+        125
+      ],
+      "statPoints": {
+        "hp": 7,
+        "atk": 10,
+        "def": 11,
+        "spa": 0,
+        "spd": 6,
+        "spe": 32
+      },
+      "status": "",
+      "ability": "contrary",
+      "item": "staraptite",
+      "nature": "Jolly",
+      "stats": {
+        "atk": 170,
+        "def": 131,
+        "spa": 72,
+        "spd": 116,
+        "spe": 178
+      },
+      "stages": {
+        "atk": 0,
+        "def": 2,
+        "spa": 0,
+        "spd": 2,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "bravebird": 16,
+        "closecombat": 5,
+        "protect": 7,
+        "tailwind": 16
+      }
+    },
+    {
+      "species": "Rillaboom",
+      "active": false,
+      "hp": 81,
+      "maxHp": 192,
+      "token": "42/100",
+      "candidates": [
+        81,
+        82
+      ],
+      "statPoints": {
+        "hp": 17,
+        "atk": 32,
+        "def": 0,
+        "spa": 0,
+        "spd": 17,
+        "spe": 0
+      },
+      "status": "",
+      "ability": "grassysurge",
+      "item": "miracleseed",
+      "nature": "Adamant",
+      "stats": {
+        "atk": 194,
+        "def": 110,
+        "spa": 72,
+        "spd": 107,
+        "spe": 105
+      },
+      "stages": {
+        "atk": 0,
+        "def": 0,
+        "spa": 0,
+        "spd": 0,
+        "spe": 0,
+        "accuracy": 0,
+        "evasion": 0
+      },
+      "pp": {
+        "fakeout": 12,
+        "grassyglide": 18,
+        "highhorsepower": 12,
+        "woodhammer": 16
+      }
+    }
+  ],
+  "status": "v3 model with arithmetic margin, research checkpoint",
+  "root": {
+    "proof": 581119737,
+    "scale": 9223372036854775808,
+    "published": [
+      1188953548645226,
+      6253346673747493590
+    ],
+    "current": [
+      1188953548645226,
+      6253346673747493590
+    ],
+    "supportsPublished": true,
+    "currentWidthLt20pct": false,
+    "p1": {
+      "denominator": 281474976710656,
+      "strategy": [
+        {
+          "index": 1,
+          "weight": 277584354587564,
+          "name": "Clanging Scales, Rock Slide",
+          "command": "move 1, move 2"
+        },
+        {
+          "index": 49,
+          "weight": 3890622123092,
+          "name": "Protect, Tailwind",
+          "command": "move 4, move 1"
+        }
+      ],
+      "binding": [
+        {
+          "index": 9,
+          "name": "Hypnosis +1, Brave Bird +1",
+          "command": "move 2 +1, move 1 +1"
+        },
+        {
+          "index": 12,
+          "name": "Hypnosis +1, Close Combat +1",
+          "command": "move 2 +1, move 2 +1"
+        }
+      ],
+      "replyTicks": [
+        1233959928570436,
+        11948400559330679,
+        1074768836625657389,
+        1233959928570436,
+        9356038740674690,
+        334446519212633898,
+        3977406884024767,
+        2703409921590524,
+        907435488530411884,
+        1188953548645226,
+        8560331151959684,
+        1074768836625656633,
+        1188953548645226,
+        4967157605959090,
+        334446519212633645,
+        8131767464111539,
+        1675088746141919,
+        378293003257908563,
+        1241002879076574,
+        8929006319711647,
+        1074768836625656633,
+        1241002879076574,
+        4967157605959090,
+        334446519212633645,
+        8129291677969839,
+        1716118127762733,
+        49103743111855084,
+        1770776194911277,
+        21124636085426927,
+        1074768836625656885,
+        1770776194911277,
+        11388691805458134,
+        334446519212633772,
+        20323229194924598,
+        2708001435046312,
+        98894417778919365,
+        1238919666376474,
+        2505365650625157,
+        1074768836625656885,
+        1238919666376474,
+        2150976307801960,
+        334447777063216662,
+        3638437801264648,
+        2569506966898676,
+        56237511424452954,
+        1494292976565994,
+        2505365650625158,
+        1074768836625657389,
+        1494292976565994,
+        1319184947133072,
+        334500248719434328,
+        4591425640964831,
+        3118967049249056,
+        34662436150549829,
+        1355480882696414,
+        3066439790031095,
+        1074768836625657137,
+        1355364709032776,
+        1880259086539010,
+        334446519212633772,
+        2399246553197765,
+        19610005415360435,
+        15909960000478949,
+        1234766893700365,
+        5245479100186000,
+        1074768836625655373,
+        1234766893700365,
+        3412944124405004,
+        334541007705294096,
+        1196306224118380,
+        2078372796068876,
+        17234870600997483,
+        51164324106774327,
+        51147865617550561,
+        405080464175572526,
+        51147865617550522,
+        51147865617550513,
+        308729235255463505,
+        1324163608156554,
+        51147865617550551
+      ]
+    },
+    "p2": {
+      "denominator": 281474976710656,
+      "strategy": [
+        {
+          "index": 45,
+          "weight": 133070107496973,
+          "name": "Ice Beam +2, Brave Bird +1",
+          "command": "move 3 +2, move 1 +1"
+        },
+        {
+          "index": 73,
+          "weight": 148404869213683,
+          "name": "Switch Rillaboom, Brave Bird +2",
+          "command": "switch 4, move 1 +2"
+        }
+      ],
+      "binding": [
+        {
+          "index": 49,
+          "name": "Protect, Tailwind",
+          "command": "move 4, move 1"
+        }
+      ],
+      "replyTicks": [
+        5291082269884198960,
+        6253345378665788395,
+        4840829436728723593,
+        5188387617588776471,
+        4868903559158410543,
+        5691414844209713959,
+        6224922734753341742,
+        5180998725689130861,
+        6237799776789106756,
+        4830779255146261348,
+        5188292804522007440,
+        1951144134780883069,
+        5691414844209713959,
+        6207274398703383632,
+        5276660743520241763,
+        6222731175501391094,
+        4830779255146261348,
+        5188387617588776471,
+        1951153702693752120,
+        5691414844209713959,
+        6150614423213730301,
+        4745644497005388075,
+        6206316179164901019,
+        4868912155330133808,
+        5188387340555840762,
+        1951153702693752120,
+        5691414844209713959,
+        5686818097735091580,
+        5136180155351553473,
+        5931578350043535328,
+        4867179532531674563,
+        5185897939898256508,
+        4868295004049047448,
+        5736626557997696615,
+        4563004833816100640,
+        5314190210862345863,
+        6203716527528303116,
+        4867011105289399044,
+        5336653556158123562,
+        4868912155330130210,
+        6179376764152289893,
+        6123792217918385415,
+        5341923846468653606,
+        5137954999438902527,
+        4868879864155506332,
+        4926369313062802415,
+        4868912155330128347,
+        5691414844209713959,
+        4554465256852747357,
+        6253346673747493590,
+        6226976002634602110,
+        6148858351413950404,
+        6014408216680977918,
+        2951693501962317279,
+        6233186953031129004,
+        6208501861884595839,
+        5041776978869898193,
+        5976965319052792063,
+        4868912155330133808,
+        5184158446816746655,
+        4868912155330130704,
+        5823653728324317620
+      ]
+    }
+  },
+  "audit": {
+    "model_lower": 1188953548645226,
+    "model_upper": 6253346673747493590,
+    "max_cell_loss": 702993922,
+    "sum_cell_losses": 825814864209,
+    "cells": 11959708,
+    "turns": 12430576,
+    "proofs": 346904,
+    "strategy_trees": 272431,
+    "collision_ticks": 2432761952207,
+    "margin": 3258576816416,
+    "lower": 1185694971828810,
+    "upper": 6253349932324310006,
+    "scale": 9223372036854775808,
+    "width_lt_20pct": false
+  },
+  "search": {
+    "elapsedSeconds": 2140.378,
+    "threads": 1,
+    "cacheMiB": 96,
+    "nodes": 1428466,
+    "diskMiB": 540.465,
+    "warmup": 0
+  }
+}
