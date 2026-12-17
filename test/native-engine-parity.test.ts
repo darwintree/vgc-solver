@@ -1,3 +1,4 @@
+import {testThreads} from './helpers/thread-budget';
 import {test} from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
@@ -12,8 +13,9 @@ import {
   stateFromBattle,
   stepBattle,
 } from '../src/engine';
-import {extractReplayEndgameState} from './helpers/replay-endgame';
-import type {DynamicState, SideAction, StaticBattleContext} from '../src/engine/types';
+import {extractReplayEndgameState} from '../src/replay-endgame';
+import {cloneState} from '../src/engine/state';
+import type {DynamicState, SideAction, StaticBattleContext, WeightedState} from '../src/engine/types';
 import {enumerateTurn} from '../src/showdown-adapter';
 import {
   benchStepBattleNative,
@@ -53,6 +55,30 @@ function actionSig(a: SideAction): string {
   return JSON.stringify(a);
 }
 
+// Stream the full Cartesian product of final HP rolls. A spread move can
+// otherwise retain hundreds of thousands of cloned doubles teams at once.
+function addOutcome(ctx: StaticBattleContext, outcome: WeightedState, delta: Map<string, number>) {
+  const state = cloneState(outcome.state);
+  const slots = state.sides.flatMap(s => s.pokemon)
+    .filter(p => p.hpDist?.length)
+    .map(p => ({p, rolls: p.hpDist!}));
+  function visit(i: number, mass: number) {
+    if (i === slots.length) {
+      const key = canonicalStateKey(ctx, state);
+      delta.set(key, (delta.get(key) ?? 0) + mass);
+      return;
+    }
+    const {p, rolls} = slots[i];
+    p.hpDist = null;
+    for (const {hp, prob} of rolls) {
+      p.hp = hp;
+      p.fainted = hp <= 0;
+      visit(i + 1, mass * prob);
+    }
+  }
+  visit(0, outcome.probability);
+}
+
 function compareNativeVsTs(
   ctx: StaticBattleContext,
   ctxBuf: Buffer,
@@ -64,26 +90,19 @@ function compareNativeVsTs(
   const a1Buf = encodeSideAction(a1);
   const a2Buf = encodeSideAction(a2);
 
-  const tsRes = stepBattle(ctx, state, a1, a2, {mode: 'certified', hpOutputMode: 'discrete'});
+  const tsRes = stepBattle(ctx, state, a1, a2, {mode: 'certified', hpOutputMode: 'distributional'});
   const natRes = stepBattleNative(ctxBuf, stBuf, a1Buf, a2Buf);
 
-  const tsMap = new Map<string, number>();
-  for (const o of tsRes.outcomes) {
-    const k = canonicalStateKey(ctx, o.state);
-    tsMap.set(k, (tsMap.get(k) || 0) + o.probability);
-  }
-  const natMap = new Map<string, number>();
+  const delta = new Map<string, number>();
+  for (const o of tsRes.outcomes) addOutcome(ctx, o, delta);
   for (const o of natRes.outcomes) {
     const st = decodePersistentState(ctx, o.stateBuf);
     const k = canonicalStateKey(ctx, st);
-    natMap.set(k, (natMap.get(k) || 0) + o.prob);
+    delta.set(k, (delta.get(k) ?? 0) - o.prob);
   }
 
-  const keys = new Set([...tsMap.keys(), ...natMap.keys()]);
   let l1 = 0;
-  for (const k of keys) {
-    l1 += Math.abs((tsMap.get(k) || 0) - (natMap.get(k) || 0));
-  }
+  for (const diff of delta.values()) l1 += Math.abs(diff);
   return {tvd: 0.5 * l1, natOutcomes: natRes.outcomes};
 }
 
@@ -303,7 +322,7 @@ test('M1 exact VGC rem=2 doubles parity (1-ply + native-to-native 2-ply, TVD < 1
   assert.ok(maxTvd < 1e-9, `Expected VGC maxTvd < 1e-9, got ${maxTvd}`);
 });
 
-test('M1 multi-threaded step_battle concurrency smoke test (1T vs 4T deterministic outcome count)', {skip: !hasNativeCore}, () => {
+test('M1 multi-threaded step_battle concurrency smoke test (deterministic outcome count)', {skip: !hasNativeCore}, () => {
   const spec = championsCases('2026-11').find(s => s.id === 'primarina-100-vs-mimikyu-100')!;
   const battle = createChampionsBattle(spec);
   const ctx = compileContextFromBattle(battle);
@@ -314,8 +333,8 @@ test('M1 multi-threaded step_battle concurrency smoke test (1T vs 4T determinist
   const a2Buf = encodeSideAction(legalSideActions(ctx, st, 1)[0]);
 
   const r1 = benchStepBattleNative(ctxBuf, stBuf, a1Buf, a2Buf, 100, 1);
-  const r4 = benchStepBattleNative(ctxBuf, stBuf, a1Buf, a2Buf, 400, 4);
+  const parallel = benchStepBattleNative(ctxBuf, stBuf, a1Buf, a2Buf, 400, testThreads(4));
   assert.equal(r1.outcomesCount, 49);
-  assert.equal(r4.outcomesCount, 49);
-  assert.equal(r4.totalCalls, 400);
+  assert.equal(parallel.outcomesCount, 49);
+  assert.equal(parallel.totalCalls, 400);
 });

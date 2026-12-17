@@ -48,7 +48,7 @@ function makeMon(spec: {
   };
 }
 
-test('doubles legalSlotActions respects target semantics and skips fainted opponent slots', () => {
+test('doubles legalSlotActions enumerates selectable target positions', () => {
   const battle = createChampionsModBattle(
     [
       makeMon({species: 'Incineroar', ability: 'Intimidate', moves: ['Helping Hand', 'Flare Blitz', 'Acupressure', 'Protect']}),
@@ -84,14 +84,13 @@ test('doubles legalSlotActions respects target semantics and skips fainted oppon
   // Counter (scripted): single action with no target fan-out
   assert.equal(counterActions.length, 1);
 
-  // In 2v1 (opponent slot 1 fainted), Flare Blitz should only target alive opp slot 0 and alive ally slot 1
+  // The simulator accepts a fainted foe position and redirects on execution.
   const st2v1 = stateFromBattle(ctx, battle);
   st2v1.sides[1].pokemon[1].hp = 0;
   st2v1.sides[1].pokemon[1].fainted = true;
   const p1s0_2v1 = legalSlotActions(ctx, st2v1, 0, 0);
   const fb2v1 = p1s0_2v1.filter(a => a.kind === 'move' && a.moveIndex === 1);
-  assert.equal(fb2v1.length, 2);
-  assert.ok(!fb2v1.some(a => a.kind === 'move' && a.targetSide === 1 && a.targetSlot === 1));
+  assert.deepEqual(fb2v1.map(a => a.kind === 'move' && [a.targetSide, a.targetSlot]), [[1, 0], [1, 1], [0, 1]]);
 });
 
 test('multi-Pokemon monotone analyzer certifies safe 0-bench doubles and fails closed on hazards', () => {

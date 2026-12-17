@@ -553,7 +553,7 @@ export interface PokemonState {
   commanded: boolean;              // Dondozo boosted/trapped by Commander
   commandedSourceIdx: number;      // party index of commanding Tatsugiri on same side (-1 if none)
   mirrorHerbPending?: Partial<Record<BoostStat, number>>; // transient per-action Mirror Herb boost buffer
-  activeTurns: number;             // tracks turn-1 Fake Out / First Impression eligibility
+  activeTurns: number;             // completed move attempts since entry, zero permits Fake Out
   movedThisTurn: boolean;          // transient within a turn
   switchedInThisTurn: boolean;     // transient within a turn
   helpingHandCount: number;        // transient within a turn

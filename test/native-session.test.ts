@@ -1,3 +1,4 @@
+import {testThreads} from './helpers/thread-budget';
 import {test} from 'node:test';
 import * as assert from 'node:assert/strict';
 import {Worker} from 'node:worker_threads';
@@ -39,7 +40,7 @@ function nested(a: SnapshotResult, b: SnapshotResult) {
   assert.equal(b.converged, b.rootConverged);
 }
 
-for (const threads of [1, 8]) {
+for (const threads of [1, testThreads(8)]) {
   test(`native session retains certificates and cumulative counters at ${threads}T`, {skip}, t => {
     const {battle} = suckerPunchGame();
     const s = createNativeSession(battle, {threads, tolerance: 1e-6, enablePrior: false});
@@ -76,7 +77,7 @@ function winningBattle(p2Wins: boolean) {
 
 for (const kind of ['pair', 'row', 'col'] as const) {
   test(`native session refines a ${kind} after proving a win`, {skip}, t => {
-    const s = createNativeSession(winningBattle(kind === 'col'), {threads: 8});
+    const s = createNativeSession(winningBattle(kind === 'col'), {threads: testThreads(8)});
     t.after(() => s.close());
     const first = s.advance({focus: kind === 'col' ? {kind: 'col', col: 0} : {kind: 'row', row: 0}});
     assert.ok(first.rootConverged && first.focusSatisfied && !first.exact);
@@ -140,7 +141,7 @@ test('pair callers classify the latest request from its published interval', {sk
   assert.deepEqual(s.snapshot(), {...root, stats: {...root.stats, advanceSearchMs: 0}});
 });
 
-for (const threads of [1, 8]) {
+for (const threads of [1, testThreads(8)]) {
   for (const p2Wins of [false, true]) {
     test(`pair thresholds stop on either certificate at ${threads}T with P${p2Wins ? 2 : 1} winning`, {skip}, t => {
       const success: FocusGoal = p2Wins ? {kind: 'upperAtMost', target: -1} : {kind: 'lowerAtLeast', target: 1};
@@ -421,7 +422,7 @@ test('ABI v2 encodes implicit and explicit directional roots identically', () =>
   }
 });
 
-for (const threads of [1, 8]) {
+for (const threads of [1, testThreads(8)]) {
   test(`root goals resolve before caps and resume a width-converged session at ${threads}T`, {skip}, t => {
     for (const p2Wins of [false, true]) {
       const s = createNativeSession(winningBattle(p2Wins), {threads, tolerance: 2, enablePrior: false});
@@ -456,9 +457,9 @@ for (const threads of [1, 8]) {
 }
 
 for (const fixture of [trivialPriorityKO, leftoversThreeHKO, suckerPunchGame]) {
-  test(`directional root publications enclose the exact ${fixture.name} solution at 1T and 8T`, {skip}, t => {
+  test(`directional root publications enclose the exact ${fixture.name} solution at 1T and ${testThreads(8)}T`, {skip}, t => {
     const exact = new OneVsOneSolver().solve(fixture().battle).value;
-    for (const threads of [1, 8]) {
+    for (const threads of [1, testThreads(8)]) {
       const s = createNativeSession(fixture().battle, {threads, enablePrior: false, tolerance: 0.01});
       t.after(() => s.close());
       let last = s.snapshot();

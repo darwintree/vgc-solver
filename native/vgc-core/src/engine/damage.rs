@@ -1559,8 +1559,7 @@ pub fn compute_damage_rolls(
         && !(atk_ab_active && atk_ab.has_flag(ability_flag::GUTS))
         && mv.special_kind != MoveSpecialKind::Facade;
     let has_life_orb = is_item_effect_active(state, atk_sp, atk_p)
-        && atk_item_spec.archetype == ItemArchetype::LifeOrb
-        && mv.id_hash != id_hash::STRUGGLE;
+        && atk_item_spec.archetype == ItemArchetype::LifeOrb;
     let has_expert_belt = is_item_effect_active(state, atk_sp, atk_p)
         && atk_item_spec.archetype == ItemArchetype::ExpertBelt
         && type_mod > 0;

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {Teams, toID, type Battle, type PokemonSet} from '@pkmn/sim';
-import {createChampionsModBattle} from '../../src/engine';
+import {createChampionsModBattle} from './engine/ruleset';
 
 export interface ReplayEndgameCase {
   id: string;
@@ -11,6 +11,27 @@ export interface ReplayEndgameCase {
   rem: number;
   shape: string;
   battle: Battle;
+  hpEvidence: {token: string; candidates: number[]}[];
+}
+
+function neutralBoosts() {
+  return {atk: 0, def: 0, spa: 0, spd: 0, spe: 0, accuracy: 0, evasion: 0};
+}
+
+// Champions public HP is floored, with colour markers at 20% and 50%.
+// Return every compatible integer for this max HP, not a claim about hidden EVs.
+export function publicHpCandidates(maxHp: number, token: string): number[] {
+  const match = /^(\d+)\/100([gyr]?)$/.exec(token);
+  if (!match) return [];
+  const pct = Number(match[1]);
+  const result: number[] = [];
+  for (let hp = 1; hp <= maxHp; hp++) {
+    if ((Math.floor(100 * hp / maxHp) || 1) !== pct) continue;
+    const mark = pct === 20 ? (hp * 5 > maxHp ? 'y' : 'r')
+      : pct === 50 ? (hp * 2 > maxHp ? 'g' : 'y') : '';
+    if (!match[2] || match[2] === mark) result.push(hp);
+  }
+  return result;
 }
 
 function speciesBase(details: string): string {
@@ -81,6 +102,7 @@ export function extractReplayEndgameState(
     set: PokemonSet;
     speciesKey: string;
     pct: number;
+    hpToken: string;
     fainted: boolean;
     status: string;
     boosts: Record<string, number>;
@@ -131,9 +153,10 @@ export function extractReplayEndgameState(
         set,
         speciesKey: key,
         pct: 100,
+        hpToken: '100/100',
         fainted: false,
         status: '',
-        boosts: {atk: 0, def: 0, spa: 0, spd: 0, spe: 0, acc: 0, eva: 0},
+        boosts: neutralBoosts(),
         itemConsumed: false,
         megaEvolved: false,
         ppUsed: new Map(),
@@ -178,7 +201,10 @@ export function extractReplayEndgameState(
       if (!pos) continue;
       const mon = ensureMon(pos.sideKey, speciesBase(parts[3] || ''));
       if (!mon) continue;
-      mon.boosts = {atk: 0, def: 0, spa: 0, spd: 0, spe: 0, acc: 0, eva: 0};
+      mon.boosts = neutralBoosts();
+      const prev = getActiveMon(parts[2]);
+      if (prev) prev.boosts = neutralBoosts();
+      mon.hpToken = parts[4]?.split(' ')[0];
       const hp = parseHpFraction(parts[4]);
       mon.pct = hp.pct;
       if (hp.status === 'fnt') mon.fainted = true;
@@ -187,6 +213,7 @@ export function extractReplayEndgameState(
     } else if (cmd === '-damage' || cmd === '-heal' || cmd === '-sethp') {
       const mon = getActiveMon(parts[2]);
       if (!mon) continue;
+      mon.hpToken = parts[3]?.split(' ')[0];
       const hp = parseHpFraction(parts[3]);
       mon.pct = hp.pct;
       if (hp.status === 'fnt') mon.fainted = true;
@@ -220,12 +247,12 @@ export function extractReplayEndgameState(
       for (const sk of ['p1', 'p2'] as const) {
         for (const k of sides[sk].active) {
           const m = k ? sides[sk].revealed.get(k) : null;
-          if (m) m.boosts = {atk: 0, def: 0, spa: 0, spd: 0, spe: 0, acc: 0, eva: 0};
+          if (m) m.boosts = neutralBoosts();
         }
       }
     } else if (cmd === '-clearboost') {
       const mon = getActiveMon(parts[2]);
-      if (mon) mon.boosts = {atk: 0, def: 0, spa: 0, spd: 0, spe: 0, acc: 0, eva: 0};
+      if (mon) mon.boosts = neutralBoosts();
     } else if (cmd === '-clearnegativeboost') {
       const mon = getActiveMon(parts[2]);
       if (mon) {
@@ -347,6 +374,7 @@ export function extractReplayEndgameState(
 
   const battle = createChampionsModBattle(makeTeam(r1, 'p1'), makeTeam(r2, 'p2'), {doubles: true});
 
+  const hpEvidence: ReplayEndgameCase['hpEvidence'] = [];
   const applyRoster = (side: any, sk: 'p1' | 'p2', roster: MonTrack[]) => {
     const sInfo = sides[sk];
     if (roster.length === 1 && side.pokemon.length > 1) {
@@ -360,7 +388,11 @@ export function extractReplayEndgameState(
       const m = roster[i];
       const p = side.pokemon[i];
       if (!p) continue;
-      p.hp = Math.max(1, Math.min(p.maxhp, Math.round((p.maxhp * m.pct) / 100)));
+      const candidates = publicHpCandidates(p.maxhp, m.hpToken);
+      hpEvidence.push({token: m.hpToken, candidates});
+      // Deterministic representative for benchmarking. Keep incompatible reports
+      // explicit in hpEvidence when the projected max HP cannot produce a token.
+      p.hp = candidates[0] ?? Math.max(1, Math.min(p.maxhp, Math.round((p.maxhp * m.pct) / 100)));
       if (m.status && m.status !== 'fnt') {
         p.status = m.status;
         p.statusState = {id: m.status, target: p};
@@ -370,12 +402,9 @@ export function extractReplayEndgameState(
           p.statusState.startTime = 2;
         }
       }
-      for (const [st, val] of Object.entries(m.boosts)) {
-        if (val !== 0) p.boosts[st] = val;
-      }
       for (const slot of p.moveSlots) {
         const used = m.ppUsed.get(slot.id) || 0;
-        if (used > 0) slot.pp = Math.max(1, slot.maxpp - used);
+        if (used > 0) slot.pp = Math.max(0, slot.maxpp - used);
       }
       if (m.megaEvolved && m.set.item) {
         const item = battle.dex.items.get(m.set.item);
@@ -402,6 +431,11 @@ export function extractReplayEndgameState(
 
   applyRoster(battle.p1, 'p1', r1);
   applyRoster(battle.p2, 'p2', r2);
+  // Battle creation sends out the reconstructed leads in their base forms.
+  // Restore all stages, including zero, after both teams' form changes.
+  for (const [side, roster] of [[battle.p1, r1], [battle.p2, r2]] as const) {
+    roster.forEach((m, i) => Object.assign(side.pokemon[i].boosts, m.boosts));
+  }
 
   if (field.weather) {
     (battle.field as any).weather = field.weather;
@@ -424,5 +458,6 @@ export function extractReplayEndgameState(
     rem,
     shape: `${r1.length}v${r2.length}`,
     battle,
+    hpEvidence,
   };
 }

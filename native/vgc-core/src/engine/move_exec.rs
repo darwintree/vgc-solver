@@ -132,7 +132,11 @@ pub fn resolve_targets(
         return targets;
     }
 
-    let pref_side = target_side_hint.map(|s| s as usize).unwrap_or(opp_side);
+    let pref_side = if mv.id_hash == id_hash::STRUGGLE {
+        opp_side
+    } else {
+        target_side_hint.map(|s| s as usize).unwrap_or(opp_side)
+    };
     let pref_slot = target_slot_hint.map(|s| s as usize).unwrap_or(0);
     let atk_idx_i = state.sides[atk_side].active[atk_slot];
     let (atk_ab_active, ignore_redirect, atk_powder_immune) = if atk_idx_i >= 0 {
@@ -197,6 +201,20 @@ pub fn resolve_targets(
                 }
             }
         }
+    }
+
+    // Struggle has no chosen slot. After redirection, these are alternatives.
+    if mv.id_hash == id_hash::STRUGGLE {
+        for slot in 0..active_count {
+            if is_targetable(opp_side, slot) {
+                targets.push(ResolvedTarget {
+                    side: opp_side,
+                    slot,
+                    poke_idx: state.sides[opp_side].active[slot] as usize,
+                });
+            }
+        }
+        return targets;
     }
 
     if ctx.active_count == 2
@@ -423,23 +441,8 @@ pub fn execute_move_action(
     ab.state.sides[actor_side].pokemon[poke_idx].destiny_bond = false;
     ab.transient[actor_side].slots[actor_slot].beak_blast_heating = false;
 
-    if ab.transient[actor_side].slots[actor_slot].flinched {
-        ab.transient[actor_side].slots[actor_slot].flinched = false;
-        ab.transient[actor_side].slots[actor_slot].moved_this_turn = true;
-        let p = &mut ab.state.sides[actor_side].pokemon[poke_idx];
-        p.protect_streak = 0;
-        p.last_move_failed = true;
-        if p.ability_active && !p.gastro_acid && atk_ab.has_flag(ability_flag::STEADFAST) {
-            apply_stat_boost(
-                ctx, &mut ab, actor_side, poke_idx, 4, 1, false, false, None, true, scratch,
-            );
-        }
-        return MoveExecResult {
-            active: vec![ab],
-            paused,
-            ended,
-        };
-    }
+    // BeforeMove priority: recharge (11), sleep/freeze (10), flinch (8).
+    let flinched = std::mem::take(&mut ab.transient[actor_side].slots[actor_slot].flinched);
     if ab.state.sides[actor_side].pokemon[poke_idx].must_recharge {
         ab.state.sides[actor_side].pokemon[poke_idx].must_recharge = false;
         ab.transient[actor_side].slots[actor_slot].moved_this_turn = true;
@@ -475,7 +478,7 @@ pub fn execute_move_action(
     }
     let mv = get_move_for_action(ctx, actor_side, poke_idx, move_index);
 
-    // Pre-move immobilization checks: Sleep / Freeze / Paralysis / Attract / Confusion
+    // A pending flinch prevents lower-priority checks, including paralysis.
     let mut pre_branches: Vec<(WorkingBranch, bool)> = Vec::with_capacity(4);
     match ab.state.sides[actor_side].pokemon[poke_idx].status {
         StatusId::Slp => {
@@ -526,7 +529,7 @@ pub fn execute_move_action(
                 pre_branches.push((ab, true));
             }
         }
-        StatusId::Par => {
+        StatusId::Par if !flinched => {
             let p_para = ctx.ruleset.paralysis_chance;
             let mut full_para = ab.clone();
             full_para.scale_probability(p_para);
@@ -537,13 +540,24 @@ pub fn execute_move_action(
         _ => pre_branches.push((ab, false)),
     }
 
-    // Confusion check (decrement turns; if still > 0, 33% 40-BP typeless physical self-hit)
     let mut after_conf: Vec<(WorkingBranch, bool)> = Vec::with_capacity(pre_branches.len() * 2);
     for (mut b, immob) in pre_branches {
-        if immob {
+        if immob || flinched {
+            // Only branches that reached the Flinch event can trigger Steadfast.
+            let p = &b.state.sides[actor_side].pokemon[poke_idx];
+            if !immob
+                && p.ability_active
+                && !p.gastro_acid
+                && atk_ab.has_flag(ability_flag::STEADFAST)
+            {
+                apply_stat_boost(
+                    ctx, &mut b, actor_side, poke_idx, 4, 1, false, false, None, true, scratch,
+                );
+            }
             after_conf.push((b, true));
             continue;
         }
+        // Confusion check (decrement turns; if still > 0, 33% 40-BP typeless physical self-hit)
         let ct = b.state.sides[actor_side].pokemon[poke_idx].confusion_turns;
         if ct > 0 {
             b.state.sides[actor_side].pokemon[poke_idx].confusion_turns = ct - 1;
@@ -886,21 +900,29 @@ pub fn execute_move_action(
             }
         }
 
-        // Execute damaging hits across targets
-        execute_damaging_targets(
-            ctx,
-            cur,
-            actor_side,
-            actor_slot,
-            poke_idx,
-            move_index,
-            mv,
-            &targets_pre,
-            scratch,
-            &mut out_active,
-            &mut paused,
-            &mut ended,
-        );
+        let mut execute = |branch, targets: &[ResolvedTarget]| {
+            execute_damaging_targets(
+                ctx,
+                branch,
+                actor_side,
+                actor_slot,
+                poke_idx,
+                move_index,
+                mv,
+                targets,
+                scratch,
+                &mut out_active,
+                &mut paused,
+                &mut ended,
+            );
+        };
+        if mv.id_hash == id_hash::STRUGGLE && targets_pre.len() == 2 {
+            cur.scale_probability(0.5);
+            execute(cur.clone(), &targets_pre[..1]);
+            execute(cur, &targets_pre[1..]);
+        } else {
+            execute(cur, &targets_pre);
+        }
     }
 
     let merged = merge_active_branches(ctx, out_active, scratch);
@@ -1543,7 +1565,6 @@ fn execute_damaging_targets(
         if !has_crash && !has_steel_beam && !has_self_lock && !has_struggle && !has_after_lock {
             apply_in_place_post(&mut mb, hit_any, scratch);
             let has_life_orb = hit_any
-                && mv.id_hash != id_hash::STRUGGLE
                 && (mv.flags & move_flag::SELF_SWITCH) == 0
                 && {
                     let ap = &mb.state.sides[actor_side].pokemon[poke_idx];
@@ -1713,8 +1734,7 @@ fn execute_damaging_targets(
                 }
                 post = next;
             }
-            if mv.id_hash != id_hash::STRUGGLE
-                && (mv.flags & move_flag::SELF_SWITCH) == 0
+            if (mv.flags & move_flag::SELF_SWITCH) == 0
                 && post.iter().any(|b| {
                     let ap = &b.state.sides[actor_side].pokemon[poke_idx];
                     let sf = ap.ability_active && !ap.gastro_acid && sheer_force;

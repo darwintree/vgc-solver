@@ -4,14 +4,14 @@ import {test} from 'node:test';
 import type {Battle} from '@pkmn/sim';
 import {
   canonicalStateKey, compileContextFromBattle, createChampionsModBattle, parseShowdownCommand,
-  stateFromBattle, stepBattle, type WeightedState,
+  legalSideActions, stateFromBattle, stepBattle, type WeightedState,
 } from '../src/engine';
 import {
   checkAdmission, decodePersistentState, encodePersistentState, encodeSideAction,
-  encodeStaticContext, loadNativeCore, stepBattleNative,
+  encodeStaticContext, legalActionsNative, loadNativeCore, stepBattleNative,
 } from '../src/native';
 import {enumerateTurn, restoreBattle, snapshotBattle} from '../src/showdown-adapter';
-import {extractReplayEndgameState} from './helpers/replay-endgame';
+import {extractReplayEndgameState} from '../src/replay-endgame';
 
 function compare(battle: Battle, p1 = 'move 1', p2 = 'move 1') {
   const ctx = compileContextFromBattle(battle);
@@ -61,6 +61,130 @@ const mon = (species: string, ability: string, move: string, item = '') =>
 const aero = (move = 'Tailwind') => mon('Aerodactyl', 'Unnerve', move);
 const milotic = (move = 'Calm Mind', item = 'Sitrus Berry') => mon('Milotic', 'Competitive', move, item);
 const bench = mon('Snorlax', 'Thick Fat', 'Protect');
+
+function checkActions(battle: Battle, side: 0 | 1, count: number) {
+  const ctx = compileContextFromBattle(battle);
+  const state = stateFromBattle(ctx, battle);
+  const actions = legalSideActions(ctx, state, side);
+  assert.equal(actions.length, count);
+  if (loadNativeCore()) {
+    const rust = legalActionsNative(encodeStaticContext(ctx), encodePersistentState(ctx, state), side);
+    assert.deepEqual(rust.map(encodeSideAction), actions.map(encodeSideAction));
+  }
+  return actions;
+}
+
+test('either replacement position and all eight Floette commands are legal after a double KO', async () => {
+  const {loadReplayCase} = await import(path.resolve('scripts/vgc-endgame-bench.mjs'));
+  for (const slot of [0, 1]) {
+    const {battle}: {battle: Battle} = loadReplayCase('2698386833_r3');
+    battle.makeChoices('move 3 1, move 1', 'move 3 2, move 1 1');
+    assert.deepEqual(checkActions(battle, 0, 2).map(a => a.map(x => x.kind)),
+      [['switch', 'pass'], ['pass', 'switch']]);
+    battle.makeChoices(slot ? 'pass, switch 3' : 'switch 3, pass', '');
+    assert.equal(battle.p1.active[slot].species.name, 'Floette-Mega');
+    const actions = checkActions(battle, 0, 8);
+    const dead = slot ? 1 : 2;
+    for (const move of [1, 3]) {
+      const command = `move ${move} -${dead}`;
+      assert.ok(actions.some(a => {
+        const choice = a[slot];
+        return choice.kind === 'move' && choice.moveIndex === move - 1 &&
+          choice.targetSide === 0 && choice.targetSlot === 1 - slot;
+      }));
+      const outcomes = compare(battle, slot ? `pass, ${command}` : `${command}, pass`, 'move 1, move 3');
+      const mon = outcomes[0].sides[0].pokemon[slot];
+      assert.equal(mon.pp[move - 1], move === 1 ? 15 : 7);
+      assert.equal(mon.hp, 75);
+    }
+    compare(battle, slot ? 'pass, move 4' : 'move 4, pass', `move 3 ${dead}, move 3`);
+  }
+});
+
+test('a Sitrus holder can eat between two voluntary switches before Unnerve arrives', () => {
+  const battle = createChampionsModBattle(
+    [mon('Scizor', 'Swarm', 'Protect'), aero()],
+    [mon('Staraptor', 'Intimidate', 'Protect'), milotic()],
+  );
+  battle.p2.pokemon[1].hp = 80;
+  const [after] = compare(battle, 'switch 2', 'switch 2');
+  assert.equal(after.sides[1].pokemon[1].hp, 122);
+  assert.equal(after.sides[1].pokemon[1].itemActive, false);
+});
+
+test('Coil raises accuracy and Muddy Water can lower it', () => {
+  const battle = createChampionsModBattle([milotic('Coil', '')], [milotic('Muddy Water', '')]);
+  const outcomes = compare(battle);
+  assert.deepEqual([...new Set(outcomes.map(o => o.sides[0].pokemon[0].boosts[5]))].sort(), [0, 1]);
+});
+
+for (const status of ['slp', 'frz'] as const) {
+  test(`Fake Out and ${status} resolve in simulator BeforeMove order`, () => {
+    const battle = createChampionsModBattle(
+      [mon('Scizor', 'Swarm', 'Swords Dance')],
+      [mon('Rillaboom', 'Grassy Surge', 'Fake Out')],
+    );
+    const target = battle.p1.active[0];
+    target.setStatus(status);
+    target.statusState.time = status === 'slp' ? 2 : 3;
+    for (const outcome of compare(battle)) {
+      const after = outcome.sides[0].pokemon[0];
+      assert.equal(after.boosts[0], 0);
+      assert.equal(after.statusTurns, after.status ? (status === 'slp' ? 1 : 2) : 0);
+    }
+  });
+}
+
+test('a voluntary switch preserves Fake Out for the first move action', () => {
+  const battle = createChampionsModBattle(
+    [mon('Scizor', 'Swarm', 'Swords Dance')],
+    [milotic(), mon('Rillaboom', 'Grassy Surge', 'Fake Out')],
+  );
+  const [afterSwitch] = compare(battle, 'move 1', 'switch 2');
+  battle.makeChoices('move 1', 'switch 2');
+  const attacker = battle.p2.active[0];
+  assert.equal(attacker.activeMoveActions, 0);
+  assert.equal(afterSwitch.sides[1].pokemon[1].activeTurns, 0);
+  for (const next of compare(battle)) {
+    assert.equal(next.sides[0].pokemon[0].boosts[0], 2);
+    assert.equal(next.sides[1].pokemon[0].activeTurns, 1);
+  }
+  battle.makeChoices('move 1', 'move 1');
+  const ctx = compileContextFromBattle(battle);
+  const state = stateFromBattle(ctx, battle);
+  const moves = (actions: ReturnType<typeof legalSideActions>) =>
+    actions.flatMap(([a]) => a.kind === 'move' ? [a.moveIndex] : []);
+  assert.deepEqual(moves(legalSideActions(ctx, state, 1)), [-1]);
+  if (loadNativeCore()) {
+    assert.deepEqual(moves(legalActionsNative(encodeStaticContext(ctx), encodePersistentState(ctx, state), 1)), [-1]);
+  }
+  for (const next of compare(battle, 'move 1', 'move struggle')) {
+    assert.equal(next.sides[0].pokemon[0].boosts[0], 4);
+  }
+});
+
+test('witnessed turn 5 Protect and Ice Beam match the simulator distribution', async () => {
+  const {loadReplayCase} = await import(path.resolve('scripts/vgc-endgame-bench.mjs'));
+  const {battle} = loadReplayCase('2698386833_r3');
+  const outcomes = compare(battle, 'move 4, move 1', 'move 3 2, move 4');
+  assert.ok(outcomes.length > 0);
+});
+
+test('turn 6 after a Rillaboom switch and a forced Floette replacement', async () => {
+  const {loadReplayCase} = await import(path.resolve('scripts/vgc-endgame-bench.mjs'));
+  const {battle}: {battle: Battle} = loadReplayCase('2698386833_r3');
+  battle.makeChoices('move 4, move 1', 'switch 4, move 1 2');
+  battle.makeChoices('switch 3', '');
+  assert.equal(battle.turn, 6);
+  assert.equal(battle.p2.active[0].activeMoveActions, 0);
+  assert.equal(battle.p1.active[1].species.name, 'Floette-Mega');
+  const outcomes = compare(battle, 'move 4, move 1 1', 'move 1 2, move 3');
+  assert.ok(outcomes.length > 0);
+  for (const state of outcomes) {
+    assert.equal(state.sides[0].pokemon[1].pp[0], 16);
+    assert.equal(state.sides[1].pokemon[0].pp[0], 11);
+  }
+});
 
 test('2698386833_r3: Aerodactyl faints, Milotic eats Sitrus at 84/170 before Grassy Terrain', () => {
   const replay = extractReplayEndgameState(path.resolve(__dirname,

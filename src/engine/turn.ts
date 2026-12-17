@@ -1763,7 +1763,7 @@ function resolveTargets(
   }
 
   // Single-target redirection in doubles: Follow Me / Rage Powder / Lightning Rod / Storm Drain
-  const preferredSide = action.targetSide ?? oppSide;
+  const preferredSide = move.id === 'struggle' ? oppSide : action.targetSide ?? oppSide;
   const preferredSlot = action.targetSlot ?? 0;
   const atkIdx = state.sides[atkSide].active[atkSlot];
   const atkStatic = atkIdx >= 0 ? ctx.sides[atkSide].team[atkIdx] : null;
@@ -1788,6 +1788,16 @@ function resolveTargets(
         return targets;
       }
     }
+  }
+
+  // Struggle has no chosen slot. After redirection, these are alternatives.
+  if (move.id === 'struggle') {
+    for (let slot = 0; slot < ctx.activeCount; slot++) {
+      if (isTargetable(oppSide, slot)) {
+        targets.push({side: oppSide, slot, pokeIdx: state.sides[oppSide].active[slot]});
+      }
+    }
+    return targets;
   }
 
   // Record whether opponent targetSlot (0 vs 1) could actually distinguish outcomes
@@ -3659,22 +3669,15 @@ function executeMoveAction(
   const atkStatic = ctx.sides[actorSide].team[pokeIdx];
   const atkAb = activeAbilitySpec(atkStatic, poke);
 
+  // BeforeMove priority: recharge (11), sleep/freeze (10), flinch (8).
+  const flinched = !skipPreChecks && poke.flinched;
   if (!skipPreChecks) {
     // Clear start-of-turn-action volatiles (Glaive Rush & Destiny Bond expire when user attempts next action)
     poke.glaiveRush = false;
     poke.destinyBond = false;
     poke.beakBlastHeating = false;
 
-    if (poke.flinched) {
-      poke.flinched = false;
-      poke.movedThisTurn = true;
-      poke.protectStreak = 0;
-      poke.lastMoveFailed = true;
-      if (poke.abilityActive && !poke.gastroAcid && atkAb.steadfast) {
-        applyStatBoost(ctx, ab.state, actorSide, pokeIdx, 'spe', 1, false);
-      }
-      return {active: [ab], paused, ended};
-    }
+    poke.flinched = false;
     if (poke.mustRecharge) {
       poke.mustRecharge = false;
       poke.movedThisTurn = true;
@@ -3690,7 +3693,7 @@ function executeMoveAction(
   if (!overrideMove && moveIndex >= 0 && poke.chargingMoveIdx < 0 && poke.lockedMoveIdx < 0 && poke.pp[moveIndex] <= 0) moveIndex = -1;
   const move = overrideMove ?? getMoveForAction(ctx, actorSide, pokeIdx, moveIndex, ab.state);
 
-  // --- BeforeMove checks: Sleep (Early Bird, Snore, Sleep Talk), Freeze, Paralysis, Attract, Confusion ---
+  // A pending flinch prevents lower-priority checks, including paralysis.
   let preMoveBranches: {ab: ActiveBranch; immobilized: boolean}[] = [];
   if (skipPreChecks) {
     preMoveBranches.push({ab, immobilized: false});
@@ -3727,7 +3730,7 @@ function executeMoveAction(
         });
       }
     }
-  } else if (poke.status === 'par') {
+  } else if (poke.status === 'par' && !flinched) {
     const pPara = ctx.ruleset.paralysisChance;
     const choices = pickChoices([{item: false, prob: 1 - pPara}, {item: true, prob: pPara}], policy, stats);
     for (const c of choices) {
@@ -3741,8 +3744,17 @@ function executeMoveAction(
     preMoveBranches.push({ab, immobilized: false});
   }
 
-  // Attract check (50% immobilization while infatuation source remains active)
-  if (!skipPreChecks) {
+  if (flinched) {
+    for (const pre of preMoveBranches) {
+      // Only branches that reached the Flinch event can trigger Steadfast.
+      const p = pre.ab.state.sides[actorSide].pokemon[pokeIdx];
+      if (!pre.immobilized && p.abilityActive && !p.gastroAcid && atkAb.steadfast) {
+        applyStatBoost(ctx, pre.ab.state, actorSide, pokeIdx, 'spe', 1, false);
+      }
+      pre.immobilized = true;
+    }
+  } else if (!skipPreChecks) {
+    // Attract check (50% immobilization while infatuation source remains active)
     const afterAttract: {ab: ActiveBranch; immobilized: boolean}[] = [];
     for (const pre of preMoveBranches) {
       if (pre.immobilized) {
@@ -3834,6 +3846,7 @@ function executeMoveAction(
   switch (move.specialKind) {
     case 'hp-scaled-bp': case 'flail': case 'final-gambit': case 'endeavor':
     case 'pain-split': case 'rest': case 'roost': case 'heal-half': case 'heal-weather': case 'shed-tail':
+      if (flinched) break;
       preMoveBranches = preMoveBranches.flatMap(pre =>
         resolveSlotHp(pre.ab, actorSide, pokeIdx, policy, stats).map(ab => ({...pre, ab})));
       break;
@@ -5581,8 +5594,23 @@ function executeMoveAction(
     }
 
     let moveBranches = initialMoveBranches;
+    const struggleChoices = move.id === 'struggle' && targets.length > 1
+      ? pickChoices(targets.map(item => ({item, prob: 1 / targets.length})), policy, stats)
+      : undefined;
+    const struggleResults: typeof moveBranches | undefined = struggleChoices ? [] : undefined;
 
     for (const t of targets) {
+      // Each random target starts from the same pre-hit state, even on Protect.
+      if (struggleChoices) {
+        const choice = struggleChoices.find(c => c.item === t);
+        if (!choice) continue;
+        const ab = struggleChoices.length === 1 ? cur : {
+          state: cloneState(cur.state),
+          probability: cur.probability * choice.prob,
+          remainingActions: cur.remainingActions.map(a => ({...a, action: {...a.action}})),
+        };
+        moveBranches = [{ab, hitAny: false, fickleDouble: false}];
+      }
       const nextMoveBranches: {ab: ActiveBranch; hitAny: boolean; fickleDouble: boolean}[] = [];
 
       const kind = move.specialKind;
@@ -5951,12 +5979,13 @@ function executeMoveAction(
         }
       }
 
-      moveBranches = nextMoveBranches;
+      if (struggleResults) struggleResults.push(...nextMoveBranches);
+      else moveBranches = nextMoveBranches;
     }
 
     // Post-move effects (Crash Recoil, Steel Beam, Burn Up, Double Shock, Glaive Rush, Rapid Spin, self boosts, Life Orb, Struggle, self-KO, recharge, pivot switch)
     const sheerForce = p.abilityActive && !!atkAb.sheerForce && (move.secondaries.length > 0 || move.specialKind === 'tri-attack');
-    for (const mb of moveBranches) {
+    for (const mb of struggleResults ?? moveBranches) {
       let postBranches: ActiveBranch[] = [mb.ab];
       if (isSpread && (ctx.featureMask & FeatureBit.UNNERVE_BERRIES)) {
         postBranches = updateBerries(ctx, postBranches, stats);
@@ -6101,7 +6130,7 @@ function executeMoveAction(
           }
           postBranches = nextRec;
         }
-        if (move.id !== 'struggle' && !move.selfSwitch && !sheerForce) {
+        if (!move.selfSwitch && !sheerForce) {
           const loDmg = Math.max(1, Math.trunc(atkStatic.maxhp / 10));
           const nextLo: ActiveBranch[] = [];
           for (const b of postBranches) {
@@ -6868,6 +6897,7 @@ function runEndOfTurn(
           p.roosted = false;
           p.flinched = false;
           p.movedThisTurn = false;
+          if (!p.fainted && !p.switchedInThisTurn) p.activeTurns++;
           p.switchedInThisTurn = false;
           p.helpingHandCount = 0;
           p.redirectKind = '';
@@ -6882,7 +6912,6 @@ function runEndOfTurn(
           p.electrified = false;
           p.emergencyExitTriggered = false;
           if (!p.fainted) {
-            p.activeTurns++;
             if (p.encoreMoveIdx >= 0) {
               p.encoreTurns--;
               if (p.encoreTurns <= 0 || p.pp[p.encoreMoveIdx] <= 0) {
@@ -6987,12 +7016,11 @@ function runEndOfTurn(
         for (const s of [0, 1] as const) {
           const side = fb.state.sides[s];
           const bench = legalBenchSwitches(side);
-          let avail = bench.length;
+          if (!bench.length) continue;
           for (let slot = 0; slot < ctx.activeCount; slot++) {
             const idx = side.active[slot];
-            if ((idx < 0 || side.pokemon[idx].fainted) && avail > 0) {
+            if (idx < 0 || side.pokemon[idx].fainted) {
               pendingSlots.push({side: s, slot});
-              avail--;
             }
           }
         }
@@ -7380,9 +7408,11 @@ export function stepBattle(
     probability: 1,
     remainingActions: moveQueue,
   }];
-  if (switches.length && (ctx.featureMask & FeatureBit.UNNERVE_BERRIES)) batch = updateBerries(ctx, batch, stats);
   for (const sw of switches) {
     if (ctx.featureMask & FeatureBit.UNNERVE_BERRIES) {
+      // Update before the first voluntary switch and between switches,
+      // while the next outgoing Pokémon is still active.
+      batch = updateBerries(ctx, batch, stats);
       batch = endSwitchingUnnerve(ctx, batch, sw.side, sw.action.slot, stats);
     }
     batch = performSwitchIn(ctx, batch, sw.side, sw.action.slot, sw.action.benchIndex, policy, stats);

@@ -699,7 +699,7 @@ export function computeDamageRolls(
   const stabMult = isSTAB ? (atkAbActive && atkAb.adaptability ? 2 : 1.5) : 1;
   const isBurnedPhys = atkPoke.status === 'brn' && isPhys &&
     !(atkAbActive && atkAb.guts) && move.specialKind !== 'facade';
-  const hasLifeOrb = isItemEffectActive(state, atkStatic, atkPoke) && atkItemSpec.archetype === 'life-orb' && move.id !== 'struggle';
+  const hasLifeOrb = isItemEffectActive(state, atkStatic, atkPoke) && atkItemSpec.archetype === 'life-orb';
   const hasExpertBelt = isItemEffectActive(state, atkStatic, atkPoke) && atkItemSpec.archetype === 'expert-belt' && typeMod > 0;
   const hasScreen = !opts.isCrit && !(atkAbActive && atkAb.infiltrator) && (
     isPhys

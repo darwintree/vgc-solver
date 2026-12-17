@@ -1,3 +1,4 @@
+import {testThreads} from './helpers/thread-budget';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {trivialPriorityKO, suckerPunchGame} from '../src/cases';
@@ -125,7 +126,7 @@ test('worker failure rejects all queued work and makes the pool unavailable', as
 });
 
 test('closing a pool before worker startup terminates created workers', async () => {
-  const pool = new TransitionPool(4);
+  const pool = new TransitionPool(testThreads(4));
   await pool.close();
   assert.equal(pool.workers.length, 0);
 });

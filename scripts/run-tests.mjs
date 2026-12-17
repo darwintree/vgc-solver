@@ -1,4 +1,4 @@
-import {readdirSync} from 'node:fs';
+import {readdirSync, statSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 
@@ -26,7 +26,10 @@ const isEngineCore = f =>
   );
 
 let selected;
-let concurrency = 4;
+let concurrency = Number(process.env.VGC_TEST_CONCURRENCY ?? 4);
+if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
+  throw new Error('VGC_TEST_CONCURRENCY must be a positive integer');
+}
 
 switch (shard) {
   case 'engine':
@@ -52,6 +55,14 @@ if (selected.length === 0) {
   process.exit(1);
 }
 
+if (process.env.VGC_TEST_MAX_THREADS) {
+  for (const file of selected) {
+    const src = statSync(join('test', file.replace(/\.js$/, '.ts')), {throwIfNoEntry: false});
+    if (src && src.mtimeMs > statSync(join(testDir, file)).mtimeMs) {
+      throw new Error(`Rebuild tests with npm run build before running ${file} with a thread limit`);
+    }
+  }
+}
 console.log(`Running shard "${shard}" (${selected.length} files, concurrency=${concurrency}):`);
 for (const f of selected) console.log(`  - ${f}`);
 

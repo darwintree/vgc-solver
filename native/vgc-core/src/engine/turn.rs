@@ -265,11 +265,11 @@ fn step_battle_impl(
         }
         batch = next;
     }
-    if !switches.is_empty() && berries::enabled(ctx) {
-        berries::update(ctx, &mut batch, scratch);
-    }
     for (s, sl, bi, _) in switches {
         if berries::enabled(ctx) {
+            // Update before the first voluntary switch and between switches,
+            // while the next outgoing Pokémon is still active.
+            berries::update(ctx, &mut batch, scratch);
             berries::end_switching_unnerve(ctx, &mut batch, s, sl, scratch);
         }
         batch = perform_switch_in(ctx, batch, s, sl, bi, None, scratch);

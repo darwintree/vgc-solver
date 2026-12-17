@@ -718,7 +718,11 @@ pub fn run_end_of_turn(
                     let p = &mut b.state.sides[s].pokemon[ui];
                     if !keep_stall { p.protect_streak = 0; }
                     if !p.fainted {
-                        p.active_turns = p.active_turns.saturating_add(1);
+                        // Switching in uses the outgoing slot's action. The entrant
+                        // still has its first move attempt on the following turn.
+                        if !switched_in {
+                            p.active_turns = p.active_turns.saturating_add(1);
+                        }
                         if p.encore_move_idx >= 0 {
                             p.encore_turns = p.encore_turns.saturating_sub(1);
                             if p.encore_turns == 0 || p.pp[p.encore_move_idx as usize] == 0 {
@@ -836,14 +840,15 @@ fn request_replacements(ctx: &StaticContext, b: &mut WorkingBranch) {
     let mut pending_slots: SmallVec<[PendingSwitchSlot; 4]> = SmallVec::new();
     for s in 0..2 {
         let side = &b.state.sides[s];
-        let mut avail = legal_bench_switches(side).len();
+        if legal_bench_switches(side).is_empty() {
+            continue;
+        }
         for sl in 0..(ctx.active_count as usize).min(2) {
             let idx = side.active[sl];
-            if (idx < 0 || side.pokemon[idx as usize].fainted) && avail > 0 {
+            if idx < 0 || side.pokemon[idx as usize].fainted {
                 pending_slots.push(PendingSwitchSlot {
                     side: s as u8, slot: sl as u8, revive: false, baton_pass: false, shed_tail_hp: 0,
                 });
-                avail -= 1;
             }
         }
     }

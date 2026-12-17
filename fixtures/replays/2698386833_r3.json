@@ -1,0 +1,33 @@
+{
+  "replay": "gen9championsvgc2026regmcbo3-2698386833",
+  "turn": 5,
+  "seed": [1, 2, 3, 13],
+  "teams": [
+    [
+      ["Floette-Eternal", 8, 0, 18, 32, 0, 8],
+      ["Kingambit", 4, 16, 10, 0, 32, 4],
+      ["Aerodactyl", 2, 25, 7, 0, 0, 32],
+      ["Kommo-o", 2, 0, 0, 32, 0, 32]
+    ],
+    [
+      ["Arcanine-Hisui", 2, 32, 0, 0, 4, 28],
+      ["Staraptor", 7, 10, 11, 0, 6, 32],
+      ["Rillaboom", 17, 32, 0, 0, 17, 0],
+      ["Milotic", 32, 0, 29, 0, 5, 0]
+    ]
+  ],
+  "damageDraws": [15, 15, 0, 15, 9, 15, 15, 0, 15, 15, 0, 15, 14, 5, 0, 13, 15, 0],
+  "criticalHitIndices": [2],
+  "choices": [
+    ["move 2 mega, move 1 1", "move 2 1, move 3"],
+    ["", "switch 3"],
+    ["switch 3, move 4", "move 2 1, move 2 2 mega"],
+    ["switch 4, move 1 1", "move 2 1, move 2 2"],
+    ["move 1, move 3 1", "switch 4, move 2 2"],
+    ["switch 4", ""],
+    ["move 4, move 1", "move 3 2, move 4"],
+    ["switch 3", ""],
+    ["move 1, move 4", "move 3 1, move 1 2"],
+    ["move 1, move 1 2", "move 3 1, move 1 2"]
+  ]
+}

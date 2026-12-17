@@ -373,7 +373,8 @@ function extractBoosts(raw: any): Partial<Record<BoostStat, number>> | null {
   const out: Partial<Record<BoostStat, number>> = {};
   let any = false;
   for (const key of BOOST_KEYS) {
-    const v = raw[key];
+    const simKey = key === 'acc' ? 'accuracy' : key === 'eva' ? 'evasion' : key;
+    const v = raw[simKey] ?? raw[key];
     if (typeof v === 'number' && v !== 0) {
       out[key] = v;
       any = true;

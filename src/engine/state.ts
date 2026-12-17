@@ -644,7 +644,8 @@ export function stateFromBattle(ctx: StaticBattleContext, battle: Battle): Dynam
         commandedSourceIdx: p.volatiles?.commanded?.source
           ? rawSide.pokemon.indexOf(p.volatiles.commanded.source)
           : -1,
-        activeTurns: p.activeTurns || 0,
+        // Fake Out counts runMove attempts, including a flinch, from entry.
+        activeTurns: p.activeMoveActions,
         movedThisTurn: false,
         switchedInThisTurn: false,
         helpingHandCount: 0,
@@ -925,6 +926,8 @@ export function canonicalStateKey(
       if (p.cudchewBerry) out += `/CC:${p.cudchewBerry}:${p.cudchewTurns}`;
       if (p.abilityOverride !== null) out += `/AO:${p.abilityOverride}`;
       if (p.gastroAcid) out += `/GA`;
+      if (p.activeTurns === 0 && side.active.includes(i) &&
+          activeMoves(ctx.sides[s].team[i], p).some(m => m.specialKind === 'fake-out')) out += '/T0';
       if (trackMega && p.megaEvolved) out += `/MG`;
       if (p.formeId) out += `/FM:${p.formeId}`;
       if (p.bondTriggered) out += `/BB`;
@@ -1250,7 +1253,11 @@ export function legalSlotActions(
       }
       return faintedBench.length > 0 ? faintedBench : [{kind: 'pass', slot}];
     }
-    return legalBenchSwitches(side).map(benchIndex => ({kind: 'switch', slot, benchIndex}));
+    const choices: SlotAction[] = legalBenchSwitches(side).map(benchIndex => ({kind: 'switch', slot, benchIndex}));
+    if (choices.length < state.phase.pendingSlots.filter(p => p.side === sideIdx && !p.revive).length) {
+      choices.push({kind: 'pass', slot});
+    }
+    return choices;
   }
 
   if (pokeIdx < 0 || side.pokemon[pokeIdx].fainted || side.pokemon[pokeIdx].commanding) {
@@ -1301,18 +1308,10 @@ export function legalSlotActions(
   const hasAssaultVest = isItemEffectActive(state, staticPoke, poke) &&
     activeItemSpec(ctx, staticPoke, poke).archetype === 'assault-vest';
 
-  const aliveOppSlots: number[] = [];
-  if (ctx.activeCount > 1) {
-    for (let ts = 0; ts < ctx.activeCount; ts++) {
-      const oIdx = oppSide.active[ts];
-      if (oIdx >= 0 && !oppSide.pokemon[oIdx].fainted) {
-        aliveOppSlots.push(ts);
-      }
-    }
-    if (aliveOppSlots.length === 0) aliveOppSlots.push(0);
-  }
+  // The simulator validates positions at selection time. A move aimed
+  // at a fainted foe redirects, while a normal move aimed at a fainted
+  // ally spends PP and fails without a target.
   const allySlot = slot === 0 ? 1 : 0;
-  const allyAlive = ctx.activeCount > 1 && side.active[allySlot] >= 0 && !side.pokemon[side.active[allySlot]].fainted;
 
   let usableMoves = 0;
   for (let mi = 0; mi < moves.length; mi++) {
@@ -1326,6 +1325,7 @@ export function legalSlotActions(
     if (poke.tauntTurns > 0 && move.category === 'Status') continue;
     if (hasAssaultVest && move.category === 'Status' && move.id !== 'mefirst') continue;
     if (poke.throatChopTurns > 0 && move.sound) continue;
+    if (ctx.ruleset.id === 'champions' && move.specialKind === 'fake-out' && poke.activeTurns > 0) continue;
     if (ctx.ruleset.lastResortDisablesInSelection && move.specialKind === 'last-resort') {
       let disabled = moves.length < 2;
       if (!disabled) {
@@ -1384,26 +1384,19 @@ export function legalSlotActions(
           targetSide: sideIdx,
           targetSlot: slot,
         });
-        if (allyAlive) {
-          actions.push({
-            kind: 'move',
-            slot,
-            moveIndex: mi,
-            mega: megaFlag,
-            targetSide: sideIdx,
-            targetSlot: allySlot,
-          });
-        }
-      } else if (move.target === 'adjacentFoe') {
-        for (const ts of aliveOppSlots) {
-          actions.push({kind: 'move', slot, moveIndex: mi, mega: megaFlag, targetSide: oppSideIdx, targetSlot: ts});
-        }
+        actions.push({
+          kind: 'move',
+          slot,
+          moveIndex: mi,
+          mega: megaFlag,
+          targetSide: sideIdx,
+          targetSlot: allySlot,
+        });
       } else {
-        // 'normal' or 'any': alive opponent slots plus alive ally slot
-        for (const ts of aliveOppSlots) {
+        for (let ts = 0; ts < ctx.activeCount; ts++) {
           actions.push({kind: 'move', slot, moveIndex: mi, mega: megaFlag, targetSide: oppSideIdx, targetSlot: ts});
         }
-        if (allyAlive) {
+        if (move.target !== 'adjacentFoe') {
           actions.push({kind: 'move', slot, moveIndex: mi, mega: megaFlag, targetSide: sideIdx, targetSlot: allySlot});
         }
       }
@@ -1465,6 +1458,9 @@ export function legalSideActions(
   for (const a0 of s0) {
     for (const a1 of s1) {
       if (a0.kind === 'switch' && a1.kind === 'switch' && a0.benchIndex === a1.benchIndex) continue;
+      if (state.phase.kind === 'switch' && a0.kind === 'pass' && a1.kind === 'pass' &&
+          state.phase.pendingSlots.some(p => p.side === sideIdx && !p.revive) &&
+          legalBenchSwitches(state.sides[sideIdx]).length) continue;
       // Only one slot may Mega Evolve per turn
       if (a0.kind === 'move' && a0.mega && a1.kind === 'move' && a1.mega) continue;
       out.push([a0, a1]);

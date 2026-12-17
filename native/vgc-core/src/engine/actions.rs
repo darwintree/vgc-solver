@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 
 use crate::context::{
     ability_flag, id_hash, move_flag, ItemArchetype, MoveCategory, MoveSpecialKind,
-    MoveTargetType, StaticContext, TypeId,
+    MoveTargetType, RulesetId, StaticContext, TypeId,
 };
 use crate::engine::damage::{
     active_ability_spec, active_item_id_hash, active_item_spec, active_types, has_type,
@@ -132,13 +132,18 @@ pub fn legal_slot_actions(
                 fainted_bench
             };
         }
-        return legal_bench_switches(side)
+        let mut choices: Vec<_> = legal_bench_switches(side)
             .into_iter()
             .map(|bench_index| SlotAction::Switch {
                 slot: slot_u8,
                 bench_index,
             })
             .collect();
+        let required = pending_slots.iter().filter(|ps| ps.side == side_u8 && !ps.revive).count();
+        if choices.len() < required {
+            choices.push(SlotAction::Pass { slot: slot_u8 });
+        }
+        return choices;
     }
 
     let poke_idx = if slot < (side.active_len as usize).min(2) {
@@ -226,23 +231,9 @@ pub fn legal_slot_actions(
     let has_assault_vest =
         item_eff_active && active_item_spec(sp, poke).archetype == ItemArchetype::AssaultVest;
 
-    let mut alive_opp_slots: SmallVec<[u8; 2]> = SmallVec::new();
-    if ctx.active_count > 1 {
-        for ts in 0..(ctx.active_count as usize).min(2) {
-            let o_idx = opp_side.active[ts];
-            if o_idx >= 0 && !opp_side.pokemon[o_idx as usize].fainted {
-                alive_opp_slots.push(ts as u8);
-            }
-        }
-        if alive_opp_slots.is_empty() {
-            alive_opp_slots.push(0);
-        }
-    }
-    let ally_slot = if slot == 0 { 1usize } else { 0usize };
-    let ally_alive = ctx.active_count > 1
-        && ally_slot < (side.active_len as usize).min(2)
-        && side.active[ally_slot] >= 0
-        && !side.pokemon[side.active[ally_slot] as usize].fainted;
+    // Doubles selection checks target positions. Fainted allies and
+    // opponents differ at execution time (failure vs redirection).
+    let ally_slot = if slot == 0 { 1u8 } else { 0u8 };
 
     let mut usable_moves = 0usize;
     for (mi, mv) in moves.iter().enumerate() {
@@ -278,6 +269,12 @@ pub fn legal_slot_actions(
             continue;
         }
         if poke.throat_chop_turns > 0 && (mv.flags & move_flag::SOUND) != 0 {
+            continue;
+        }
+        if ctx.ruleset.id == RulesetId::Champions
+            && mv.special_kind == MoveSpecialKind::FakeOut
+            && poke.active_turns > 0
+        {
             continue;
         }
         if ctx.ruleset.last_resort_disables_in_selection
@@ -339,7 +336,7 @@ pub fn legal_slot_actions(
                             move_index: mi_i8,
                             mega,
                             target_side: Some(side_u8),
-                            target_slot: Some(ally_slot as u8),
+                            target_slot: Some(ally_slot),
                         });
                     }
                     MoveTargetType::AdjacentAllyOrSelf => {
@@ -350,18 +347,16 @@ pub fn legal_slot_actions(
                             target_side: Some(side_u8),
                             target_slot: Some(slot_u8),
                         });
-                        if ally_alive {
-                            actions.push(SlotAction::Move {
-                                slot: slot_u8,
-                                move_index: mi_i8,
-                                mega,
-                                target_side: Some(side_u8),
-                                target_slot: Some(ally_slot as u8),
-                            });
-                        }
+                        actions.push(SlotAction::Move {
+                            slot: slot_u8,
+                            move_index: mi_i8,
+                            mega,
+                            target_side: Some(side_u8),
+                            target_slot: Some(ally_slot),
+                        });
                     }
                     MoveTargetType::AdjacentFoe => {
-                        for &ts in &alive_opp_slots {
+                        for ts in 0..ctx.active_count {
                             actions.push(SlotAction::Move {
                                 slot: slot_u8,
                                 move_index: mi_i8,
@@ -372,7 +367,7 @@ pub fn legal_slot_actions(
                         }
                     }
                     MoveTargetType::Normal | MoveTargetType::Any => {
-                        for &ts in &alive_opp_slots {
+                        for ts in 0..ctx.active_count {
                             actions.push(SlotAction::Move {
                                 slot: slot_u8,
                                 move_index: mi_i8,
@@ -381,15 +376,13 @@ pub fn legal_slot_actions(
                                 target_slot: Some(ts),
                             });
                         }
-                        if ally_alive {
-                            actions.push(SlotAction::Move {
-                                slot: slot_u8,
-                                move_index: mi_i8,
-                                mega,
-                                target_side: Some(side_u8),
-                                target_slot: Some(ally_slot as u8),
-                            });
-                        }
+                        actions.push(SlotAction::Move {
+                            slot: slot_u8,
+                            move_index: mi_i8,
+                            mega,
+                            target_side: Some(side_u8),
+                            target_slot: Some(ally_slot),
+                        });
                     }
                 }
             }
@@ -501,6 +494,13 @@ pub fn legal_side_actions(
                 SlotAction::Move { mega: true, .. },
                 SlotAction::Move { mega: true, .. },
             ) = (a0, a1)
+            {
+                continue;
+            }
+            if matches!((a0, a1), (SlotAction::Pass { .. }, SlotAction::Pass { .. }))
+                && matches!(&state.phase, BattlePhase::Switch { pending_slots, .. }
+                    if pending_slots.iter().any(|p| p.side as usize == side && !p.revive))
+                && !legal_bench_switches(&state.sides[side]).is_empty()
             {
                 continue;
             }

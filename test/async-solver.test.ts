@@ -1,3 +1,4 @@
+import {testThreads} from './helpers/thread-budget';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {suckerPunchGame} from '../src/cases';
@@ -16,12 +17,12 @@ test('async eager solver preserves the full-PP Sucker Punch root result', async 
   ];
   assert.deepEqual(expectedPP, [8, 32, 16, 56]);
 
-  const pool = new TransitionPool(8, {batchSize: 8});
+  const pool = new TransitionPool(testThreads(8), {batchSize: 8});
   try {
     await pool.ready;
     const result = await new AsyncTransitionSolver({
       pool,
-      workerCount: 8,
+      workerCount: testThreads(8),
       batchSize: 8,
       eager: true,
     }).solve(battle);

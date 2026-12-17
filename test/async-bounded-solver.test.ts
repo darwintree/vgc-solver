@@ -1,3 +1,4 @@
+import {testThreads} from './helpers/thread-budget';
 import type {Mutable} from './helpers/types';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -9,10 +10,10 @@ import {legalActions, refreshMoveRequest, setMovePP, snapshotBattle} from '../sr
 
 test('worker-backed full-PP interval contains the exact reference', async () => {
   const exactValue = 0.601097268633219;
-  const pool = new TransitionPool(4, {batchSize: 4});
+  const pool = new TransitionPool(testThreads(4), {batchSize: 4});
   try {
     const result = await new AsyncBoundedSolver({
-      pool, workerCount: 4, batchSize: 4, tolerance: 0.02,
+      pool, workerCount: testThreads(4), batchSize: 4, tolerance: 0.02,
       maxSearchMs: 5000, maxNodes: 10000,
     }).solve(suckerPunchGame().battle);
     assert.ok(result.lowerBound <= exactValue + 1e-9);
@@ -45,10 +46,10 @@ test('worker-backed full-PP coverage interval contains the exact reference', asy
     );
   }
 
-  const pool = new TransitionPool(4, {batchSize: 4});
+  const pool = new TransitionPool(testThreads(4), {batchSize: 4});
   try {
     const result = await new AsyncBoundedSolver({
-      pool, workerCount: 4, batchSize: 4, tolerance: 0.02,
+      pool, workerCount: testThreads(4), batchSize: 4, tolerance: 0.02,
       maxSearchMs: 30000, maxNodes: 20000, lazyCells: false,
     }).solve(battle);
     assert.ok(result.lowerBound <= exactValue + 1e-9);

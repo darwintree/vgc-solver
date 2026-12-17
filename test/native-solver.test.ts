@@ -1,3 +1,4 @@
+import {testThreads} from './helpers/thread-budget';
 import {test} from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as cases from '../src/cases';
@@ -189,10 +190,10 @@ test('native engine: high-HP 2v2 doubles soundness matches compact', {skip: !has
   );
 });
 
-test('native engine: multi-threaded threads=2,4,8 matches threads=1 soundly', {skip: !hasNativeCore}, () => {
+test('native engine: multi-threaded search matches threads=1 soundly', {skip: !hasNativeCore}, () => {
   const baseline = solve(cases.suckerPunchOHKOTwoHKOGame().battle, 'native', {tolerance: 0.02, threads: 1});
   assert.ok(baseline.converged);
-  for (const threads of [2, 4, 8]) {
+  for (const threads of [2, 4, 8].filter(n => n <= testThreads(8))) {
     const res = solve(cases.suckerPunchOHKOTwoHKOGame().battle, 'native', {tolerance: 0.02, threads});
     assertNativeContract(res);
     assert.ok(res.converged, `threads=${threads} did not converge`);
@@ -312,7 +313,7 @@ function solveEndgame({ctx, state}: ReturnType<typeof endgame>, threads: number,
   });
 }
 
-for (const threads of [1, 8]) {
+for (const threads of [1, testThreads(8)]) {
   for (const [name, position, value] of [
     // Gallade exhausts its PP after winning the first three ties (1/8).
     ['Ally Switch repeated PP debit', allySwitchPosition, 0.75],
