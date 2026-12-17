@@ -107,6 +107,10 @@ impl Hypothesis {
 pub(super) struct Scheduler {
     pub(super) target: Score,
     fixed: bool,
+    // Per-invocation scheduling hint. It never changes stored legal axes or witnesses.
+    pub(super) upper_column: Option<usize>,
+    pub(super) upper_mix: bool,
+    pub(super) short_lines: bool,
     order: Vec<usize>,
     replies: Vec<usize>,
     pub(super) best: Vec<u64>,
@@ -133,6 +137,9 @@ impl Default for Scheduler {
         Self {
             target: milestone(MILESTONES[0]),
             fixed: false,
+            upper_column: None,
+            upper_mix: false,
+            short_lines: false,
             order: vec![],
             replies: vec![],
             best: vec![],
@@ -193,6 +200,9 @@ impl Scheduler {
     }
 
     fn prepare(&mut self, store: &mut Store, game: &impl Game, root: NodeSummary) -> Result<()> {
+        if self.upper_column.is_some_and(|c| c >= root.n_cols as usize) {
+            return Err(Error::Invalid("upper column out of range"));
+        }
         if self.order.is_empty() {
             let region = store.region(ROOT)?;
             self.order = game.action_order(&region, 0, root.n_rows as usize)?;
@@ -449,6 +459,40 @@ impl Scheduler {
         if self.selections % 32 == 31 {
             return self.fair_choice(root, counter).map(|k| (Fair, k));
         }
+        if self.upper_mix && self.selections % 8 != 7 {
+            if let Some(k) = self.binding_upper(root) {
+                return Some((Upper, k));
+            }
+        }
+        if let Some(c) = self.upper_column {
+            // Reserve one in eight selections for normal strategy discovery.
+            // Sweep all replies in this column, prioritizing the weakest
+            // guarantees. Park a stalled path so siblings can catch up.
+            let v = &root.view;
+            if self.selections % 8 != 7 {
+                let k = self
+                    .order
+                    .iter()
+                    .map(|&r| r * v.cols + c)
+                    .filter(|&k| {
+                        let cell = v.at(k);
+                        cell.live(Upper)
+                            && cell.bounds.upper > cell.bounds.lower
+                            && self.account(k).until <= self.round
+                    })
+                    .max_by_key(|&k| {
+                        let a = self.account(k);
+                        (
+                            v.at(k).bounds.upper,
+                            Reverse(a.by_class[Upper as usize]),
+                            Reverse(a.last),
+                        )
+                    });
+                if let Some(k) = k {
+                    return Some((Upper, k));
+                }
+            }
+        }
         for class in self.classes() {
             let choice = match class {
                 Fair => self.fair_choice(root, counter),
@@ -460,6 +504,47 @@ impl Scheduler {
             }
         }
         None
+    }
+
+    // Hold the current column mixture fixed for one scheduling choice.
+    // First serve a binding response, allowing for a rounding tie. Inside
+    // that band, rank cells by weighted width per unit already spent.
+    fn binding_upper(&self, root: &Root) -> Option<usize> {
+        let w = root.upper.as_ref()?;
+        let v = &root.view;
+        let mut best = None;
+        for &c in &self.replies {
+            // A challenger can be outside the support. Probe it against
+            // the weakest replies to the incumbent mixture before spending
+            // time completing an entire new column.
+            let weight = match self.upper_column {
+                Some(index) => u64::from(c == index),
+                None => w.weights[c],
+            };
+            if weight == 0 {
+                continue;
+            }
+            for &r in &self.order {
+                let k = r * v.cols + c;
+                let cell = v.at(k);
+                let width = cell.bounds.upper.ticks() - cell.bounds.lower.ticks();
+                if width == 0 || !cell.live(Upper) {
+                    continue;
+                }
+                let a = self.account(k);
+                if a.until > self.round {
+                    continue;
+                }
+                let excess = w.gains[r] - w.floor;
+                let work = 256 + u128::from(a.by_class[Upper as usize]);
+                let impact = u128::from(weight) * u128::from(width) / work;
+                let rank = (Reverse(excess / (S / 10_000)), impact, Reverse(a.last));
+                if best.is_none_or(|(old, _)| rank > old) {
+                    best = Some((rank, k));
+                }
+            }
+        }
+        best.map(|(_, k)| k)
     }
 }
 
@@ -507,4 +592,34 @@ fn fair_rotation_starts_on_the_cross_and_eventually_serves_every_coordinate() {
         .all(|k| matches!(k / 4, 0 | 2) || matches!(k % 4, 0 | 3)));
     assert!(early.contains(&9) && early.contains(&15));
     assert_eq!(cycle(9 * 1024), (0..16).collect());
+}
+
+// A plan may try several complementary actions. Save a proposed mixture
+// only when the response-wise floor improves. The caller replays the full
+// immutable revision and publishes the intersection with prior evidence.
+pub(super) fn propose_mixture(
+    store: &mut Store,
+    rev: &mut Revision,
+    node: NodeSummary,
+    upper: bool,
+) -> Result<()> {
+    let view = View::read(store, rev)?;
+    let (x, y) = rev.weights();
+    let (stored, floor) = if upper {
+        (y, S - node.bounds.upper.ticks())
+    } else {
+        (x, node.bounds.lower.ticks())
+    };
+    let Some(candidate) = view.security(upper, stored)? else {
+        return Ok(());
+    };
+    if candidate.floor <= floor || candidate.weights == stored {
+        return Ok(());
+    }
+    if upper {
+        rev.update(x.to_vec(), candidate.weights)?;
+    } else {
+        rev.update(candidate.weights, y.to_vec())?;
+    }
+    rev.save_weights(store)
 }

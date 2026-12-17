@@ -138,6 +138,9 @@ fn exact_unacted_equivalence_shares_only_matching_rows_or_columns() -> Result<()
         g.advance(&game, 12)?;
         g.checkpoint()?;
         drop(g);
+        let at =
+            |r, c| schedule::Progress::inspect_quick(&dir.0, CACHE, &[(r, c, 0, 0)], false, None);
+        assert_eq!(at(0, 0)?, at(1 - slow, slow)?);
         assert_eq!(dir.audit()?.anomalies, 0);
     }
     Ok(())
@@ -196,6 +199,23 @@ fn doubles_cartesian_hp_cursor_widens_in_batches_across_restart() -> Result<()> 
     assert_eq!(g.summary(ROOT)?.bounds, Interval::UNKNOWN);
     g.checkpoint()?;
     drop(g);
+    // These opaque events all intern distinct, unsplit children. The first
+    // five precede the restart and the next seven form a newer batch.
+    for event in [0, 4, 5, 11] {
+        for side in [0, 1] {
+            let dump = schedule::Progress::inspect_quick(
+                &dir.0,
+                CACHE,
+                &[(r, c, event, side)],
+                true,
+                None,
+            )?;
+            assert!(dump.starts_with(&format!("node={} ", event + 2)));
+        }
+    }
+    assert!(
+        schedule::Progress::inspect_quick(&dir.0, CACHE, &[(r, c, 12, 0)], true, None).is_err()
+    );
     assert_eq!(dir.audit()?.anomalies, 0);
     Ok(())
 }
@@ -214,7 +234,7 @@ fn cli_checkpoints_resumes_inspects_and_verifies_context_bound_store() -> Result
             "--ram-mib".into(),
             "1".into(),
         ]);
-        if args[0] == "start" {
+        if matches!(args[0].as_str(), "start" | "verify") {
             for (flag, name) in [("--context", "input.ctx"), ("--state", "input.state")] {
                 args.extend([flag.into(), dir.0.join(name).to_string_lossy().into_owned()]);
             }
@@ -223,9 +243,37 @@ fn cli_checkpoints_resumes_inspects_and_verifies_context_bound_store() -> Result
     };
     assert!(run("start --units 1")?.contains("units=1"));
     assert!(run("inspect")?.contains("opened_groups=0"));
+    assert!(
+        run("resume --units 0 --quick-status --upper-mix --short-lines --upper-column 0")?
+            .contains("audit=pending")
+    );
     assert!(run("resume --budget-seconds 0")?.contains("worked=0"));
-    assert!(run("resume --units 10")?.contains("stop=closed"));
+    assert!(run("resume --units 10 --upper-column 0")?.contains("stop=closed"));
+    let audited = run("inspect --cells")?;
+    assert!(audited.contains("proofs_checked=2 anomalies=0"));
+    assert!(audited.contains("cell 0 0 "));
+    let quick = run("inspect --quick-status --cells")?;
+    assert!(quick.starts_with("node=1 "));
+    assert!(quick.contains("audit=pending"));
+    assert!(quick.lines().skip(1).eq(audited.lines().skip(1)));
+    assert_eq!(
+        run("inspect --quick-status")?,
+        quick.lines().next().unwrap()
+    );
+    assert!(run("inspect --quick-status --actions").is_err());
+    assert!(run("inspect --path 0,0,0,0").is_err());
     assert!(run("verify")?.contains("proofs_checked=2 anomalies=0"));
+    assert!(run("verify")?.contains("width_lt_20pct=true"));
+    let mut different = st.clone();
+    different.sides[0].pokemon[0].pp[0] = 0;
+    fs::write(
+        dir.0.join("input.state"),
+        encode_persistent_state(&different),
+    )?;
+    assert!(matches!(
+        run("verify"),
+        Err(Error::Invalid("input state mismatch"))
+    ));
     ctx.sides[0].team[0].stats.atk -= 1;
     fs::write(dir.0.join("ctx.bin"), encode_static_context(&ctx))?;
     assert!(matches!(
@@ -278,6 +326,47 @@ fn full_cursor_distribution_matches_concrete_native_damage_rolls() -> Result<()>
             p <= prob && prob - p < 1e-12,
             "certified={p}, native={prob}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn inline_strategies_replay_both_sides_against_all_opposing_moves() -> Result<()> {
+    for side in 0..2 {
+        let (mut ctx, _) = deterministic_ko();
+        let other = &mut ctx.sides[1].team[0];
+        other.moves.push(other.moves[0].clone());
+        other.stats.atk = 200;
+        ctx.sides[0].team[0].moves[0].accuracy = 75;
+        ctx.sides.swap(0, side);
+        let dir = Temp::new();
+        let context = encode_static_context(&ctx);
+        let state = encode_persistent_state(&make_state(&ctx));
+        let (game, mut graph) = NativeGame::start(&dir.0, &context, &state, CACHE)?;
+        graph.advance(&game, 1)?;
+        let root = graph.summary(ROOT)?;
+        assert!(tactics::try_publish(&mut graph.store, &game, root, side)?);
+        let claim = graph.summary(ROOT)?.bounds;
+        let gain = if side == 0 {
+            claim.lower.ticks()
+        } else {
+            S - claim.upper.ticks()
+        };
+        assert!(gain <= S / 4 * 3 && gain > S / 4 * 3 - 100_000);
+        graph.checkpoint()?;
+        drop(graph);
+        assert_eq!(dir.audit()?.bounds, claim);
+        assert_eq!(
+            verify::verify_native(&dir.0, CACHE, &context, &state)?.bounds,
+            claim
+        );
+        let (game, mut graph) = NativeGame::resume(&dir.0, CACHE)?;
+        graph.advance(&game, 30)?;
+        graph.checkpoint()?;
+        drop(graph);
+        let next = verify::verify_native(&dir.0, CACHE, &context, &state)?.bounds;
+        assert_eq!(claim.intersect(next)?, next);
+        assert!(next.upper.ticks() - next.lower.ticks() < 100_000);
     }
     Ok(())
 }

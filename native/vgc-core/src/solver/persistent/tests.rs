@@ -182,6 +182,7 @@ fn evicted_parent_chain_reloads_and_audits_with_tiny_caches() -> Result<()> {
         Audit {
             bounds: point(half()),
             proofs_checked: 1101,
+            strategy_trees: 0,
             anomalies: 0
         }
     );
@@ -405,6 +406,76 @@ mod native;
 mod revisions;
 
 mod closure;
+
+#[test]
+fn tactical_sweeps_choose_a_reply_safe_action_and_intersect_both_proofs() -> Result<()> {
+    // The second action secures exactly half for either player. Each reply
+    // needs a separate continuation, with 16 equiprobable terminal events.
+    struct Fork;
+    impl Game for Fork {
+        fn expand(&self, r: &Region) -> Result<Expansion> {
+            Ok(match number(r) {
+                0 => Expansion::Sparse {
+                    n_rows: 8,
+                    n_cols: 8,
+                },
+                1..=3 => Expansion::Sparse {
+                    n_rows: 1,
+                    n_cols: 1,
+                },
+                4 => Expansion::Terminal(Score::ZERO),
+                5 => Expansion::Terminal(half()),
+                _ => Expansion::Terminal(Score::ONE),
+            })
+        }
+        fn open_cell(&self, region: &Region, r: usize, c: usize) -> Result<Chance> {
+            let root = number(region) == 0;
+            let next = if root {
+                2 + u8::from(r == 1) - u8::from(c == 1)
+            } else {
+                number(region) as u8 + 3
+            };
+            Ok(Chance {
+                rows: vec![r],
+                cols: vec![c],
+                total: if root { 1 } else { 16 },
+                data: vec![next],
+            })
+        }
+        fn materialize(
+            &self,
+            region: &Region,
+            data: &[u8],
+            _: u64,
+            n: usize,
+        ) -> Result<Vec<Outcome>> {
+            let p = if number(region) == 0 {
+                Score::ONE
+            } else {
+                Score::ratio_down(1, 16)?
+            };
+            Ok((0..n).map(|_| edge(u32::from(data[0]), p)).collect())
+        }
+    }
+    let dir = Temp::new();
+    let mut graph = dir.open();
+    graph.advance(&Fork, 1)?;
+    for side in [0, 1] {
+        let node = graph.summary(ROOT)?;
+        graph.store.tick();
+        assert!(tactics::deepen(&mut graph.store, &Fork, node, side)?);
+        graph.checkpoint()?;
+        drop(graph);
+        let audit = dir.audit()?;
+        assert_eq!(
+            audit.bounds,
+            Interval::new(half(), if side == 0 { Score::ONE } else { half() })?
+        );
+        assert_eq!(audit.strategy_trees, side as u64 + 1);
+        graph = PersistentGraph::resume(&dir.0, CACHE)?;
+    }
+    Ok(())
+}
 mod corners;
 mod cursors;
 mod scheduler;

@@ -14,9 +14,11 @@ mod codec;
 mod evidence;
 mod graph;
 mod native;
+mod plan;
 pub mod schedule;
 mod sparse;
 mod store;
+mod tactics;
 mod verify;
 
 pub use arithmetic::{cell_backup, verify_strategy, Interval, Score, S};
@@ -24,7 +26,7 @@ pub use graph::{Expansion, Game, Outcome, PersistentGraph};
 pub use native::NativeGame;
 pub use sparse::{CellInfo, Chance};
 pub use store::{CacheStats, NodeSummary};
-pub use verify::{verify_proof, verify_root_proof, Audit};
+pub use verify::{verify_native_observed, verify_proof, verify_root_proof, Audit};
 
 #[derive(Debug)]
 pub enum Error {

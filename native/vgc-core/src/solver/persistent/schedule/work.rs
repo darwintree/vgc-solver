@@ -377,7 +377,13 @@ impl Scheduler {
         if next.model.len == 0 {
             let model = game.expand(&store.region(child)?)?;
             expand(store, child, model)?;
-            backup(store, child)?;
+            let fresh = store.summary(child)?;
+            if !self.short_lines
+                || class == Fair
+                || !tactics::try_publish(store, game, fresh, usize::from(class == Upper))?
+            {
+                backup(store, child)?;
+            }
             next = store.summary(child)?;
         }
         if next.n_rows != 0

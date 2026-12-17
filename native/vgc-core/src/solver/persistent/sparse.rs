@@ -9,6 +9,8 @@ use super::{
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 
+mod replay;
+
 /// Adapter-owned immutable factorization. Coordinates outside the exact
 /// equivalence rectangle keep their independent, initially unknown values.
 pub struct Chance {
@@ -183,7 +185,7 @@ impl Group {
     fn scan(
         &self,
         store: &mut Store,
-        mut child: impl FnMut(&mut Store, NodeId, Score, [bool; 2]) -> Result<Interval>,
+        mut child: impl FnMut(&mut Store, NodeId, Score, [bool; 2], u64) -> Result<Interval>,
     ) -> Result<Interval> {
         let mut head = self.head;
         let mut end = self.done;
@@ -202,20 +204,20 @@ impl Group {
             {
                 return Err(Error::Corrupt("batch chain"));
             }
-            for _ in 0..n {
+            for index in start..end {
                 let p = d.score()?;
                 let word = d.u64()?;
                 let lower = NodeId(word & !SPLIT);
                 let bounds = if word & SPLIT == 0 {
-                    child(store, lower, p, [true, true])?
+                    child(store, lower, p, [true, true], index)?
                 } else {
                     let upper = NodeId(d.u64()?);
                     if upper == lower || upper.0 >= SPLIT {
                         return Err(Error::Corrupt("corner pair"));
                     }
                     // Dependency order is immutable, including on replay.
-                    let lo = child(store, lower, p, [true, false])?;
-                    let hi = child(store, upper, p, [false, true])?;
+                    let lo = child(store, lower, p, [true, false], index)?;
+                    let hi = child(store, upper, p, [false, true], index)?;
                     Interval::new(lo.lower, hi.upper)?
                 };
                 gains.add(p, bounds)?;
@@ -553,6 +555,90 @@ impl Revision {
         Ok(self.find(k).map(|i| self.groups[i].info()))
     }
 
+    // Inspection addresses the stored cursor, including zero-mass events.
+    // Batch order, aliases and split corners must not renumber an event.
+    pub fn event_corner(
+        &self,
+        store: &mut Store,
+        r: usize,
+        c: usize,
+        event: u64,
+        side: usize,
+    ) -> Result<NodeId> {
+        if side > 1 {
+            return Err(Error::Invalid("path corner must be 0 or 1"));
+        }
+        let k = coordinate(self.rows.len(), self.cols.len(), r, c)?;
+        let i = self.find(k).ok_or(Error::Invalid("unopened path cell"))?;
+        let group = &self.groups[i];
+        if event >= group.done {
+            return Err(Error::Invalid("path event not materialized"));
+        }
+        let mut child = None;
+        group.scan(store, |_, id, _, sides, index| {
+            if index == event && sides[side] {
+                child = Some(id);
+            }
+            Ok(Interval::UNKNOWN)
+        })?;
+        child.ok_or(Error::Corrupt("missing stored event corner"))
+    }
+
+    // Collect one corner per event in cursor order. Batch links
+    // run backwards, so retain the absolute index even on resumed cells.
+    pub fn corner_prefix(
+        &self,
+        store: &mut Store,
+        r: usize,
+        c: usize,
+        side: usize,
+        limit: usize,
+    ) -> Result<Vec<NodeId>> {
+        Ok(self
+            .corner_events(store, r, c, side, limit)?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect())
+    }
+
+    pub fn corner_events(
+        &self,
+        store: &mut Store,
+        r: usize,
+        c: usize,
+        side: usize,
+        limit: usize,
+    ) -> Result<Vec<(NodeId, Score)>> {
+        let mut events = self.stored_events(store, r, c, side, limit)?;
+        events.retain(|&(_, p)| p != Score::ZERO);
+        Ok(events)
+    }
+
+    // Absolute path indices count zero-mass events, too.
+    pub fn stored_events(
+        &self,
+        store: &mut Store,
+        r: usize,
+        c: usize,
+        side: usize,
+        limit: usize,
+    ) -> Result<Vec<(NodeId, Score)>> {
+        if side > 1 {
+            return Err(Error::Invalid("event corner must be 0 or 1"));
+        }
+        let k = coordinate(self.rows.len(), self.cols.len(), r, c)?;
+        let i = self.find(k).ok_or(Error::Invalid("unopened event cell"))?;
+        let mut children = vec![];
+        self.groups[i].scan(store, |_, id, p, sides, index| {
+            if sides[side] && index < limit as u64 {
+                children.push((index, (id, p)));
+            }
+            Ok(Interval::UNKNOWN)
+        })?;
+        children.sort_unstable();
+        Ok(children.into_iter().map(|(_, event)| event).collect())
+    }
+
     pub fn weights(&self) -> (&[u64], &[u64]) {
         (&self.rows, &self.cols)
     }
@@ -578,7 +664,7 @@ impl Revision {
         let mut least = [None; 3];
         let mut best = [None; 2];
         let mut priority = [None; 2];
-        let bounds = g.scan(store, |store, id, p, mut sides| {
+        let bounds = g.scan(store, |store, id, p, mut sides, _| {
             split |= sides != [true; 2];
             let child = store.summary(id)?;
             let b = child.bounds;
@@ -774,7 +860,7 @@ impl Revision {
             {
                 continue;
             }
-            let b = group.scan(store, |store, id, _, _| child(store, id))?;
+            let b = group.scan(store, |store, id, _, _, _| child(store, id))?;
             for &k in &group.coordinates {
                 let (i, j) = (k as usize / self.cols.len(), k as usize % self.cols.len());
                 let (lo, hi) = (b.lower.ticks(), S - b.upper.ticks());

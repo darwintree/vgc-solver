@@ -29,8 +29,21 @@ fn dependent_foe(ctx: &StaticContext, state: &PersistentState, side: usize) -> b
 
 fn classify(game: &NativeGame, state: &PersistentState) -> u32 {
     let ctx = &game.ctx;
+    // Recoil uses actual damage. A larger victim can make the attacker
+    // faint, redirecting the partner's next attack (and its own recoil).
+    // With another survivor this can change the continuation in either
+    // direction. No action-wise coupling justifies using the HP corners.
+    let recoil = ctx.active_count > 1
+        && ctx.sides.iter().any(|team| {
+            team.team
+                .iter()
+                .any(|p| p.moves.iter().any(|m| m.recoil_den != 0))
+        });
     let mut mask = 0;
     for (s, side) in state.sides.iter().enumerate() {
+        if recoil && side.pokemon.iter().filter(|p| !p.fainted).count() > 1 {
+            continue;
+        }
         if dependent_foe(ctx, state, 1 - s) {
             continue;
         }

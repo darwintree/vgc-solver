@@ -10,6 +10,7 @@ use std::{fs::File, path::Path};
 pub struct Audit {
     pub bounds: Interval,
     pub proofs_checked: u64,
+    pub strategy_trees: u64,
     /// Verification stops with an explicit error on the first anomaly.
     pub anomalies: u64,
 }
@@ -96,10 +97,72 @@ pub fn verify_root_proof(
     audit_store(&mut store, root)
 }
 
+/// Anchor the proof to independently supplied input and regenerate the
+/// native facts cited by every reachable historical certificate.
+pub(super) fn verify_native(path: &Path, bytes: usize, ctx: &[u8], state: &[u8]) -> Result<Audit> {
+    verify_native_observed(path, bytes, ctx, state, |_, _, _, _| Ok(()))
+}
+
+/// Regenerate every cited action pair and optionally cross-check its
+/// probability law. The observer can reject a fact but cannot supply one.
+pub fn verify_native_observed(
+    path: &Path,
+    bytes: usize,
+    ctx: &[u8],
+    state: &[u8],
+    observe: impl Fn(&NativeGame, &Region, usize, usize) -> Result<()>,
+) -> Result<Audit> {
+    struct Observed<F>(NativeGame, F);
+    impl<F: Fn(&NativeGame, &Region, usize, usize) -> Result<()>> Game for Observed<F> {
+        fn expand(&self, region: &Region) -> Result<Expansion> {
+            self.0.expand(region)
+        }
+        fn open_cell(&self, region: &Region, row: usize, col: usize) -> Result<Chance> {
+            let law = self.0.open_cell(region, row, col)?;
+            self.1(&self.0, region, row, col)?;
+            Ok(law)
+        }
+        fn materialize(
+            &self,
+            region: &Region,
+            data: &[u8],
+            start: u64,
+            count: usize,
+        ) -> Result<Vec<Outcome>> {
+            self.0.materialize(region, data, start, count)
+        }
+    }
+    if std::fs::read(path.join("ctx.bin"))? != ctx {
+        return Err(Error::Invalid("input context mismatch"));
+    }
+    let mut store = Store::snapshot(path, bytes)?;
+    let game = NativeGame::new(
+        crate::abi::decode_static_context(ctx).map_err(|_| Error::Invalid("context ABI"))?,
+    )?;
+    let root = PersistentGraph::ROOT;
+    check_root(&game, &store.region(root)?, state)?;
+    let summary = store.summary(root)?;
+    replay(
+        &mut store,
+        root,
+        summary.proof,
+        Some(summary.bounds),
+        Some(&Observed(game, observe)),
+    )
+}
+
+pub(super) fn check_root(game: &NativeGame, region: &Region, state: &[u8]) -> Result<()> {
+    let st = crate::abi::decode_persistent_state(state).map_err(|_| Error::Invalid("state ABI"))?;
+    if game.region(st)? != *region {
+        return Err(Error::Invalid("input state mismatch"));
+    }
+    Ok(())
+}
+
 pub(super) fn audit_store(store: &mut Store, root: NodeId) -> Result<Audit> {
     let summary = store.summary(root)?;
     store.region(root)?;
-    replay(store, root, summary.proof, Some(summary.bounds))
+    replay(store, root, summary.proof, Some(summary.bounds), None)
 }
 
 /// Replay a particular historical publication, even after the owner's
@@ -112,7 +175,7 @@ pub fn verify_proof(
 ) -> Result<Audit> {
     let mut store = Store::snapshot(path.as_ref(), cache_bytes)?;
     store.region(root)?;
-    replay(&mut store, root, proof, None)
+    replay(&mut store, root, proof, None, None)
 }
 
 fn replay(
@@ -120,10 +183,12 @@ fn replay(
     root: NodeId,
     proof: ProofId,
     expected: Option<Interval>,
+    native: Option<&dyn Game>,
 ) -> Result<Audit> {
     let mut audit = Audit {
         bounds: Interval::UNKNOWN,
         proofs_checked: 0,
+        strategy_trees: 0,
         anomalies: 0,
     };
     if proof.0 == 0 {
@@ -152,7 +217,7 @@ fn replay(
         if claim.generation.0 == 0 || (node.n_rows == 0 && node.witness() != Some(claim.witness)) {
             return Err(Error::Corrupt("proof binding"));
         }
-        store.region(claim.owner)?;
+        let region = store.region(claim.owner)?;
         // Resolve the immutable head at publication, even if the live
         // chain has since been extended, compacted or reweighted.
         node.model = store.reference_by_id(MODEL, claim.witness.0)?;
@@ -161,7 +226,6 @@ fn replay(
         } else {
             ProofId(0)
         };
-        let mut refs = evidence::Reader::new(d, node.n_rows != 0)?;
         let mut dependency = |store: &mut Store, child: NodeId, prior: ProofId| {
             if prior.0 == 0 {
                 store.summary(child)?;
@@ -186,6 +250,30 @@ fn replay(
         } else {
             Interval::UNKNOWN
         };
+        if node.n_rows != 0 && d.0.starts_with(&tactics::TREE.to_le_bytes()) {
+            if tactics::verify(d, node, native.map(|game| (game, &region)))?.intersect(prior)?
+                != claim.bounds
+            {
+                return Err(Error::Corrupt("tactical bound"));
+            }
+            audit.proofs_checked += 1;
+            audit.strategy_trees += 1;
+            continue;
+        }
+        let mut refs = evidence::Reader::new(d, node.n_rows != 0)?;
+        if let Some(game) = native {
+            match game.expand(&region)? {
+                Expansion::Terminal(value)
+                    if node.n_rows == 0 && claim.bounds == Interval::new(value, value)? => {}
+                Expansion::Sparse { n_rows, n_cols }
+                    if n_rows == node.n_rows as usize && n_cols == node.n_cols as usize =>
+                {
+                    sparse::Revision::load(store, node)?
+                        .replay_transitions(store, game, &region, refs.scope)?;
+                }
+                _ => return Err(Error::Corrupt("native model mismatch")),
+            }
+        }
         let derived = derive(store, node, refs.scope, |store, child| {
             let proof = refs.next(store)?;
             dependency(store, child, proof)

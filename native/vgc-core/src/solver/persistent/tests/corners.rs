@@ -225,6 +225,28 @@ fn spread_rolls_fold_jointly_and_enclose_concrete_two_turn_value() -> Result<()>
     Ok(())
 }
 
+#[test]
+fn partners_and_recoil_preserve_the_concrete_damage_pairs() -> Result<()> {
+    let mut ctx = spread(545);
+    // Keep the spread move unchanged and put the recoil risk on a partner.
+    let partner = &mut ctx.sides[0].team[1].moves[0];
+    partner.recoil_num = 1;
+    partner.recoil_den = 3;
+    let state = make_state(&ctx);
+    let game = NativeGame::new(ctx)?;
+    let region = game.region(state)?;
+    let chance = game.open_cell(&region, 0, 0)?;
+    let events = game.materialize(&region, &chance.data, 0, chance.total as usize)?;
+    let mut pairs = std::collections::HashSet::new();
+    for event in events {
+        let after = game.decode(&event.successor)?;
+        let pair = &after.sides[1].pokemon;
+        pairs.insert((pair[0].hp, pair[1].hp));
+    }
+    assert_eq!(pairs.len(), 256);
+    Ok(())
+}
+
 fn ability(ctx: &mut StaticContext, side: usize, i: usize, flag: usize, name: &[u8]) {
     let ab = &mut ctx.sides[side].team[i].ability_spec;
     ab.id_hash = fnv1a_id(name);
