@@ -1114,7 +1114,8 @@ pub fn finalize_outcomes_dist(
 
     for mut b in branches {
         if let BattlePhase::Ended { winner } = b.state.phase {
-            let slot = (winner + 1).clamp(0, 2) as usize;
+            // The phase encodes P1, P2 and draw as 0, 1 and 2 respectively.
+            let slot = usize::from(winner.min(2));
             if let Some(pos) = ended_slots[slot] {
                 outcomes[pos].prob += b.prob;
             } else {

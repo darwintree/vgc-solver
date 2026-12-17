@@ -1212,6 +1212,42 @@ mod m2a {
 }
 
 #[test]
+fn terminal_distributions_keep_wins_and_draws_separate_in_any_order() {
+    use crate::engine::branch::finalize_outcomes_dist;
+    let p = make_poke(
+        b"test",
+        [TypeId::Normal, TypeId::None],
+        100,
+        50,
+        empty_ability(),
+        empty_item(),
+        vec![],
+    );
+    let ctx = make_ctx(GameType::Singles, vec![p.clone()], vec![p]);
+    let mut branches = [(0, 0.25), (1, 0.125), (2, 0.5), (1, 0.125)].map(|(winner, prob)| {
+        let mut s = make_state(&ctx);
+        s.phase = BattlePhase::Ended { winner };
+        WorkingBranch::from_root(s, prob)
+    });
+    for _ in 0..branches.len() {
+        for finish in [finalize_outcomes, finalize_outcomes_dist] {
+            let result = finish(&ctx, branches.to_vec(), 0., 4);
+            assert_eq!(result.remaining_mass, 0.);
+            assert_eq!(result.outcomes.len(), 3);
+            for (utility, expected) in [(1., 0.25), (-1., 0.25), (0., 0.5)] {
+                let outcome = result
+                    .outcomes
+                    .iter()
+                    .find(|o| o.terminal == Some(utility))
+                    .unwrap();
+                assert_eq!(outcome.prob, expected);
+            }
+        }
+        branches.rotate_left(1);
+    }
+}
+
+#[test]
 fn tiny_branches_and_discrete_hp_tails_accumulate_once() {
     use crate::engine::branch::{finalize_outcomes_dist, EPS};
     use crate::state::HpEntry;
