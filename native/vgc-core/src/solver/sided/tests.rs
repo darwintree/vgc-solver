@@ -98,6 +98,7 @@ fn adaptive_certificates_enclose_each_two_turn_native_cell() {
             Duration::from_secs(10),
             Instant::now(),
             true,
+            Schedule::Adaptive,
         );
         assert_eq!(cert.stats.finished_depth, 2);
         assert!(cert.stats.values > 0);
@@ -158,6 +159,76 @@ fn adaptive_certificates_enclose_each_two_turn_native_cell() {
     assert_eq!(empty.stats.stop, Some("time"));
     assert_eq!(empty.stats.transitions, 0);
     assert!(empty.scores.iter().flatten().all(|x| *x == 0.));
+}
+
+#[test]
+fn focus_fire_charges_the_unfinished_protect_chain_to_the_proposer() {
+    use crate::solver::protect::tests_support::protect;
+
+    let strike = |damage, priority| {
+        let mut m = hit(b"aim", damage, 16);
+        m.target = MoveTargetType::Normal;
+        m.flags |= crate::context::move_flag::PROTECTABLE;
+        m.priority = priority;
+        m
+    };
+    let mut guard = protect();
+    guard.priority = 4;
+    guard.target = MoveTargetType::SelfTarget;
+    let weak = strike(1, 0);
+    let ctx = make_ctx(
+        GameType::Doubles,
+        vec![
+            mon(10, 140, vec![strike(10, 1)]),
+            mon(10, 130, vec![weak.clone()]),
+        ],
+        vec![
+            mon(10, 120, vec![weak.clone()]),
+            mon(10, 110, vec![weak, guard]),
+        ],
+    );
+    let s = make_state(&ctx);
+    let own = legal_side_actions(&ctx, &s, 0);
+    let replies = legal_side_actions(&ctx, &s, 1);
+    let cert = general::run(
+        &ctx,
+        &s,
+        0,
+        4,
+        Duration::from_secs(10),
+        Instant::now(),
+        true,
+        Schedule::Adaptive,
+    );
+    assert!(cert.stats.finishing_calls > 0);
+    let focus = cert
+        .rows
+        .iter()
+        .position(|&i| {
+            own[i].iter().all(|a| {
+                matches!(
+                    a,
+                    SlotAction::Move {
+                        target_side: Some(1),
+                        target_slot: Some(0),
+                        ..
+                    }
+                )
+            })
+        })
+        .unwrap();
+    let guard = replies
+        .iter()
+        .position(|r| matches!(r[1], SlotAction::Move { move_index: 1, .. }))
+        .unwrap();
+    // The unprotected foe is knocked out. The survivor can only delay
+    // the priority KO by guarding on all three remaining turns.
+    let expected = 1. - 1. / (3. * 9. * 27.);
+    let score = cert.scores[focus][guard];
+    assert!(
+        score <= expected && expected - score < 1e-8,
+        "{score} vs {expected}"
+    );
 }
 
 #[test]

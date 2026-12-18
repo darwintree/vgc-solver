@@ -1,0 +1,1385 @@
+{
+  "type": "Research-only statistical estimates. Excluded from production and every deterministic certificate.",
+  "base": "2026-12-17 direct solver experiment, before rule audit. Reapply only in an isolated source copy.",
+  "build": "cargo build --release --offline --bin vgc-sided, LTO off, codegen-units 16",
+  "params": "CTX STATE both DEPTH MILLISECONDS --direct 512 0 --parallel. Environment TRIAL, DRAWS, LEDGER, AUDIT. No target. Control omits these variables.",
+  "metric": "win plus half draw, reported width in percentage points. wall is fresh child elapsed ms including native repricing, excluding JS audit. creditPp compares statistical and deterministic prices on the same point trials.",
+  "stats": {
+    "children": 1041681,
+    "attempts": 5030,
+    "randomCells": 644,
+    "draws": 31259,
+    "improvements": 343,
+    "zeros": 8208,
+    "priced": 74541
+  },
+  "runs": [
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 460,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.34419735171832144,
+        "upper": 0.5732371404301375,
+        "width": 0.22903978871181607,
+        "widthPp": 22.903978871181607,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.08725000000000001,
+        "searchMs": 461.7135,
+        "sidedVerifyMs": 0.34575,
+        "totalMs": 462.946625
+      },
+      "wall": 468.09504088014364,
+      "lease": 0,
+      "probe": [
+        {
+          "children": 3598,
+          "zeros": 50,
+          "improvements": 4,
+          "attempts": 31,
+          "priced": 680,
+          "randomCells": 7,
+          "draws": 276,
+          "maxCellGain": 0.014975286118,
+          "control": 0.344197351718,
+          "candidate": 0.344197351718
+        },
+        {
+          "children": 4874,
+          "zeros": 24,
+          "improvements": 7,
+          "attempts": 55,
+          "priced": 947,
+          "randomCells": 9,
+          "draws": 467,
+          "maxCellGain": 0.001642190265,
+          "control": 0.426689012675,
+          "candidate": 0.42676285957
+        }
+      ],
+      "controlWidthPp": 22.911363560700003,
+      "creditPp": 0.007384689500000707,
+      "auditLogSha256": [
+        "d22fdfa8d71e799cac1663f19da9256170bf8af5da38bcdec97bae7d550e40f6",
+        "0d9867a09c2fa8726510b542abebbcca4d182331bb8cbbf527ef88d46fe8c1dd"
+      ],
+      "trial": 2,
+      "drawsLimit": 64
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 3000,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.382890107575804,
+        "upper": 0.5101283648982644,
+        "width": 0.1272382573224604,
+        "widthPp": 12.723825732246041,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.079167,
+        "searchMs": 3005.134,
+        "sidedVerifyMs": 0.38925,
+        "totalMs": 3006.4827090000003
+      },
+      "wall": 3012.665582820773,
+      "lease": 1,
+      "probe": [
+        {
+          "children": 10432,
+          "zeros": 230,
+          "improvements": 8,
+          "attempts": 59,
+          "priced": 1748,
+          "randomCells": 22,
+          "draws": 886,
+          "maxCellGain": 0.00431880252,
+          "control": 0.382890107576,
+          "candidate": 0.382890107576
+        },
+        {
+          "children": 23785,
+          "zeros": 69,
+          "improvements": 25,
+          "attempts": 176,
+          "priced": 3032,
+          "randomCells": 34,
+          "draws": 1521,
+          "maxCellGain": 0.017699466177,
+          "control": 0.489741530037,
+          "candidate": 0.489871635102
+        }
+      ],
+      "controlWidthPp": 12.7368362387,
+      "creditPp": 0.013010506499999686,
+      "auditLogSha256": [
+        "5afadca40382ddd9e4d50b21fe136a00793519648be98c40728f260e1d9dddab",
+        "7d26d7e230b785ca55422c80a0dab95e6dc2cffdaa3cc804d1d022518d0e57be"
+      ],
+      "trial": 2,
+      "drawsLimit": 64
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 460,
+      "seed": 0,
+      "rep": 1,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.3446107639465481,
+        "upper": 0.5769615031313151,
+        "width": 0.232350739184767,
+        "widthPp": 23.2350739184767,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.08562499999999999,
+        "searchMs": 462.15045799999996,
+        "sidedVerifyMs": 0.373125,
+        "totalMs": 463.42145800000003
+      },
+      "wall": 469.2794168367982,
+      "lease": 2,
+      "probe": [
+        {
+          "children": 3497,
+          "zeros": 57,
+          "improvements": 4,
+          "attempts": 21,
+          "priced": 583,
+          "randomCells": 6,
+          "draws": 278,
+          "maxCellGain": 0.006487579884,
+          "control": 0.344373150961,
+          "candidate": 0.344610763947
+        },
+        {
+          "children": 5624,
+          "zeros": 1,
+          "improvements": 7,
+          "attempts": 52,
+          "priced": 864,
+          "randomCells": 9,
+          "draws": 448,
+          "maxCellGain": 0.003005846961,
+          "control": 0.422811929835,
+          "candidate": 0.423038496869
+        }
+      ],
+      "controlWidthPp": 23.2814919204,
+      "creditPp": 0.04641800200000379,
+      "auditLogSha256": [
+        "3b57c94ba77fef35644b8dafb0434c4d193c6a4eff2623b44dee2fc622df31d1",
+        "21f062118f97ad1e9bc448f3a9729cdc2be843e3381b3f230bc3c6d9f9ee323d"
+      ],
+      "trial": 2,
+      "drawsLimit": 64
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 3000,
+      "seed": 0,
+      "rep": 1,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.3843841061461717,
+        "upper": 0.5210569738410413,
+        "width": 0.13667286769486964,
+        "widthPp": 13.667286769486964,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.078666,
+        "searchMs": 3006.0556659999997,
+        "sidedVerifyMs": 0.4205,
+        "totalMs": 3007.4350409999997
+      },
+      "wall": 3013.7118329294026,
+      "lease": 3,
+      "probe": [
+        {
+          "children": 8675,
+          "zeros": 186,
+          "improvements": 8,
+          "attempts": 52,
+          "priced": 1618,
+          "randomCells": 21,
+          "draws": 826,
+          "maxCellGain": 0.006348976028,
+          "control": 0.384384106146,
+          "candidate": 0.384384106146
+        },
+        {
+          "children": 20459,
+          "zeros": 40,
+          "improvements": 22,
+          "attempts": 155,
+          "priced": 2903,
+          "randomCells": 30,
+          "draws": 1449,
+          "maxCellGain": 0.009338481232,
+          "control": 0.478849255713,
+          "candidate": 0.478943026159
+        }
+      ],
+      "controlWidthPp": 13.6766638141,
+      "creditPp": 0.009377044599995221,
+      "auditLogSha256": [
+        "2848a35b17f41c0b49699e600ce6646e7783f6b63d8cd41ac82d79c017f44d99",
+        "58d1184239b496f5a430d82f0f4340cb068596d332260800d0af5fb474ecd71a"
+      ],
+      "trial": 2,
+      "drawsLimit": 64
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 460,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.38844001572579145,
+        "upper": 0.5075178486295044,
+        "width": 0.11907783290371299,
+        "widthPp": 11.907783290371299,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.076791,
+        "searchMs": 461.6905,
+        "sidedVerifyMs": 0.359166,
+        "totalMs": 462.93395799999996
+      },
+      "wall": 469.23191705718637,
+      "lease": 4,
+      "probe": [
+        {
+          "children": 217,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 4,
+          "priced": 103,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.388440015726,
+          "candidate": 0.388440015726
+        },
+        {
+          "children": 1493,
+          "zeros": 0,
+          "improvements": 2,
+          "attempts": 7,
+          "priced": 487,
+          "randomCells": 2,
+          "draws": 56,
+          "maxCellGain": 0.0,
+          "control": 0.49248215137,
+          "candidate": 0.49248215137
+        }
+      ],
+      "controlWidthPp": 11.907783290399998,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "b79f02fd3df267bd12ee75fdea35dfcca35f1f0a588859f8d378a0a6ff17c669",
+        "4f4288e000a18ec7ec028f5dbc078c45dd7eb4b1451652e9876431d548cb19e8"
+      ],
+      "trial": 3,
+      "drawsLimit": 128
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 3000,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.39957074960693717,
+        "upper": 0.49379195645451546,
+        "width": 0.09422120684757829,
+        "widthPp": 9.422120684757829,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.070334,
+        "searchMs": 3009.328042,
+        "sidedVerifyMs": 0.446459,
+        "totalMs": 3010.8088749999997
+      },
+      "wall": 3018.9560409635305,
+      "lease": 5,
+      "probe": [
+        {
+          "children": 2076,
+          "zeros": 159,
+          "improvements": 0,
+          "attempts": 24,
+          "priced": 1229,
+          "randomCells": 6,
+          "draws": 213,
+          "maxCellGain": 0.0,
+          "control": 0.399570749607,
+          "candidate": 0.399570749607
+        },
+        {
+          "children": 5079,
+          "zeros": 0,
+          "improvements": 7,
+          "attempts": 24,
+          "priced": 1546,
+          "randomCells": 8,
+          "draws": 415,
+          "maxCellGain": 0.004770808579,
+          "control": 0.505329315783,
+          "candidate": 0.506208043545
+        }
+      ],
+      "controlWidthPp": 9.509993460999999,
+      "creditPp": 0.08787277620000422,
+      "auditLogSha256": [
+        "a652e074f671dea3117e3e1ca7748e373d6c5313ed5ce8a0e547eb65f2b4c988",
+        "09a03b0cf16bd62fb5e5c481a7267de02a6587fd23c3c70048f4ce06a59906e7"
+      ],
+      "trial": 3,
+      "drawsLimit": 128
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 460,
+      "seed": 0,
+      "rep": 1,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.39364119712263346,
+        "upper": 0.5082194949500263,
+        "width": 0.11457829782739282,
+        "widthPp": 11.457829782739282,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.09995799999999999,
+        "searchMs": 462.234708,
+        "sidedVerifyMs": 0.345375,
+        "totalMs": 463.496875
+      },
+      "wall": 470.6120830960572,
+      "lease": 6,
+      "probe": [
+        {
+          "children": 211,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 3,
+          "priced": 90,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.393641197123,
+          "candidate": 0.393641197123
+        },
+        {
+          "children": 1493,
+          "zeros": 0,
+          "improvements": 2,
+          "attempts": 7,
+          "priced": 392,
+          "randomCells": 2,
+          "draws": 56,
+          "maxCellGain": 0.0,
+          "control": 0.49178050505,
+          "candidate": 0.49178050505
+        }
+      ],
+      "controlWidthPp": 11.457829782700003,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "394aac206fcfb0b8e3843680de9d94c28d37bcd5d24d10ede22089a656e0916a",
+        "b13fd2128329be8b0a52d1b9ffb43211bda18cbea64a4a15a9d1d2128994f072"
+      ],
+      "trial": 3,
+      "drawsLimit": 128
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 3000,
+      "seed": 0,
+      "rep": 1,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.3977246645372361,
+        "upper": 0.49660036666318774,
+        "width": 0.09887570212595165,
+        "widthPp": 9.887570212595165,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.068125,
+        "searchMs": 3004.961833,
+        "sidedVerifyMs": 0.462917,
+        "totalMs": 3006.387209
+      },
+      "wall": 3013.136917259544,
+      "lease": 7,
+      "probe": [
+        {
+          "children": 3636,
+          "zeros": 191,
+          "improvements": 1,
+          "attempts": 25,
+          "priced": 1380,
+          "randomCells": 7,
+          "draws": 343,
+          "maxCellGain": 0.0,
+          "control": 0.397724664537,
+          "candidate": 0.397724664537
+        },
+        {
+          "children": 5079,
+          "zeros": 0,
+          "improvements": 8,
+          "attempts": 24,
+          "priced": 1546,
+          "randomCells": 8,
+          "draws": 343,
+          "maxCellGain": 0.001484260295,
+          "control": 0.503125161864,
+          "candidate": 0.503399633337
+        }
+      ],
+      "controlWidthPp": 9.915017359899991,
+      "creditPp": 0.027447147299997088,
+      "auditLogSha256": [
+        "e397a4721a035fa6c0d03cf80c91a213f655df3c4a91eed68ec0fc3bba5f1b37",
+        "826e2027e4eb4018088fd065b554a77fce78602b0badae75334ef6bf8b6175b7"
+      ],
+      "trial": 3,
+      "drawsLimit": 128
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 460,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.39792900648899376,
+        "upper": 0.49887207383289933,
+        "width": 0.10094306734390557,
+        "widthPp": 10.094306734390557,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.074959,
+        "searchMs": 461.58624999999995,
+        "sidedVerifyMs": 0.346458,
+        "totalMs": 462.808292
+      },
+      "wall": 468.19612523540854,
+      "lease": 8,
+      "probe": [
+        {
+          "children": 180,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 1,
+          "priced": 7,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.397929006489,
+          "candidate": 0.397929006489
+        },
+        {
+          "children": 550,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 3,
+          "priced": 144,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.501127926167,
+          "candidate": 0.501127926167
+        }
+      ],
+      "controlWidthPp": 10.094306734400005,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "041a5d6ac2a4d89f993f5aa79b68619b27a6f66c161b6596852680d623eb58db",
+        "6492b460e078d06b127be8ee5dd2310ba446209bb93a0aaac3ce710f2311e774"
+      ],
+      "trial": 4,
+      "drawsLimit": 256
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 3000,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.4001460026483983,
+        "upper": 0.4914348719175905,
+        "width": 0.09128886926919222,
+        "widthPp": 9.128886926919222,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.076166,
+        "searchMs": 3004.4752080000003,
+        "sidedVerifyMs": 0.446625,
+        "totalMs": 3005.921041
+      },
+      "wall": 3011.647209059447,
+      "lease": 9,
+      "probe": [
+        {
+          "children": 1384,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 16,
+          "priced": 1128,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.400146002648,
+          "candidate": 0.400146002648
+        },
+        {
+          "children": 3386,
+          "zeros": 0,
+          "improvements": 2,
+          "attempts": 16,
+          "priced": 1410,
+          "randomCells": 2,
+          "draws": 250,
+          "maxCellGain": 0.0,
+          "control": 0.508565128082,
+          "candidate": 0.508565128082
+        }
+      ],
+      "controlWidthPp": 9.128886927000002,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "2a365d70a7f3d64ddaa07cfd8fc1011b359dda76622194b558588682e624c2a9",
+        "bbc6af15bb55cdacb42edbaff439b2edc5b3c62ad8ba43df662f99b2054a71bb"
+      ],
+      "trial": 4,
+      "drawsLimit": 256
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 460,
+      "seed": 0,
+      "rep": 1,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.3969900943338871,
+        "upper": 0.49839756172150373,
+        "width": 0.10140746738761663,
+        "widthPp": 10.140746738761663,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.082125,
+        "searchMs": 461.819375,
+        "sidedVerifyMs": 0.34841700000000003,
+        "totalMs": 463.057708
+      },
+      "wall": 468.8221667893231,
+      "lease": 10,
+      "probe": [
+        {
+          "children": 0,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 0,
+          "priced": 0,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.396990094334,
+          "candidate": 0.396990094334
+        },
+        {
+          "children": 775,
+          "zeros": 1,
+          "improvements": 1,
+          "attempts": 4,
+          "priced": 244,
+          "randomCells": 1,
+          "draws": 15,
+          "maxCellGain": 0.0,
+          "control": 0.501602438278,
+          "candidate": 0.501602438278
+        }
+      ],
+      "controlWidthPp": 10.140746738799999,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+        "8bd3aaba859577c2bea2a69b9960696bd101ce80c1d53f03ca738690cfd2c803"
+      ],
+      "trial": 4,
+      "drawsLimit": 256
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 3000,
+      "seed": 0,
+      "rep": 1,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.4012282555922866,
+        "upper": 0.4916263152845204,
+        "width": 0.0903980596922338,
+        "widthPp": 9.03980596922338,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.07145800000000001,
+        "searchMs": 3005.668959,
+        "sidedVerifyMs": 0.444584,
+        "totalMs": 3007.065333
+      },
+      "wall": 3013.856708072126,
+      "lease": 11,
+      "probe": [
+        {
+          "children": 1384,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 16,
+          "priced": 1059,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.401228255592,
+          "candidate": 0.401228255592
+        },
+        {
+          "children": 3386,
+          "zeros": 0,
+          "improvements": 2,
+          "attempts": 16,
+          "priced": 1729,
+          "randomCells": 2,
+          "draws": 256,
+          "maxCellGain": 0.0,
+          "control": 0.508373684715,
+          "candidate": 0.508373684715
+        }
+      ],
+      "controlWidthPp": 9.039805969300009,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "c42d548660b9710b7d5256bfa20d3bf42c9d59d1cd8b0ebf87114159e5c7ccab",
+        "254bfbd8dc0537f8fbb9712f655c42f3fdb607bf6a41c04609d1246e2c1ed4b4"
+      ],
+      "trial": 4,
+      "drawsLimit": 256
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 460,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.3928964980877936,
+        "upper": 0.4912990203592926,
+        "width": 0.09840252227149904,
+        "widthPp": 9.840252227149904,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.62675,
+        "searchMs": 460.919334,
+        "sidedVerifyMs": 0.393291,
+        "totalMs": 462.80783399999996
+      },
+      "wall": 468.4382500126958,
+      "trial": null,
+      "drawsLimit": null
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 3000,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.40230858232825994,
+        "upper": 0.4900721407029778,
+        "width": 0.08776355837471783,
+        "widthPp": 8.776355837471783,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.072667,
+        "searchMs": 3003.8950830000003,
+        "sidedVerifyMs": 0.468458,
+        "totalMs": 3005.4369589999997
+      },
+      "wall": 3011.207291856408,
+      "trial": null,
+      "drawsLimit": null
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 460,
+      "seed": 0,
+      "rep": 1,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.39737312542274594,
+        "upper": 0.49063347675837576,
+        "width": 0.09326035133562982,
+        "widthPp": 9.326035133562982,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.074791,
+        "searchMs": 461.00266600000003,
+        "sidedVerifyMs": 0.363917,
+        "totalMs": 462.23900000000003
+      },
+      "wall": 467.47079072520137,
+      "trial": null,
+      "drawsLimit": null
+    },
+    {
+      "id": "replay",
+      "depth": 8,
+      "milliseconds": 3000,
+      "seed": 0,
+      "rep": 1,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.4019112316891551,
+        "upper": 0.48933746479451656,
+        "width": 0.08742623310536146,
+        "widthPp": 8.742623310536146,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.079875,
+        "searchMs": 3004.581125,
+        "sidedVerifyMs": 0.406125,
+        "totalMs": 3005.988333
+      },
+      "wall": 3013.7241668999195,
+      "trial": null,
+      "drawsLimit": null
+    },
+    {
+      "id": "09-recoil-orb",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.623792878119275,
+        "upper": 0.7389962519519031,
+        "width": 0.11520337383262813,
+        "widthPp": 11.520337383262813,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.302709,
+        "searchMs": 190.20379100000002,
+        "sidedVerifyMs": 0.195834,
+        "totalMs": 191.189625
+      },
+      "wall": 198.2779591344297,
+      "lease": 12,
+      "probe": [
+        {
+          "children": 10111,
+          "zeros": 11,
+          "improvements": 7,
+          "attempts": 399,
+          "priced": 1237,
+          "randomCells": 10,
+          "draws": 424,
+          "maxCellGain": 0.034678664214,
+          "control": 0.623792878119,
+          "candidate": 0.623792878119
+        },
+        {
+          "children": 32854,
+          "zeros": 1869,
+          "improvements": 1,
+          "attempts": 440,
+          "priced": 4759,
+          "randomCells": 50,
+          "draws": 2112,
+          "maxCellGain": 0.000450379715,
+          "control": 0.261003748048,
+          "candidate": 0.261003748048
+        }
+      ],
+      "controlWidthPp": 11.520337383300006,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "443bd443158dce042be6947d93337f38435dfe7f7db7b03041dd0e79c99251a2",
+        "0149a732ae0a80389e744aa0443568e38d19c900781e38174e65604c61df7225"
+      ],
+      "trial": 2,
+      "drawsLimit": 64
+    },
+    {
+      "id": "10-sucker",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.7387166197877377,
+        "upper": 0.984261899953708,
+        "width": 0.24554528016597033,
+        "widthPp": 24.554528016597033,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.135084,
+        "searchMs": 6087.058875000001,
+        "sidedVerifyMs": 0.20183399999999999,
+        "totalMs": 6087.810167
+      },
+      "wall": 6095.045957714319,
+      "lease": 13,
+      "probe": [
+        {
+          "children": 46582,
+          "zeros": 103,
+          "improvements": 36,
+          "attempts": 433,
+          "priced": 5360,
+          "randomCells": 60,
+          "draws": 2415,
+          "maxCellGain": 0.256588546502,
+          "control": 0.738716619788,
+          "candidate": 0.738716619788
+        },
+        {
+          "children": 48572,
+          "zeros": 673,
+          "improvements": 25,
+          "attempts": 294,
+          "priced": 5207,
+          "randomCells": 60,
+          "draws": 2626,
+          "maxCellGain": 0.018800447928,
+          "control": 0.015738100046,
+          "candidate": 0.015738100046
+        }
+      ],
+      "controlWidthPp": 24.55452801660001,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "868e52ffaa2d5d66b97a7794140f77a28df191ed90f97432db00693dd63faafc",
+        "b7ec7c205a8c30fdeb8f3fa78be69932ee72c9dc424078639d086546d2ee3077"
+      ],
+      "trial": 2,
+      "drawsLimit": 64
+    },
+    {
+      "id": "15-two-timers",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.8939034584909678,
+        "upper": 0.9982669029706995,
+        "width": 0.10436344447973178,
+        "widthPp": 10.436344447973179,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.439833,
+        "searchMs": 9593.537917000001,
+        "sidedVerifyMs": 0.35100000000000003,
+        "totalMs": 9595.634333
+      },
+      "wall": 9604.438832961023,
+      "lease": 14,
+      "probe": [
+        {
+          "children": 611098,
+          "zeros": 2005,
+          "improvements": 105,
+          "attempts": 1037,
+          "priced": 11032,
+          "randomCells": 158,
+          "draws": 8270,
+          "maxCellGain": 0.107829216135,
+          "control": 0.893903458491,
+          "candidate": 0.893903458491
+        },
+        {
+          "children": 58482,
+          "zeros": 1177,
+          "improvements": 31,
+          "attempts": 574,
+          "priced": 6556,
+          "randomCells": 77,
+          "draws": 3208,
+          "maxCellGain": 0.03800013312,
+          "control": 0.001733097029,
+          "candidate": 0.001733097029
+        }
+      ],
+      "controlWidthPp": 10.436344448000002,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "051c3fdfbd784f3dff41650bf8b3bb995393b59efd60ca21c01165e2c0c14521",
+        "e0589e58e61e592658d63db0f6a8cb0efd1708421104d421ba4d4a85e832e1ee"
+      ],
+      "trial": 2,
+      "drawsLimit": 64
+    },
+    {
+      "id": "09-recoil-orb",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.698840637691319,
+        "upper": 0.7392176759894937,
+        "width": 0.04037703829817474,
+        "widthPp": 4.037703829817474,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.295042,
+        "searchMs": 138.814917,
+        "sidedVerifyMs": 0.199541,
+        "totalMs": 139.791584
+      },
+      "wall": 145.2452908270061,
+      "lease": 15,
+      "probe": [
+        {
+          "children": 6491,
+          "zeros": 225,
+          "improvements": 2,
+          "attempts": 208,
+          "priced": 1133,
+          "randomCells": 5,
+          "draws": 397,
+          "maxCellGain": 0.0,
+          "control": 0.698840637691,
+          "candidate": 0.698840637691
+        },
+        {
+          "children": 2892,
+          "zeros": 360,
+          "improvements": 0,
+          "attempts": 126,
+          "priced": 1582,
+          "randomCells": 8,
+          "draws": 360,
+          "maxCellGain": 0.0,
+          "control": 0.260782324011,
+          "candidate": 0.260782324011
+        }
+      ],
+      "controlWidthPp": 4.037703829799999,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "842d0c3858abdfe51aae084cd230e87ee1518f0734b191f24d0b8980f5e23444",
+        "74817a84dfdd4f3179d13eecd768ed1b70b7a4fe8eaf255e9e688487152e4ec4"
+      ],
+      "trial": 3,
+      "drawsLimit": 128
+    },
+    {
+      "id": "10-sucker",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.8473416995257139,
+        "upper": 0.9626403548754752,
+        "width": 0.11529865534976125,
+        "widthPp": 11.529865534976125,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.131917,
+        "searchMs": 9558.449083,
+        "sidedVerifyMs": 0.191333,
+        "totalMs": 9559.1795
+      },
+      "wall": 9568.018084391952,
+      "lease": 16,
+      "probe": [
+        {
+          "children": 35974,
+          "zeros": 537,
+          "improvements": 14,
+          "attempts": 118,
+          "priced": 4300,
+          "randomCells": 25,
+          "draws": 1678,
+          "maxCellGain": 0.000392138486,
+          "control": 0.847324777395,
+          "candidate": 0.847341699526
+        },
+        {
+          "children": 345,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 24,
+          "priced": 230,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.037359645125,
+          "candidate": 0.037359645125
+        }
+      ],
+      "controlWidthPp": 11.531557747999999,
+      "creditPp": 0.0016922131000018936,
+      "auditLogSha256": [
+        "e8c7efd77c00777b0669a85940d28c488a261ceff39d9ca80df6ad70ca781650",
+        "676f26fdabcbfd8a5201f8d3c38f5599d72bb1617211cebbee98ac0c7b8a1fb8"
+      ],
+      "trial": 3,
+      "drawsLimit": 128
+    },
+    {
+      "id": "15-two-timers",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.8986488382871033,
+        "upper": 0.9982669029706996,
+        "width": 0.09961806468359635,
+        "widthPp": 9.961806468359635,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.316958,
+        "searchMs": 6666.257250000001,
+        "sidedVerifyMs": 0.203542,
+        "totalMs": 6668.080625
+      },
+      "wall": 6676.387167070061,
+      "lease": 17,
+      "probe": [
+        {
+          "children": 47888,
+          "zeros": 93,
+          "improvements": 6,
+          "attempts": 198,
+          "priced": 1460,
+          "randomCells": 8,
+          "draws": 490,
+          "maxCellGain": 0.003842499013,
+          "control": 0.898648838287,
+          "candidate": 0.898648838287
+        },
+        {
+          "children": 1261,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 35,
+          "priced": 442,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.001733097029,
+          "candidate": 0.001733097029
+        }
+      ],
+      "controlWidthPp": 9.961806468399992,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "62fb780a2beb6cdff37296b648634d4b0be5962b8da711320c42d413e9b1227c",
+        "c2b86cdad31cdf480518b876a2576a1c64578e86149223f615acf4899959982a"
+      ],
+      "trial": 3,
+      "drawsLimit": 128
+    },
+    {
+      "id": "09-recoil-orb",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.698840637691319,
+        "upper": 0.7392236145678908,
+        "width": 0.040382976876571774,
+        "widthPp": 4.0382976876571774,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.312417,
+        "searchMs": 146.78912499999998,
+        "sidedVerifyMs": 0.20416600000000001,
+        "totalMs": 147.7845
+      },
+      "wall": 153.22304191067815,
+      "lease": 18,
+      "probe": [
+        {
+          "children": 5389,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 164,
+          "priced": 882,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.698840637691,
+          "candidate": 0.698840637691
+        },
+        {
+          "children": 1928,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 84,
+          "priced": 1447,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.260776385432,
+          "candidate": 0.260776385432
+        }
+      ],
+      "controlWidthPp": 4.038297687699998,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "0cf9781729cfaafa7d63f9d57aa93f528db46dd84b54a6754f9c16eaf726c540",
+        "86b8bcb77726f35f4107835498c3f34c9063a16081fa86bcff786eadccee6e93"
+      ],
+      "trial": 4,
+      "drawsLimit": 256
+    },
+    {
+      "id": "10-sucker",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.8220601133070886,
+        "upper": 0.9626053655520082,
+        "width": 0.14054525224491954,
+        "widthPp": 14.054525224491954,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.14841600000000002,
+        "searchMs": 9557.080791,
+        "sidedVerifyMs": 0.155,
+        "totalMs": 9557.798291
+      },
+      "wall": 9564.611999783665,
+      "lease": 19,
+      "probe": [
+        {
+          "children": 18145,
+          "zeros": 147,
+          "improvements": 5,
+          "attempts": 43,
+          "priced": 2925,
+          "randomCells": 6,
+          "draws": 1149,
+          "maxCellGain": 0.00306541112,
+          "control": 0.822060113307,
+          "candidate": 0.822060113307
+        },
+        {
+          "children": 230,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 16,
+          "priced": 180,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.037394634448,
+          "candidate": 0.037394634448
+        }
+      ],
+      "controlWidthPp": 14.054525224500003,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "43c4468aede6a819b5ac7dd41a4647376c51705335f2b39af81ce1325f18d6d8",
+        "323fc733fcd6c5672b8e6021244c384cc02e6a96da406c34c8ad5db574b080d6"
+      ],
+      "trial": 4,
+      "drawsLimit": 256
+    },
+    {
+      "id": "15-two-timers",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.8771916562452061,
+        "upper": 0.9982669029706996,
+        "width": 0.12107524672549352,
+        "widthPp": 12.107524672549353,
+        "under10pp": false
+      },
+      "timing": {
+        "prepareMs": 0.334792,
+        "searchMs": 5507.957958000001,
+        "sidedVerifyMs": 0.182667,
+        "totalMs": 5509.7591250000005
+      },
+      "wall": 5515.555209014565,
+      "lease": 20,
+      "probe": [
+        {
+          "children": 1240,
+          "zeros": 0,
+          "improvements": 1,
+          "attempts": 22,
+          "priced": 509,
+          "randomCells": 1,
+          "draws": 32,
+          "maxCellGain": 0.0,
+          "control": 0.877191656245,
+          "candidate": 0.877191656245
+        },
+        {
+          "children": 926,
+          "zeros": 0,
+          "improvements": 0,
+          "attempts": 24,
+          "priced": 431,
+          "randomCells": 0,
+          "draws": 0,
+          "maxCellGain": 0.0,
+          "control": 0.001733097029,
+          "candidate": 0.001733097029
+        }
+      ],
+      "controlWidthPp": 12.1075246726,
+      "creditPp": 0.0,
+      "auditLogSha256": [
+        "adf704d9ef57b852fee20231a19b2844f89f6503343d9014d92c22f070c67c35",
+        "3ee2158f00b55c1b6c6817a47245a9c0004462e01f1cc34b254d16109dcdb276"
+      ],
+      "trial": 4,
+      "drawsLimit": 256
+    },
+    {
+      "id": "09-recoil-orb",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.6906577590852976,
+        "upper": 0.7424216701183468,
+        "width": 0.051763911033049226,
+        "widthPp": 5.176391103304923,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.503916,
+        "searchMs": 112.925417,
+        "sidedVerifyMs": 0.25325,
+        "totalMs": 114.171708
+      },
+      "wall": 120.25779206305742,
+      "trial": null,
+      "drawsLimit": null
+    },
+    {
+      "id": "10-sucker",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.9094038272742182,
+        "upper": 0.9619381097145379,
+        "width": 0.05253428244031966,
+        "widthPp": 5.253428244031966,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.150166,
+        "searchMs": 5372.6407500000005,
+        "sidedVerifyMs": 0.148417,
+        "totalMs": 5373.334707999999
+      },
+      "wall": 5380.822792183608,
+      "trial": null,
+      "drawsLimit": null
+    },
+    {
+      "id": "15-two-timers",
+      "depth": 12,
+      "milliseconds": 9550,
+      "seed": 0,
+      "rep": 0,
+      "binary": "2460f03be91de0bf8f952142c068dad23e627fb34c47bc5d542c18629af06d02",
+      "root": {
+        "lower": 0.9126698800828308,
+        "upper": 0.9982669029707225,
+        "width": 0.08559702288789173,
+        "widthPp": 8.559702288789172,
+        "under10pp": true
+      },
+      "timing": {
+        "prepareMs": 0.49324999999999997,
+        "searchMs": 6362.446083,
+        "sidedVerifyMs": 0.352291,
+        "totalMs": 6364.677584
+      },
+      "wall": 6376.09054101631,
+      "trial": null,
+      "drawsLimit": null
+    }
+  ],
+  "trialDiff": "--- a/native/vgc-core/src/solver/sided/direct/mod.rs\n+++ b/native/vgc-core/src/solver/sided/direct/mod.rs\n@@ -16,6 +16,7 @@\n mod replies;\n mod root;\n mod target;\n+mod trial;\n pub(super) use exchange::Exchange;\n pub(super) use target::Target;\n mod turn;\n@@ -76,6 +77,7 @@\n     lp: MatrixScratch,\n     stats: Stats,\n     deadline: Instant,\n+    probe: std::sync::Arc<trial::Probe>,\n     target: Option<std::sync::Arc<Target>>,\n     last_check: Instant,\n     ended: bool,\n@@ -257,6 +259,7 @@\n     let guide = guide::Guide::train(g, seed, rollouts as usize, deadline);\n     let training_time = t.elapsed();\n     let target = exchange.as_ref().and_then(|e| e.target.clone());\n+    let probe = std::sync::Arc::new(trial::Probe::new());\n     let create = |guide: guide::Guide| Solver {\n         stats: Stats {\n             direct: true,\n@@ -271,6 +274,7 @@\n         side,\n         deadline,\n         target: target.clone(),\n+        probe: probe.clone(),\n         last_check: started,\n         guide,\n         hints: rollouts != 0,\n@@ -288,7 +292,7 @@\n         finisher: finish::Finish::new(g),\n         duel: duel::Duel::shared(g, side, &pp, 4, depth as usize, pages.clone()),\n     };\n-    let (mut stats, rows, scores) = std::thread::scope(|scope| {\n+    let (mut stats, rows, mut scores) = std::thread::scope(|scope| {\n         // Each worker owns its rollout tables and multiplayer proofs.\n         // Both use the same orientation, PP and horizon for the shared duels.\n         let (assistant, handle) = if parallel {\n@@ -320,6 +324,7 @@\n         }\n         (stats, rows, scores)\n     });\n+    probe.report(side, &rows, &mut scores);\n     stats.search_time = started.elapsed();\n     if stats.stop.is_none() && stats.search_time >= budget {\n         stats.stop = Some(\"time\");\n--- a/native/vgc-core/src/solver/sided/direct/root.rs\n+++ b/native/vgc-core/src/solver/sided/direct/root.rs\n@@ -120,18 +120,22 @@\n             (if k == 2 { 4 } else { 1 }, 0.5 * 2_f64.powi(k as i32 - 2))\n         };\n         self.stats.transitions += 1;\n-        let v = g.evaluate(s, g.root, 0, acts, group, |b, p| {\n-            let r = if k == 1 {\n-                p * effort\n-            } else {\n-                p.powf(0.7) * effort\n-            };\n-            // A point successor carries no HP uncertainty into its\n-            // responses. Finer reply cuts are most useful on such states.\n-            let fine = k >= 2 && (!self.broad || (k >= 3 && b.hp.iter().all(|h| h.lo == h.hi)));\n-            self.reply_group = if fine { 3 } else { u16::MAX };\n-            (p * self.value(b, 1, r)).next_down().max(0.)\n-        });\n+        let v = if self.probe.enabled(k) {\n+            self.trial_cell(row, col, k)\n+        } else {\n+            g.evaluate(s, g.root, 0, acts, group, |b, p| {\n+                let r = if k == 1 {\n+                    p * effort\n+                } else {\n+                    p.powf(0.7) * effort\n+                };\n+                // A point successor carries no HP uncertainty into its\n+                // responses. Finer reply cuts are most useful on such states.\n+                let fine = k >= 2 && (!self.broad || (k >= 3 && b.hp.iter().all(|h| h.lo == h.hi)));\n+                self.reply_group = if fine { 3 } else { u16::MAX };\n+                (p * self.value(b, 1, r)).next_down().max(0.)\n+            })\n+        };\n         // An interrupted evaluation can still contribute a lower bound,\n         // but it did not finish this refinement level.\n         if !self.ended {\n--- /dev/null\n+++ b/native/vgc-core/src/solver/sided/direct/trial.rs\n@@ -0,0 +1,506 @@\n+// Research-only paired assay. The unaided control guides the search.\n+// The alternative enters the paired final repricing only after all search\n+// has stopped. No probabilistic claim is used in deterministic mode.\n+// One create_new lease per process in a shared immutable experiment ledger,\n+// charged before any samples. A crash or restart consumes a complete lease.\n+// 256 launches * 2048 attempts * 2^-60 = 2^-41. Draws are fresh within\n+// every attempt. The claim assumes independent uniform /dev/urandom words.\n+//\n+// Conditional on prior history, Q is the fixed true cell score. At a point\n+// root, group=0 visits disjoint nonterminal atoms. Merge identical boards\n+// within this action pair. Terminal wins and cheap deterministic floors b_i\n+// are integrated first. All calls to value, including partial answers, MUST\n+// bound the corresponding true continuation V_i against all legal responses.\n+// No statistical result can feed that oracle. Missing score contributes zero.\n+//\n+// Before draw t let D be the deterministic integral so far, including b_i\n+// on every unpriced board. Draw i without replacement with probability c_i/C,\n+// c_i <= p_i(1-b_i) in exact integer tickets, C = sum of remaining c_i.\n+// Observe G = C (max(b_i,L_i)-b_i)/(1-b_i), then add p_i(max(b_i,L_i)-b_i)\n+// to D. Even an adaptive L_i is bounded pointwise by V_i. Consequently\n+// E[G | past] <= sum_remaining p_i(V_i-b_i) <= Q-D.\n+//\n+// For each fixed a >= 0, the product of (G+aC)/(Q-D+aC) is a nonnegative\n+// supermartingale starting at 1 (define 0/0 as 1). So is their average.\n+// The probability of ever reaching 2^60 is <= 2^-60 by Ville's inequality.\n+// Invert this decreasing test in a trial q > final D. If the returned lower\n+// endpoint exceeds Q, the test crossed at Q. This covers every cutoff,\n+// including a cutoff depending on the sampled board or its proof cost.\n+// No CLT, independent child-policy assumptions, or floating log/pow needed.\n+\n+use super::{Board, FxHashMap, Solver};\n+use std::fs::File;\n+use std::io::{self, BufReader, Read};\n+\n+const UNIT: u64 = 1 << 52;\n+\n+#[derive(Debug, Default)]\n+pub struct ChanceTrial {\n+    pub candidate: f64,     // joint-confidence lower endpoint, >= deterministic\n+    pub deterministic: f64, // same visits, all unproved gains zero\n+    pub baseline: f64,      // before the first random draw\n+    pub estimate: f64,      // descriptive mean of D + G, never a certificate\n+    pub radius: f64,        // max(estimate - candidate, 0) rounded up\n+    pub states: usize,      // distinct nonterminal boards\n+    pub head: usize,        // high-mass boards priced deterministically\n+    pub samples: usize,     // actual random draws, all distinct\n+    pub terminal_win: f64,\n+    pub covered_mass: f64,  // terminals + cheap/reused + head + sampled, raw p\n+    pub sampled_mass: f64,  // raw p of random draws only\n+    pub residual_mass: f64, // C at the start of sampling, not a raw probability\n+    pub cutoff: bool,\n+    pub audit: Vec<u8>,\n+    pub population: Vec<(usize, u64)>, // ordered (index, tickets) before sampling\n+    pub draws: Vec<ChanceDraw>,\n+}\n+\n+#[derive(Debug)]\n+pub struct ChanceDraw {\n+    pub index: usize, // first-seen unique board index in evaluate order\n+    pub probability: f64,\n+    pub floor: f64,\n+    pub value: f64,\n+    pub before: f64,    // D\n+    pub remaining: f64, // C\n+    pub gain: f64,      // G\n+}\n+\n+struct Child {\n+    board: Board,\n+    index: usize,\n+    p: f64,\n+    floor: f64,\n+    tickets: u64,\n+}\n+\n+// Directed nonnegative operations. In particular a tiny addend cannot\n+// decrement a previously certified D. All ticket totals fit exactly in f64.\n+fn add(x: f64, y: f64) -> f64 {\n+    (x + y).next_down().max(x).max(y)\n+}\n+\n+fn mul(x: f64, y: f64) -> f64 {\n+    if x == 1. || y == 1. {\n+        x * y\n+    } else {\n+        (x * y).next_down().max(0.)\n+    }\n+}\n+\n+fn mass(tickets: u64) -> f64 {\n+    tickets as f64 / UNIT as f64\n+}\n+\n+fn score(x: f64) -> io::Result<f64> {\n+    if (0.0..=1.0).contains(&x) {\n+        Ok(x)\n+    } else {\n+        Err(io::Error::new(\n+            io::ErrorKind::InvalidData,\n+            \"invalid chance proof score\",\n+        ))\n+    }\n+}\n+\n+// Rejection sampling avoids modulo bias. Only consumed bytes enter the audit.\n+fn ticket(rng: &mut impl Read, total: u64, audit: &mut Vec<u8>) -> io::Result<u64> {\n+    let reject = total.wrapping_neg() % total;\n+    loop {\n+        let mut bytes = [0; 8];\n+        rng.read_exact(&mut bytes)?;\n+        audit.extend_from_slice(&bytes);\n+        let word = u64::from_le_bytes(bytes);\n+        if word >= reject {\n+            return Ok(word % total);\n+        }\n+    }\n+}\n+\n+// Binary tree of exact ticket totals. Removing a board costs O(log states).\n+struct Pool(Vec<u64>);\n+\n+impl Pool {\n+    fn new(population: &[(usize, u64)]) -> Self {\n+        let n = population.len().next_power_of_two();\n+        let mut sums = vec![0; n * 2];\n+        for (dst, &(_, weight)) in sums[n..].iter_mut().zip(population) {\n+            *dst = weight;\n+        }\n+        for i in (1..n).rev() {\n+            sums[i] = sums[2 * i] + sums[2 * i + 1];\n+        }\n+        Self(sums)\n+    }\n+\n+    fn pop(&mut self, mut rank: u64) -> usize {\n+        let n = self.0.len() / 2;\n+        let mut i = 1;\n+        while i < n {\n+            i *= 2;\n+            if rank >= self.0[i] {\n+                rank -= self.0[i];\n+                i += 1;\n+            }\n+        }\n+        let leaf = i;\n+        let weight = self.0[leaf];\n+        while i > 0 {\n+            self.0[i] -= weight;\n+            i /= 2;\n+        }\n+        leaf - n\n+    }\n+}\n+\n+fn crosses(draws: &[ChanceDraw], q: f64) -> bool {\n+    // Fixed mixture, one joint test. Powers of two make a*C exact.\n+    const OFFSETS: [f64; 8] = [0., 1. / 1024., 1. / 64., 1. / 16., 0.25, 1., 4., 16.];\n+    const THRESHOLD: f64 = (1u64 << 60) as f64 * OFFSETS.len() as f64;\n+    let mut wealth = [1.; OFFSETS.len()];\n+    for draw in draws {\n+        let gap = (q - draw.before).next_up();\n+        let mut total = 0.;\n+        for (w, a) in wealth.iter_mut().zip(OFFSETS) {\n+            let offset = a * draw.remaining;\n+            let ratio = (add(draw.gain, offset) / (gap + offset).next_up()).next_down();\n+            *w = mul(*w, ratio.max(0.));\n+            total = add(total, *w);\n+        }\n+        if total >= THRESHOLD {\n+            return true;\n+        }\n+    }\n+    false\n+}\n+\n+impl ChanceTrial {\n+    fn finish(mut self) -> Self {\n+        self.samples = self.draws.len();\n+        self.candidate = self.deterministic;\n+        if self.samples == 0 {\n+            self.baseline = self.deterministic;\n+            self.estimate = self.deterministic;\n+            return self;\n+        }\n+        // Small trials often add nothing beyond the matched control. Probe\n+        // one score tick above it first. Only adopt tested, rejected q's.\n+        let probe = self.deterministic + 1. / (1u64 << 32) as f64;\n+        if probe < 1. && crosses(&self.draws, probe) {\n+            self.candidate = probe;\n+            let mut hi = 1.;\n+            for _ in 0..32 {\n+                let mid = self.candidate + (hi - self.candidate) * 0.5;\n+                if mid <= self.candidate || mid >= hi {\n+                    break;\n+                }\n+                if crosses(&self.draws, mid) {\n+                    self.candidate = mid;\n+                } else {\n+                    hi = mid;\n+                }\n+            }\n+        }\n+        self.estimate =\n+            self.draws.iter().map(|d| d.before + d.gain).sum::<f64>() / self.samples as f64;\n+        if self.estimate > self.candidate {\n+            self.radius = (self.estimate - self.candidate).next_up();\n+        }\n+        self\n+    }\n+}\n+\n+impl Solver<'_> {\n+    // samples caps distinct expensive evaluations (head + draws). Use the\n+    // given reach directly for each, so rare draws survive local cutoffs.\n+    // Terminal, cache/finish probes and cheap 1v1s do not consume this cap.\n+    pub fn chance_trial(\n+        &mut self,\n+        own: usize,\n+        reply: usize,\n+        samples: usize,\n+        reach: f64,\n+    ) -> io::Result<ChanceTrial> {\n+        let g = self.g;\n+        let s = self.side;\n+        if s > 1\n+            || g.turns.is_empty()\n+            || self.depth > g.turns.len()\n+            || own >= g.legal[s].len()\n+            || reply >= g.legal[s ^ 1].len()\n+            || !reach.is_finite()\n+            || reach < 0.\n+            || g.root.hp.iter().any(|h| h.lo != h.hi)\n+        {\n+            return Err(io::Error::new(\n+                io::ErrorKind::InvalidInput,\n+                \"invalid chance trial root\",\n+            ));\n+        }\n+        let mut out = self.run_chance_trial(own, reply, samples, reach)?;\n+        out.cutoff |= self.chance_cutoff();\n+        Ok(out)\n+    }\n+\n+    fn chance_cutoff(&self) -> bool {\n+        self.ended || std::time::Instant::now() >= self.deadline\n+    }\n+\n+    fn run_chance_trial(\n+        &mut self,\n+        own: usize,\n+        reply: usize,\n+        samples: usize,\n+        reach: f64,\n+    ) -> io::Result<ChanceTrial> {\n+        let mut out = ChanceTrial::default();\n+        if self.chance_cutoff() {\n+            out.cutoff = true;\n+            return Ok(out.finish());\n+        }\n+        let g = self.g;\n+        let s = self.side;\n+        let mut pair = [g.legal[s][own], g.legal[s ^ 1][reply]];\n+        if s == 1 {\n+            pair.swap(0, 1);\n+        }\n+        let mut ids = FxHashMap::<Board, usize>::default();\n+        let mut children = Vec::<Child>::new();\n+        let mut valid = true;\n+        out.terminal_win = score(g.evaluate(s, g.root, 0, pair, 0, |board, p| {\n+            if !(p > 0. && p <= 1.) || board.hp.iter().any(|h| h.lo != h.hi) {\n+                valid = false;\n+                return 0.;\n+            }\n+            let i = *ids.entry(board).or_insert_with(|| {\n+                let index = children.len();\n+                children.push(Child {\n+                    board,\n+                    index,\n+                    p: 0.,\n+                    floor: 0.,\n+                    tickets: 0,\n+                });\n+                index\n+            });\n+            children[i].p = add(children[i].p, p);\n+            0.\n+        }))?;\n+        if !valid {\n+            return Err(io::Error::new(\n+                io::ErrorKind::InvalidData,\n+                \"ambiguous chance atom\",\n+            ));\n+        }\n+        drop(ids);\n+        out.states = children.len();\n+        out.deterministic = out.terminal_win;\n+        out.covered_mass = out.terminal_win;\n+        let mut total = 0u64;\n+        for c in &mut children {\n+            if self.chance_cutoff() {\n+                out.cutoff = true;\n+                return Ok(out.finish());\n+            }\n+            let p = score(c.p)?;\n+            let mask = c.board.mask();\n+            let duo = mask.count_ones() == 3 && mask & (3 << (2 * s)) == 3 << (2 * s);\n+            let old = self.memo.get(&(c.board, 1)).copied();\n+            c.floor = score(self.value(c.board, 1, 0.))?;\n+            out.deterministic = add(out.deterministic, mul(p, c.floor));\n+            let fixed = match old {\n+                Some((v, r)) => v >= 0.9999 || self.reusable(r, reach),\n+                None => duo && c.floor >= 0.95,\n+            };\n+            if mask.count_ones() == 2 || fixed || c.floor == 1. {\n+                out.covered_mass = add(out.covered_mass, p);\n+                continue;\n+            }\n+            let capacity = if c.floor == 0. {\n+                p\n+            } else {\n+                mul(p, (1. - c.floor).next_down())\n+            };\n+            c.tickets = (capacity * UNIT as f64) as u64;\n+            total += c.tickets;\n+            if total > UNIT {\n+                return Err(io::Error::new(\n+                    io::ErrorKind::InvalidData,\n+                    \"excess chance mass\",\n+                ));\n+            }\n+        }\n+        // Below one ticket keep the integrated floor and leave the gain zero.\n+        children.retain(|c| c.tickets > 0);\n+        children.sort_unstable_by_key(|c| (std::cmp::Reverse(c.tickets), c.index));\n+        let mut left = if reach == 0. {\n+            0\n+        } else {\n+            samples.min(children.len())\n+        };\n+        // Price certainty units first. If the whole population fits, this\n+        // becomes a deterministic census and never opens the random device.\n+        while left > 0 && !self.chance_cutoff() {\n+            let c = &children[out.head];\n+            if u128::from(c.tickets) * (left as u128) < u128::from(total) {\n+                break;\n+            }\n+            let v = score(self.value(c.board, 1, reach))?;\n+            let delta = (v - c.floor).next_down().max(0.);\n+            out.deterministic = add(out.deterministic, mul(c.p, delta));\n+            out.covered_mass = add(out.covered_mass, c.p);\n+            total -= c.tickets;\n+            out.head += 1;\n+            left -= 1;\n+        }\n+        out.baseline = out.deterministic;\n+        out.residual_mass = mass(total);\n+        if left > 0 && !self.chance_cutoff() {\n+            let tail = &children[out.head..];\n+            out.population = tail.iter().map(|c| (c.index, c.tickets)).collect();\n+            let mut pool = Pool::new(&out.population);\n+            let mut rng = BufReader::with_capacity(8 * left.min(512), File::open(\"/dev/urandom\")?);\n+            while left > 0 && !self.chance_cutoff() {\n+                let rank = ticket(&mut rng, total, &mut out.audit)?;\n+                let c = &tail[pool.pop(rank)];\n+                let v = score(self.value(c.board, 1, reach))?.max(c.floor);\n+                let delta = (v - c.floor).next_down().max(0.);\n+                let x = (delta / (1. - c.floor).next_up()).next_down().max(0.);\n+                out.draws.push(ChanceDraw {\n+                    index: c.index,\n+                    probability: c.p,\n+                    floor: c.floor,\n+                    value: v,\n+                    before: out.deterministic,\n+                    remaining: mass(total),\n+                    gain: mul(mass(total), x),\n+                });\n+                out.deterministic = add(out.deterministic, mul(c.p, delta));\n+                out.covered_mass = add(out.covered_mass, c.p);\n+                out.sampled_mass = add(out.sampled_mass, c.p);\n+                total -= c.tickets;\n+                left -= 1;\n+            }\n+        }\n+        Ok(out.finish())\n+    }\n+}\n+\n+const PER_RUN: usize = 2048;\n+use std::sync::{\n+    atomic::{AtomicUsize, Ordering},\n+    Mutex,\n+};\n+static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);\n+static LEASE: std::sync::Once = std::sync::Once::new();\n+\n+fn reserve() {\n+    let dir = std::path::PathBuf::from(std::env::var_os(\"LEDGER\").expect(\"missing LEDGER\"));\n+    for slot in 0..256 {\n+        let path = dir.join(format!(\"run-{slot}\"));\n+        match File::create_new(path) {\n+            Ok(file) => {\n+                file.sync_all().unwrap();\n+                eprintln!(\"reserved {slot}\");\n+                return;\n+            }\n+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,\n+            Err(e) => panic!(\"{e}\"),\n+        }\n+    }\n+    panic!(\"confidence budget exhausted\");\n+}\n+\n+pub(super) struct Probe {\n+    min: usize,\n+    sample: usize,\n+    trials: Mutex<Vec<(usize, usize, ChanceTrial)>>,\n+}\n+impl Probe {\n+    pub(super) fn new() -> Self {\n+        let env = |name, default: usize| {\n+            std::env::var(name)\n+                .ok()\n+                .and_then(|s| s.parse::<usize>().ok())\n+                .unwrap_or(default)\n+        };\n+        let min = env(\"TRIAL\", 99);\n+        if min <= 5 {\n+            LEASE.call_once(reserve);\n+        }\n+        Self {\n+            min,\n+            sample: env(\"DRAWS\", 256),\n+            trials: Default::default(),\n+        }\n+    }\n+    pub(super) fn enabled(&self, level: usize) -> bool {\n+        level >= self.min && ATTEMPTS.fetch_add(1, Ordering::Relaxed) < PER_RUN\n+    }\n+    pub(super) fn report(&self, side: usize, rows: &[usize], scores: &mut [Vec<f64>]) {\n+        if self.min > 5 || scores.is_empty() {\n+            return;\n+        }\n+        let n = scores[0].len();\n+        let mut control = scores.concat();\n+        let mut candidate = control.clone();\n+        let mut lp = crate::solver::matrix::MatrixScratch::default();\n+        let t = self.trials.lock().unwrap();\n+        let mut random = 0;\n+        let mut samples = 0;\n+        let mut gain = 0.;\n+        let mut paid = 0;\n+        for (i, j, y) in t.iter() {\n+            random += usize::from(y.samples > 0);\n+            samples += y.samples;\n+            paid += y.samples + y.head;\n+            if let Some(k) = rows.iter().position(|r| r == i) {\n+                let z = k * n + j;\n+                control[z] = control[z].max(y.deterministic);\n+                candidate[z] = candidate[z].max(y.candidate);\n+                scores[k][*j] = candidate[z];\n+                gain = f64::max(gain, candidate[z] - control[z]);\n+            }\n+        }\n+        let det = super::super::guarantee(&control, n, &mut lp);\n+        let conf = super::super::guarantee(&candidate, n, &mut lp);\n+        let improved = t\n+            .iter()\n+            .filter(|(_, _, y)| y.candidate > y.deterministic)\n+            .count();\n+        let zero = t\n+            .iter()\n+            .flat_map(|(_, _, y)| &y.draws)\n+            .filter(|d| d.gain == 0.)\n+            .count();\n+        let atoms: usize = t.iter().map(|(_, _, y)| y.states).sum();\n+        eprintln!(\"extra {side} {atoms} {zero} {improved}\");\n+        eprintln!(\n+            \"probe {side} {} {paid} {random} {samples} {gain:.12} {det:.12} {conf:.12}\",\n+            t.len()\n+        );\n+        if let Ok(out) = std::env::var(\"AUDIT\") {\n+            std::fs::write(format!(\"{out}.{side}.log\"), format!(\"{t:?}\\n\")).unwrap();\n+        }\n+    }\n+}\n+impl Solver<'_> {\n+    pub(super) fn trial_cell(&mut self, row: usize, col: usize, k: usize) -> f64 {\n+        let effort = if self.broad {\n+            0.25 * 4f64.powi(k as i32 - 2)\n+        } else {\n+            0.5 * 2f64.powi(k as i32 - 2)\n+        };\n+        self.reply_group = if !self.broad || k >= 3 { 3 } else { u16::MAX };\n+        let y = self\n+            .chance_trial(\n+                row,\n+                col,\n+                self.probe.sample,\n+                f64::max(1. / 64., effort * (1. / 16.)),\n+            )\n+            .unwrap();\n+        let control = y.deterministic;\n+        self.probe.trials.lock().unwrap().push((row, col, y));\n+        control\n+    }\n+}\n",
+  "auditScript": "import re,json,struct,sys,pathlib\nfrom decimal import Decimal as D, getcontext\ngetcontext().prec=80\ndef parse(text):\n t=re.sub(r'Chance(?:Trial|Draw) \\{ ',r'{',text.replace('(', '[').replace(')',']'))\n t=re.sub(r'(\\w+): ',r'\"\\1\": ',t)\n return json.loads(t)\ndef check(a):\n off=[D(1)/s for s in [1024,64,16,4,1]]+[D(0),D(4),D(16)]\n wealth=[D(1)]*8\n crossed=False\n q=D(a['candidate'])\n ctrl=D(a['deterministic'])\n if not a['draws']:\n  assert q==ctrl and a['samples']==0\n  return\n words=iter(n[0]for n in struct.iter_unpack('<Q',bytes(a['audit'])))\n pop=dict(a['population'])\n assert len(pop)==len(a['population'])\n score=D(a[\"baseline\"])\n S=2**52\n for d in a['draws']:\n  total=sum(pop.values())\n  rejection=2**64%total\n  while (word:=next(words))<rejection:pass\n  rank=word%total\n  for i,t in pop.items():\n   if rank<t:break\n   rank-=t\n  assert i==d['index']\n  cap=D(pop.pop(i))/S\n  c=D(d['remaining'])\n  assert c==D(total)/S\n  p,b,v=map(lambda k:D(d[k]),('probability','floor','value'))\n  assert D(d['before'])<=score and cap<=p*(1-b) and 0<=b<=v<=1\n  gain=D(d['gain'])\n  assert gain<=c*(v-b)/(1-b)\n  score+=p*(v-b)\n  if q>ctrl:\n   for idx,s in enumerate(off):wealth[idx]*=(gain+s*c)/(q-D(d['before'])+s*c)\n   crossed|=sum(wealth)>=8*2**60\n assert next(words,None)==None and ctrl<=score and (crossed or q==ctrl)\nfor name in sys.argv[1:]:\n for f in sorted(pathlib.Path(name).glob('*audit*.log')):\n  entries=parse(f.read_text())\n  for i,j,a in entries:check(a)\n  print(f,len(entries),sum(a['samples'] for i,j,a in entries),sum(a['candidate']>a['deterministic'] for i,j,a in entries))\n\n"
+}

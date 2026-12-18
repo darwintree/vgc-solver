@@ -2,13 +2,18 @@
 //! Only the proposing side is restricted (L8). The opponent has every legal
 //! command, including empty and allied targets. All cutoffs give the proposer 0.
 mod admission;
+mod direct;
 mod general;
 mod independent;
 mod kernel;
 use kernel::Kernel;
 mod policy;
+mod restriction;
 mod turn_cache;
+mod witness;
 use turn_cache::TurnCache;
+use witness::guarantee;
+pub use witness::{upper_and_width, verify_pair, Witness, WEIGHT_SCALE};
 
 use crate::{
     context::StaticContext,
@@ -71,6 +76,17 @@ pub struct Certificate {
 
 #[derive(Default)]
 pub struct Stats {
+    pub direct: bool,
+    pub horizon: u8,
+    pub rollouts: usize,
+    pub policy_samples: usize,
+    pub duels: usize,
+    pub refinements: usize,
+    pub shared_prices: bool,
+    pub sensitivity_calls: usize,
+    pub sensitivity_time: Duration,
+    pub finishing_calls: usize,
+    pub finishing_time: Duration,
     pub adaptive: bool,
     pub factored: bool,
     pub compact: bool,
@@ -250,51 +266,6 @@ struct Search<'a> {
     stats: Stats,
     started: Instant,
     budget: Duration,
-}
-
-/// Quantize the proposed mixture to exact dyadic weights. Downward rounding
-/// each entry, then taking the worst response, protects against LP error.
-fn guarantee(m: &[f64], n: usize, lp: &mut MatrixScratch) -> f64 {
-    const SCALE: u64 = 1 << 32;
-    let (best, floor) = m
-        .chunks_exact(n)
-        .enumerate()
-        .map(|(i, r)| (i, r.iter().copied().fold(1., f64::min)))
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap();
-    let rows = m.len() / n;
-    // If a column caps every row at the pure floor, the saddle is exact.
-    if rows == 1
-        || floor == 1.
-        || (0..n).any(|j| m[best * n + j] == floor && (0..rows).all(|i| m[i * n + j] <= floor))
-    {
-        return floor;
-    }
-    let Ok(sol) = solve_zero_sum_matrix(m, rows, n, lp) else {
-        return floor;
-    };
-    let mut left = SCALE;
-    let mut weights = sol
-        .p1
-        .iter()
-        .map(|&p| {
-            let w = ((p * SCALE as f64) as u64).min(left);
-            left -= w;
-            w
-        })
-        .collect::<Vec<_>>();
-    weights[best] += left;
-    let worst = (0..n)
-        .map(|j| {
-            weights
-                .iter()
-                .enumerate()
-                .map(|(i, &w)| w as u128 * (m[i * n + j] * SCALE as f64) as u128)
-                .sum::<u128>()
-        })
-        .min()
-        .unwrap();
-    floor.max((worst / SCALE as u128) as f64 / SCALE as f64)
 }
 
 impl Search<'_> {
@@ -693,9 +664,83 @@ pub fn certify_with_options(
     budget: Duration,
     compact: bool,
 ) -> Result<Certificate, &'static str> {
+    let schedule = if compact {
+        Schedule::Adaptive
+    } else {
+        Schedule::Full
+    };
+    certify_with_schedule(ctx, s, side, depth, budget, schedule)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Schedule {
+    Full,
+    Adaptive,
+    Sensitivity,
+    Direct {
+        rollouts: u32,
+        seed: u32,
+        parallel: bool,
+    },
+}
+
+pub fn certify_with_schedule(
+    ctx: &StaticContext,
+    s: &State,
+    side: usize,
+    depth: u8,
+    budget: Duration,
+    schedule: Schedule,
+) -> Result<Certificate, &'static str> {
+    certify_side(ctx, s, side, depth, budget, schedule, Instant::now(), None)
+}
+
+/// Run the two proofs against identical input. Once a directional search
+/// has priced the root it can tell the opposite side which plausible
+/// deviations to investigate. Each side still proves its own floor.
+pub fn certify_both(
+    ctx: &StaticContext,
+    s: &State,
+    depth: u8,
+    budget: Duration,
+    schedule: Schedule,
+) -> Result<[Certificate; 2], &'static str> {
+    certify_both_until(ctx, s, depth, budget, schedule, None)
+}
+
+/// Only the paired direct proof has a live, shared target. An unsupported
+/// battle follows the usual conservative fallback and uses its time budget.
+pub fn certify_both_until(
+    ctx: &StaticContext,
+    s: &State,
+    depth: u8,
+    budget: Duration,
+    schedule: Schedule,
+    target_pp: Option<u8>,
+) -> Result<[Certificate; 2], &'static str> {
+    if target_pp
+        .is_some_and(|pp| !(1..=100).contains(&pp) || !matches!(schedule, Schedule::Direct { .. }))
+    {
+        return Err("a target requires a paired direct proof and 1..100 percentage points");
+    }
     let started = Instant::now();
-    if side > 1
-        || depth == 0
+    let target = target_pp.map(|pp| std::sync::Arc::new(direct::Target::new(pp)));
+    let [a, b] = direct::Exchange::pair(target.clone());
+    std::thread::scope(|scope| {
+        let first =
+            scope.spawn(move || certify_side(ctx, s, 0, depth, budget, schedule, started, Some(a)));
+        let second = certify_side(ctx, s, 1, depth, budget, schedule, started, Some(b));
+        let mut certs = [first.join().expect("first proof worker failed")?, second?];
+        if let Some(t) = target {
+            t.finish(&mut certs);
+        }
+        Ok(certs)
+    })
+}
+
+/// Validate the fixed-slot root before indexing either side's active team.
+pub fn validate_root(ctx: &StaticContext, s: &State, depth: u8) -> Result<(), &'static str> {
+    if depth == 0
         || depth > 32
         || ctx.active_count != 2
         || !check_admission(ctx).supported
@@ -721,6 +766,36 @@ pub fn certify_with_options(
             "requires an admitted two-on-two turn, active pairs in team order, and depth 1..32",
         );
     }
+    restriction::check(ctx, s)
+}
+
+fn certify_side(
+    ctx: &StaticContext,
+    s: &State,
+    side: usize,
+    depth: u8,
+    budget: Duration,
+    schedule: Schedule,
+    started: Instant,
+    exchange: Option<direct::Exchange>,
+) -> Result<Certificate, &'static str> {
+    let compact = schedule != Schedule::Full;
+    validate_root(ctx, s, depth)?;
+    if side > 1 {
+        return Err("expected a side index in 0..2");
+    }
+    if let Schedule::Direct {
+        rollouts,
+        seed,
+        parallel,
+    } = schedule
+    {
+        if let Some(result) = direct::run_with_workers(
+            ctx, s, side, depth, budget, started, rollouts, seed, parallel, exchange,
+        ) {
+            return Ok(result);
+        }
+    }
     let initial = read_pp(s);
     let fit = initial
         .iter()
@@ -741,7 +816,9 @@ pub fn certify_with_options(
         && depth > 2
         && (0..2).any(|player| legal_side_actions(ctx, s, player).len() > 8)
     {
-        return Ok(general::run(ctx, s, side, depth, budget, started, factored));
+        return Ok(general::run(
+            ctx, s, side, depth, budget, started, factored, schedule,
+        ));
     }
     let analyzer = MonotoneAnalyzer::new(ctx);
     let kernel = policy

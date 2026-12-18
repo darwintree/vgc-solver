@@ -358,6 +358,9 @@ fn admission_and_set_invariants_fail_closed() {
     bad.sides[0].team[1].moves[0].special_kind = MoveSpecialKind::Brine;
     assert!(HpSetBox::new(&bad, b.base.clone()).is_err());
     let mut bad = ctx.clone();
+    bad.sides[0].team[1].moves[0].id_hash = crate::context::id_hash::DIRE_CLAW;
+    assert!(HpSetBox::new(&bad, b.base.clone()).is_err());
+    let mut bad = ctx.clone();
     bad.sides[0].team[1].item_spec.archetype = ItemArchetype::FocusSash;
     assert!(HpSetBox::new(&bad, b.base.clone()).is_err());
     let mut bad = ctx.clone();

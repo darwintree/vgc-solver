@@ -1231,7 +1231,7 @@ pub fn compute_damage_rolls(
         if atk_ab.has_flag(ability_flag::TOUGH_CLAWS) && makes_contact {
             base_power = poke_round(ctx.trunc_bits, base_power, 5325.0, 4096.0);
         }
-        if atk_ab.has_flag(ability_flag::SHEER_FORCE) && !mv.secondaries.is_empty() {
+        if atk_ab.has_flag(ability_flag::SHEER_FORCE) && mv.has_secondary_effect() {
             base_power = poke_round(ctx.trunc_bits, base_power, 5325.0, 4096.0);
         }
         if atk_ab.has_flag(ability_flag::SHARPNESS) && (mv.flags & move_flag::SLICING) != 0 {
@@ -1362,7 +1362,10 @@ pub fn compute_damage_rolls(
     if def_ab_active && def_ab.has_flag(ability_flag::UNAWARE) {
         atk_boost = 0;
     }
-    if atk_ab_active && atk_ab.has_flag(ability_flag::UNAWARE) {
+    if def_boost != 0
+        && (mv.ignores_defense_and_evasion_stages()
+            || (atk_ab_active && atk_ab.has_flag(ability_flag::UNAWARE)))
+    {
         def_boost = 0;
     }
     if opts.is_crit {

@@ -52,6 +52,15 @@ impl Proof<'_> {
                     score = add(score, p)
                 }
             } else if pass.horizon > 1
+                && (pass.mode == Mode::General || {
+                    let team = &o.state.sides[1 - self.side];
+                    team.pokemon.iter().any(|p| p.fainted)
+                        && (pass.mode == Mode::Capture
+                            || team
+                                .pokemon
+                                .iter()
+                                .any(|p| !p.fainted && p.protect_streak > 0))
+                })
                 && p >= pass.cutoff * 0.0001
                 && children.len() < MAX_CHILDREN
                 && matches!(o.state.phase, BattlePhase::Turn)

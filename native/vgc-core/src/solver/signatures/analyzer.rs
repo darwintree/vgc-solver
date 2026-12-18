@@ -152,7 +152,9 @@ impl MonotoneAnalyzer {
                     {
                         st.can_deal_fairy_damage = true;
                     }
-                    if m.opt_hp_monotone == 3 {
+                    // ABI 2 represents Dire Claw as Standard. Survival can
+                    // feed its implicit status back to the attacker.
+                    if m.opt_hp_monotone == 3 || m.id_hash == crate::context::id_hash::DIRE_CLAW {
                         any_axis_allowed = false;
                     }
                     if m.opt_hp_monotone == 1 {

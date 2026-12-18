@@ -1,6 +1,6 @@
 import {compileAbilitySpec} from './effects/abilities';
 import {isChoiceItemArchetype} from './effects/items';
-import {compileMoveSpec} from './effects/moves';
+import {compileMoveSpec, hasSecondaryEffect, ignoresDefenseAndEvasionStages} from './effects/moves';
 import {
   DamageBatchCache,
   applyBoostToStat,
@@ -1919,7 +1919,9 @@ function accuracyProbability(
     acc = pokeRound(ctx, acc, 3686, 4096);
   }
 
-  const stage = clampInt(atkPoke.boosts[5] - defPoke.boosts[6], -6, 6);
+  let stage = atkPoke.boosts[5];
+  if (defPoke.boosts[6] !== 0 && !ignoresDefenseAndEvasionStages(move)) stage -= defPoke.boosts[6];
+  stage = clampInt(stage, -6, 6);
   if (stage > 0) acc = Math.floor(acc * (stage + 3) / 3);
   else if (stage < 0) acc = Math.floor(acc * 3 / (3 - stage));
   if (acc >= 100) return 1;
@@ -2205,13 +2207,17 @@ function executeSingleHitOnTarget(
     const moldBreaker = atk.abilityActive && !atk.gastroAcid && !!atkAb.moldBreaker;
     const hitSub = def.substituteHp > 0 && !move.bypassSub &&
       !(atk.abilityActive && !atk.gastroAcid && (atkAb.infiltrator || (ctx.ruleset.stalwartBypassesSub && atkAb.stalwart)));
+    const activeAbility = atk.abilityActive && !atk.gastroAcid;
+    const rollSecondaries = (isFinalHit || hitOpts.runSecondariesOnEveryHit) &&
+      ((hasSecondaryEffect(move) && !(activeAbility && atkAb.sheerForce)) ||
+        (activeAbility && (atkAb.stench || (atkAb.poisonTouch && move.contact))));
 
     if (!hitSub && !moldBreaker && def.abilityActive && !def.gastroAcid && defAb.disguise && !def.disguiseBusted) {
       anyHitLanded = true;
       def.disguiseBusted = true;
       const chip = Math.max(1, Math.trunc(defStatic.maxhp / 8));
       const chipped = applyFixedDamageWithThresholds(ctx, ab, targetSide, targetIdx, chip, true, policy, stats);
-      if ((isFinalHit || hitOpts.runSecondariesOnEveryHit) && (move.secondaries.length > 0 || move.specialKind === 'tri-attack') && !(atk.abilityActive && !atk.gastroAcid && atkAb.sheerForce)) {
+      if (rollSecondaries) {
         for (const c of chipped) {
           afterDisguise.push(...applySecondaries(ctx, c, atkSide, atkIdx, targetSide, targetIdx, move, policy, stats));
         }
@@ -2226,7 +2232,7 @@ function executeSingleHitOnTarget(
         effCat === 'Physical' && activeSpeciesId(defStatic, def) === 'eiscue' && defStatic.altFormes['eiscuenoice']) {
       anyHitLanded = true;
       def.formeId = 'eiscuenoice';
-      if ((isFinalHit || hitOpts.runSecondariesOnEveryHit) && (move.secondaries.length > 0 || move.specialKind === 'tri-attack') && !(atk.abilityActive && !atk.gastroAcid && atkAb.sheerForce)) {
+      if (rollSecondaries) {
         afterDisguise.push(...applySecondaries(ctx, ab, atkSide, atkIdx, targetSide, targetIdx, move, policy, stats));
       } else {
         afterDisguise.push(ab);
@@ -3216,7 +3222,7 @@ function executeSingleHitOnTarget(
           surv = afterSitrus;
 
           // Secondary effects + Tri Attack + Poison Touch + Stench (suppressed by Sheer Force or defender Shield Dust)
-          const sheerForce = atk.abilityActive && !atk.gastroAcid && !!atkAb.sheerForce && (move.secondaries.length > 0 || move.specialKind === 'tri-attack');
+          const sheerForce = atk.abilityActive && !atk.gastroAcid && !!atkAb.sheerForce && hasSecondaryEffect(move);
           const shieldDust = def.abilityActive && !def.gastroAcid && !moldBreaker && !!defAb.shieldDust;
           if ((isFinalHit || hitOpts.runSecondariesOnEveryHit) && !sheerForce && !shieldDust) {
             const afterSec: ActiveBranch[] = [];
@@ -3506,25 +3512,28 @@ function applySecondaries(
 
   let branches: ActiveBranch[] = [ab];
 
-  // Tri Attack special secondary: 20% (40% Serene Grace) split equally into 1/3 brn, 1/3 par, 1/3 frz
-  if (move.specialKind === 'tri-attack') {
-    const nextTri: ActiveBranch[] = [];
-    const totalP = sereneGrace ? 0.4 : 0.2;
+  // One trigger and one status draw. An immune result is not rerolled.
+  if (move.specialKind === 'tri-attack' || move.id === 'direclaw') {
+    const nextStatus: ActiveBranch[] = [];
+    const dire = move.id === 'direclaw';
+    const statuses: StatusId[] = dire ? ['psn', 'par', 'slp'] : ['brn', 'par', 'frz'];
+    const chance = dire ? (ctx.ruleset.id === 'champions' ? 0.3 : 0.5) : 0.2;
+    const each = (sereneGrace ? 2 * chance : chance) / 3;
     for (const b of branches) {
       const def = b.state.sides[targetSide].pokemon[targetIdx];
       if (def.fainted || def.status !== '') {
-        nextTri.push(b);
+        nextStatus.push(b);
         continue;
       }
-      const pBrn = canApplyStatus(ctx, b.state, targetSide, targetIdx, 'brn', moldBreaker) ? totalP / 3 : 0;
-      const pPar = canApplyStatus(ctx, b.state, targetSide, targetIdx, 'par', moldBreaker) ? totalP / 3 : 0;
-      const pFrz = canApplyStatus(ctx, b.state, targetSide, targetIdx, 'frz', moldBreaker) ? totalP / 3 : 0;
-      const pNone = Math.max(0, 1 - pBrn - pPar - pFrz);
       const opts: {item: StatusId; prob: number}[] = [];
-      if (pNone > EPS) opts.push({item: '', prob: pNone});
-      if (pBrn > EPS) opts.push({item: 'brn', prob: pBrn});
-      if (pPar > EPS) opts.push({item: 'par', prob: pPar});
-      if (pFrz > EPS) opts.push({item: 'frz', prob: pFrz});
+      let none = 1;
+      for (const status of statuses) {
+        if (canApplyStatus(ctx, b.state, targetSide, targetIdx, status, moldBreaker, corrosion, atkSide !== targetSide)) {
+          opts.push({item: status, prob: each});
+          none -= each;
+        }
+      }
+      if (none > EPS) opts.unshift({item: '', prob: none});
       const choices = pickChoices(opts, policy, stats);
       for (const c of choices) {
         const st = choices.length === 1 ? b.state : cloneState(b.state);
@@ -3534,13 +3543,13 @@ function applySecondaries(
           remainingActions: b.remainingActions.map(a => ({...a, action: {...a.action}})),
         };
         if (c.item) {
-          nextTri.push(...inflictStatusWithBranching(ctx, br, targetSide, targetIdx, c.item, policy, stats, moldBreaker, atkSide, atkIdx));
+          nextStatus.push(...inflictStatusWithBranching(ctx, br, targetSide, targetIdx, c.item, policy, stats, moldBreaker, atkSide, atkIdx, corrosion));
         } else {
-          nextTri.push(br);
+          nextStatus.push(br);
         }
       }
     }
-    branches = nextTri;
+    branches = nextStatus;
   }
 
   // Standard move secondaries + Poison Touch (30% psn on contact) + Stench (10% flinch if no flinch secondary)
@@ -5984,7 +5993,7 @@ function executeMoveAction(
     }
 
     // Post-move effects (Crash Recoil, Steel Beam, Burn Up, Double Shock, Glaive Rush, Rapid Spin, self boosts, Life Orb, Struggle, self-KO, recharge, pivot switch)
-    const sheerForce = p.abilityActive && !!atkAb.sheerForce && (move.secondaries.length > 0 || move.specialKind === 'tri-attack');
+    const sheerForce = p.abilityActive && !!atkAb.sheerForce && hasSecondaryEffect(move);
     for (const mb of struggleResults ?? moveBranches) {
       let postBranches: ActiveBranch[] = [mb.ab];
       if (isSpread && (ctx.featureMask & FeatureBit.UNNERVE_BERRIES)) {

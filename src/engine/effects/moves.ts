@@ -17,6 +17,15 @@ import {
 const BOOST_KEYS: readonly BoostStat[] = ['atk', 'def', 'spa', 'spd', 'spe', 'acc', 'eva'];
 const SUPPORTED_STATUSES = new Set<string>(['par', 'brn', 'psn', 'tox', 'slp', 'frz']);
 
+export function ignoresDefenseAndEvasionStages(move: StaticMoveData): boolean {
+  return move.id === 'sacredsword' || move.id === 'darkestlariat' || move.id === 'chipaway';
+}
+
+/** Dex callbacks can choose a single status from a set of alternatives. */
+export function hasSecondaryEffect(move: StaticMoveData): boolean {
+  return move.secondaries.length > 0 || move.specialKind === 'tri-attack' || move.id === 'direclaw';
+}
+
 /**
  * Callback & special-rule moves explicitly implemented in the engine's modular move handlers.
  * All 328+ pure-data moves (no custom JS callbacks on Dex.moves) are admitted

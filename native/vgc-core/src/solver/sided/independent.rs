@@ -98,6 +98,7 @@ fn local_move(m: &MoveSpec, slowest: bool) -> bool {
     // therefore has a damaging command, so its pending bit suffices.
     let sucker = m.special_kind == Kind::SuckerPunch;
     if m.category == MoveCategory::Status
+        || m.id_hash == id_hash::DIRE_CLAW
         || m.base_power == 0
         || m.flags & !(TAGS | flag::SUCKER_PUNCH) != 0
         || (m.flags & flag::SUCKER_PUNCH != 0) != sucker

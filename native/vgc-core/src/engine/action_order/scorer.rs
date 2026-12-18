@@ -294,7 +294,7 @@ impl<'a> Scorer<'a> {
         {
             bp *= 1.3;
         }
-        if ab_active && atk_ab.has_flag(ability_flag::SHEER_FORCE) && !mv.secondaries.is_empty() {
+        if ab_active && atk_ab.has_flag(ability_flag::SHEER_FORCE) && mv.has_secondary_effect() {
             bp *= 1.3;
         }
 

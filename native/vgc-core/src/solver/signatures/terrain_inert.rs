@@ -213,7 +213,7 @@ pub(super) fn is_terrain_inert(ctx: &StaticContext, state: &PersistentState) -> 
                     if mv.status_inflict == StatusId::Slp
                         || sk == MoveSpecialKind::Yawn
                         || sk == MoveSpecialKind::Rest
-                        || mv.id_hash == fnv1a_id(b"direclaw")
+                        || mv.id_hash == crate::context::id_hash::DIRE_CLAW
                     {
                         return false;
                     }
@@ -234,7 +234,7 @@ pub(super) fn is_terrain_inert(ctx: &StaticContext, state: &PersistentState) -> 
                         || sk == MoveSpecialKind::TriAttack
                         || sk == MoveSpecialKind::Fling
                         || sk == MoveSpecialKind::ToxicSpikes
-                        || mv.id_hash == fnv1a_id(b"direclaw")
+                        || mv.id_hash == crate::context::id_hash::DIRE_CLAW
                     {
                         return false;
                     }

@@ -351,6 +351,21 @@ pub fn apply_contact_punish(
     out
 }
 
+// Ability rolls can also occur on a plain attack. They do not turn a
+// plain move into a Sheer Force move for damage or Life Orb.
+#[inline]
+fn can_roll_secondaries(
+    mv: &MoveSpec,
+    ability: &crate::context::AbilitySpec,
+    active: bool,
+) -> bool {
+    mv.has_secondary_effect()
+        || (active
+            && (ability.has_flag(ability_flag::STENCH)
+                || (ability.has_flag(ability_flag::POISON_TOUCH)
+                    && mv.flags & move_flag::CONTACT != 0)))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn apply_secondaries(
     ctx: &StaticContext,
@@ -375,9 +390,21 @@ pub fn apply_secondaries(
 
     let mut branches = vec![ab];
 
-    // Tri Attack (20% / 40% Serene Grace split equally into brn/par/frz)
-    if mv.special_kind == MoveSpecialKind::TriAttack {
-        let total_p = if serene { 0.4 } else { 0.2 };
+    // These callbacks pick one status after a single trigger. An immune
+    // result contributes to no effect, without rerolling the other statuses.
+    let lottery = if mv.id_hash == id_hash::DIRE_CLAW {
+        let chance = match ctx.ruleset.id {
+            crate::context::RulesetId::Champions => 0.3,
+            crate::context::RulesetId::Gen9 => 0.5,
+        };
+        Some((chance, [StatusId::Psn, StatusId::Par, StatusId::Slp]))
+    } else if mv.special_kind == MoveSpecialKind::TriAttack {
+        Some((0.2, [StatusId::Brn, StatusId::Par, StatusId::Frz]))
+    } else {
+        None
+    };
+    if let Some((chance, statuses)) = lottery {
+        let each = (if serene { 2. * chance } else { chance }) / 3.;
         let mut next = Vec::with_capacity(branches.len() * 4);
         for b in branches {
             let def = &b.state.sides[target_side].pokemon[target_idx];
@@ -385,15 +412,43 @@ pub fn apply_secondaries(
                 next.push(b);
                 continue;
             }
-            let p_brn = if can_apply_status_ext(ctx, &b.state, target_side, target_idx, StatusId::Brn, atk_side != target_side, mold_breaker, false, true) { total_p / 3.0 } else { 0.0 };
-            let p_par = if can_apply_status_ext(ctx, &b.state, target_side, target_idx, StatusId::Par, atk_side != target_side, mold_breaker, false, true) { total_p / 3.0 } else { 0.0 };
-            let p_frz = if can_apply_status_ext(ctx, &b.state, target_side, target_idx, StatusId::Frz, atk_side != target_side, mold_breaker, false, true) { total_p / 3.0 } else { 0.0 };
-            let p_none = (1.0_f64 - p_brn - p_par - p_frz).max(0.0);
-            if p_none > 0.0 { let mut c = b.clone(); c.scale_probability(p_none); next.push(c); }
-            for (st, pr) in [(StatusId::Brn, p_brn), (StatusId::Par, p_par), (StatusId::Frz, p_frz)] {
-                if pr > 0.0 {
-                    let mut c = b.clone(); c.scale_probability(pr);
-                    next.extend(inflict_status_ext(ctx, c, target_side, target_idx, st, mold_breaker, Some((atk_side, atk_idx)), true, false, scratch));
+            let possible = statuses.map(|status| {
+                can_apply_status_ext(
+                    ctx,
+                    &b.state,
+                    target_side,
+                    target_idx,
+                    status,
+                    atk_side != target_side,
+                    mold_breaker,
+                    corrosion,
+                    true,
+                )
+            });
+            let none = possible
+                .iter()
+                .fold(1.0_f64, |p, &ok| if ok { p - each } else { p });
+            if none > 0. {
+                let mut c = b.clone();
+                c.scale_probability(none);
+                next.push(c);
+            }
+            for (status, ok) in statuses.into_iter().zip(possible) {
+                if ok {
+                    let mut c = b.clone();
+                    c.scale_probability(each);
+                    next.extend(inflict_status_ext(
+                        ctx,
+                        c,
+                        target_side,
+                        target_idx,
+                        status,
+                        mold_breaker,
+                        Some((atk_side, atk_idx)),
+                        true,
+                        corrosion,
+                        scratch,
+                    ));
                 }
             }
         }

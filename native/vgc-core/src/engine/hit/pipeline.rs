@@ -126,7 +126,7 @@ pub fn execute_single_hit_on_target(
                 scratch,
             );
             if (opts.is_final_hit || opts.run_secondaries_on_every_hit)
-                && (!mv.secondaries.is_empty() || mv.special_kind == MoveSpecialKind::TriAttack)
+                && can_roll_secondaries(mv, &atk_ab, atk_ab_active)
                 && !sheer_force
             {
                 for c in chipped {

@@ -2,8 +2,10 @@
 //! proposed mixture, expand its column and re-mix. Only the final matrix
 //! with all missing cells set to zero is used as a certificate.
 use super::*;
+mod finish;
 mod outcomes;
 mod plan;
+mod sensitivity;
 use plan::Plan;
 
 #[derive(Clone, Copy)]
@@ -12,6 +14,16 @@ struct Stage {
     cutoff: f64,
     root_rows: usize,
     child_rows: usize,
+    mode: Mode,
+    // True only while evaluating a root pair.
+    first: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    General,
+    Capture,
+    Finish,
 }
 
 // Scheduling parameters, never assumptions about game value. Front-load a
@@ -54,9 +66,12 @@ struct Proof<'a> {
     // A prior lower bound remains valid at a different probability cutoff.
     // The horizon is part of the key because of PP saturation.
     memo: FxHashMap<(State, u8), (f64, f64)>,
+    finishes: FxHashMap<(State, u8), f64>,
     fixed_slots: bool,
     analyzer: MonotoneAnalyzer,
     initial: Pp,
+    tactical: bool,
+    capacity: usize,
 }
 
 struct Matrix<'a> {
@@ -70,7 +85,7 @@ impl Proof<'_> {
         if self.stats.stop.is_none() {
             if self.started.elapsed() >= self.budget {
                 self.stats.stop = Some("time")
-            } else if self.memo.len() >= MAX_STATES {
+            } else if self.memo.len() >= self.capacity {
                 self.stats.stop = Some("capacity")
             }
         }
@@ -78,13 +93,16 @@ impl Proof<'_> {
     }
     fn plan(&mut self, s: &State, root: bool) -> Plan {
         let t = Instant::now();
-        let a = Plan::new(self.ctx, s, self.side, root);
+        let a = Plan::new(self.ctx, s, self.side, root, self.tactical);
         self.stats.policy_time += t.elapsed();
         self.stats.policy_calls += 1;
         a
     }
 
     fn child(&mut self, s: State, pass: Stage) -> f64 {
+        if pass.mode != Mode::General {
+            return self.finish(s, pass);
+        }
         let key = (s, pass.horizon);
         let (prev, cut) = self.memo.get(&key).copied().unwrap_or((0., f64::INFINITY));
         if prev > 0.9999 || cut <= pass.cutoff * 1.1 {
@@ -94,12 +112,39 @@ impl Proof<'_> {
         if self.stopped() {
             return prev;
         }
-        let plan = self.plan(&key.0, false);
-        let mut scores = vec![0.; pass.rows(&plan, false) * plan.order.len()];
+        // A protected turn can leave both sides intact with quite different
+        // speed order and guard odds. Try a full root-sized set once here.
+        let broad = self.tactical
+            && pass.first
+            && pass.cutoff < 0.065
+            && pass.horizon >= 3
+            && key
+                .0
+                .sides
+                .iter()
+                .flat_map(|t| &t.pokemon)
+                .all(|p| !p.fainted)
+            && key
+                .0
+                .sides
+                .iter()
+                .flat_map(|t| &t.pokemon)
+                .any(|p| p.protect_streak > 0);
+        let pass = Stage {
+            first: false,
+            ..pass
+        };
+        let plan = self.plan(&key.0, broad);
+        let count = if broad {
+            plan.rows.len()
+        } else {
+            pass.rows(&plan, false)
+        };
+        let mut scores = vec![0.; count * plan.order.len()];
         let v = self
             .solve(&key.0, pass, &plan, &mut scores, false)
             .max(prev);
-        if self.memo.len() < MAX_STATES {
+        if self.memo.len() < self.capacity {
             self.memo.insert(key, (v, pass.cutoff));
             self.stats.values += 1;
         }
@@ -122,16 +167,21 @@ impl Proof<'_> {
 
     fn solve(&mut self, s: &State, pass: Stage, a: &Plan, scores: &mut [f64], root: bool) -> f64 {
         let n = a.order.len();
-        let k = pass.rows(a, root);
-        if k == 0 || n == 0 {
+        if n == 0 || scores.is_empty() {
             return 0.;
         }
+        let k = if root {
+            pass.rows(a, true)
+        } else {
+            scores.len() / n
+        };
         let mut m = Matrix {
             plan: a,
             scores: &mut scores[..k * n],
             visited: vec![false; k * n],
         };
         let mut constraints = Vec::<usize>::new();
+        let mut attempted = vec![false; n];
         let mut mix = vec![0.; k];
         mix[0] = 1.;
         let cap = if root { 1. } else { 0.98 };
@@ -141,7 +191,7 @@ impl Proof<'_> {
         loop {
             let mut challenger = None;
             for &j in &a.order {
-                if constraints.contains(&j) {
+                if attempted[j] {
                     continue;
                 }
                 let mut v = 0.;
@@ -161,13 +211,23 @@ impl Proof<'_> {
                 }
             }
             let Some(j) = challenger else { break };
-            constraints.push(j);
+            attempted[j] = true;
             for i in 0..k {
                 self.fill(s, pass, &mut m, i, j);
             }
             if self.stats.stop.is_some() {
                 break;
             }
+            // A zero column caps this pass. Keep looking for useful root
+            // evidence in other columns, but still charge zero at verification.
+            if self.tactical
+                && root
+                && pass.horizon >= 4
+                && m.scores.chunks_exact(n).all(|row| row[j] == 0.)
+            {
+                continue;
+            }
+            constraints.push(j);
             let sub = m
                 .scores
                 .chunks_exact(n)
@@ -195,8 +255,14 @@ pub(super) fn run(
     budget: Duration,
     started: Instant,
     factored: bool,
+    schedule: Schedule,
 ) -> Certificate {
+    let tactical = plan::direct_threats(ctx, s);
     let mut p = Proof {
+        tactical,
+        // Large direct-threat roots still improved past the graph solver's cap.
+        // The adaptive table stores values only and allocates on demand.
+        capacity: if tactical { 900_000 } else { MAX_STATES },
         ctx,
         side,
         started,
@@ -207,6 +273,7 @@ pub(super) fn run(
             ..Default::default()
         },
         memo: Default::default(),
+        finishes: Default::default(),
         scratch: TurnScratch::new(),
         lp: Default::default(),
         initial: read_pp(s),
@@ -231,8 +298,27 @@ pub(super) fn run(
             cutoff,
             root_rows,
             child_rows,
+            mode: Mode::General,
+            first: true,
         };
-        let v = p.solve(s, pass, &a, &mut scores, true);
+        // A nonzero floor needs at least one positive entry per reply.
+        // With uncovered columns, continue broad exploration. At the last
+        // horizon use any spare budget to search outside the current mix.
+        let n = a.order.len();
+        let guided = schedule == Schedule::Sensitivity
+            && pass.horizon >= 5
+            && n > 0
+            && (0..n).all(|j| scores.chunks_exact(n).any(|r| r[j] > 0.));
+        let v = if guided {
+            let floor = p.refine_root(s, pass, &a, &mut scores);
+            if h >= depth && floor <= 0.9 && !p.stopped() {
+                p.solve(s, pass, &a, &mut scores, true)
+            } else {
+                floor
+            }
+        } else {
+            p.solve(s, pass, &a, &mut scores, true)
+        };
         if p.stats.stop.is_some() {
             break;
         }
@@ -245,9 +331,12 @@ pub(super) fn run(
             p.stats.stop = Some("sufficient");
             break;
         }
+        if h == 3 && tactical {
+            p.probe(&a, s, &mut scores, depth);
+        }
     }
     p.stats.search_time = started.elapsed();
-    p.stats.states = p.memo.len();
+    p.stats.states = p.stats.states.max(p.memo.len());
     Certificate {
         rows: a.rows,
         scores: scores

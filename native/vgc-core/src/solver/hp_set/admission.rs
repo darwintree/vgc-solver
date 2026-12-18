@@ -37,6 +37,11 @@ fn status(s: StatusId) -> bool {
 }
 
 fn supported_move(m: &MoveSpec) -> bool {
+    // The implicit lottery includes poison. Residual loss is outside the
+    // one-hit HP translation even when the ABI secondary list is empty.
+    if m.id_hash == crate::context::id_hash::DIRE_CLAW {
+        return false;
+    }
     matches!(
         m.special_kind,
         Kind::Standard

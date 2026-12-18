@@ -25,8 +25,12 @@ pub mod id_hash {
     use super::fnv1a_id;
 
     pub const STRUGGLE: u64 = fnv1a_id(b"struggle");
+    pub const DIRE_CLAW: u64 = fnv1a_id(b"direclaw");
     pub const EARTHQUAKE: u64 = fnv1a_id(b"earthquake");
     pub const BULLDOZE: u64 = fnv1a_id(b"bulldoze");
+    pub const SACRED_SWORD: u64 = fnv1a_id(b"sacredsword");
+    pub const DARKEST_LARIAT: u64 = fnv1a_id(b"darkestlariat");
+    pub const CHIP_AWAY: u64 = fnv1a_id(b"chipaway");
     pub const MISTY_EXPLOSION: u64 = fnv1a_id(b"mistyexplosion");
     pub const TECHNO_BLAST: u64 = fnv1a_id(b"technoblast");
     pub const WEATHER_BALL: u64 = fnv1a_id(b"weatherball");
@@ -958,6 +962,25 @@ pub struct MoveSpec {
     pub special_kind: MoveSpecialKind,
     pub opt_hp_monotone: u8,
     pub opt_flags: u8,
+}
+
+impl MoveSpec {
+    #[inline]
+    pub(crate) const fn ignores_defense_and_evasion_stages(&self) -> bool {
+        matches!(
+            self.id_hash,
+            id_hash::SACRED_SWORD | id_hash::DARKEST_LARIAT | id_hash::CHIP_AWAY
+        )
+    }
+
+    /// The two random-status moves have a callback in the Dex. Their three
+    /// mutually exclusive statuses cannot be encoded as independent effects.
+    #[inline]
+    pub fn has_secondary_effect(&self) -> bool {
+        !self.secondaries.is_empty()
+            || self.special_kind == MoveSpecialKind::TriAttack
+            || self.id_hash == id_hash::DIRE_CLAW
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

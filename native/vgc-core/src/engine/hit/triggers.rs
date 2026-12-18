@@ -445,13 +445,12 @@ pub(super) fn run_surviving_hit_triggers(
                 ItemArchetype::SitrusBerry | ItemArchetype::OranBerry
             )
     };
-    let move_has_secondaries =
-        !mv.secondaries.is_empty() || mv.special_kind == MoveSpecialKind::TriAttack;
-    let may_secondaries = (opts.is_final_hit || opts.run_secondaries_on_every_hit)
-        && move_has_secondaries && {
-            let ap = &b.state.sides[atk_side].pokemon[atk_idx];
+    let ap = &b.state.sides[atk_side].pokemon[atk_idx];
+    let atk_ab = active_ability_spec_ctx(ctx, atk_sp, ap);
+    let roll_secondaries = can_roll_secondaries(mv, atk_ab, ap.ability_active && !ap.gastro_acid);
+    let may_secondaries =
+        (opts.is_final_hit || opts.run_secondaries_on_every_hit) && roll_secondaries && {
             let dp = &b.state.sides[target_side].pokemon[target_idx];
-            let atk_ab = active_ability_spec_ctx(ctx, atk_sp, ap);
             let sheer_force =
                 ap.ability_active && !ap.gastro_acid && atk_ab.has_flag(ability_flag::SHEER_FORCE);
             let shield_dust = dp.ability_active
@@ -626,7 +625,7 @@ pub(super) fn run_surviving_hit_triggers(
     }
 
     // Secondaries (suppressed by Sheer Force or Shield Dust)
-    if (opts.is_final_hit || opts.run_secondaries_on_every_hit) && move_has_secondaries {
+    if (opts.is_final_hit || opts.run_secondaries_on_every_hit) && roll_secondaries {
         let atk_ab = *active_ability_spec_ctx(
             ctx,
             atk_sp,

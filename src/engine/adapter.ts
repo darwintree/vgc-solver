@@ -33,6 +33,7 @@ import {
 } from './state';
 import {stepBattle} from './turn';
 import type {CompiledAbilitySpec} from './effects/abilities';
+import {hasSecondaryEffect} from './effects/moves';
 import {
   ACTION_OBS_CATEGORY,
   ACTION_OBS_EXACT,
@@ -121,7 +122,8 @@ export function createMonotoneAnalyzer(ctx: StaticBattleContext): MonotoneAnalyz
     for (const mon of ctx.sides[s].team) {
       if (mon.itemSpec.optTraits.hpThresholdBerry) battleHasHpBerry = true;
       for (const m of mon.moves) {
-        if (m.optTraits.hpMonotone === 'unsafe-both') return disabled;
+        // A surviving target can reflect Dire Claw's status to the attacker.
+        if (m.optTraits.hpMonotone === 'unsafe-both' || m.id === 'direclaw') return disabled;
         if (m.optTraits.canMutateBerry) battleHasBerryMutator = true;
       }
       for (const ab of allStaticAbilities(mon)) {
@@ -1165,7 +1167,7 @@ export function createDoublesActionScorer(
     if (ateBoosted) bp *= 1.2;
     if (atkAbActive && atkAb.technician && bp <= 60) bp *= 1.5;
     if (atkAbActive && atkAb.toughClaws && move.contact) bp *= 1.3;
-    if (atkAbActive && atkAb.sheerForce && move.secondaries.length > 0) bp *= 1.3;
+    if (atkAbActive && atkAb.sheerForce && hasSecondaryEffect(move)) bp *= 1.3;
 
     const isPhys = move.category === 'Physical';
     let offStat = Math.max(1, applyBoostToStat(isPhys ? stats.atk : stats.spa, poke.boosts[isPhys ? 0 : 2]));

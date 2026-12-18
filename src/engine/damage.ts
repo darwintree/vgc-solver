@@ -1,3 +1,4 @@
+import {hasSecondaryEffect, ignoresDefenseAndEvasionStages} from './effects/moves';
 import {
   activeAbilitySpec,
   activeItemSpec,
@@ -535,7 +536,7 @@ export function computeDamageRolls(
   if (atkAbActive) {
     if (atkAb.technician && basePower <= 60) basePower = pokeRound(ctx, basePower, 1.5);
     if (atkAb.toughClaws && makesContact) basePower = pokeRound(ctx, basePower, 5325, 4096);
-    if (atkAb.sheerForce && move.secondaries.length > 0) basePower = pokeRound(ctx, basePower, 5325, 4096);
+    if (atkAb.sheerForce && hasSecondaryEffect(move)) basePower = pokeRound(ctx, basePower, 5325, 4096);
     if (atkAb.sharpness && move.slicing) basePower = pokeRound(ctx, basePower, 1.5);
     if (atkAb.strongJaw && move.bite) basePower = pokeRound(ctx, basePower, 1.5);
     if (atkAb.ironFist && move.punch) basePower = pokeRound(ctx, basePower, 4915, 4096);
@@ -605,7 +606,7 @@ export function computeDamageRolls(
   let defBoost = defPoke.boosts[targetPhysDef ? 1 : 3];
 
   if (defAbActive && defAb.unaware) atkBoost = 0;
-  if (atkAbActive && atkAb.unaware) defBoost = 0;
+  if (defBoost !== 0 && (ignoresDefenseAndEvasionStages(move) || (atkAbActive && atkAb.unaware))) defBoost = 0;
   if (opts.isCrit) {
     if (atkBoost < 0) atkBoost = 0;
     if (defBoost > 0) defBoost = 0;

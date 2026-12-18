@@ -395,7 +395,11 @@ pub fn accuracy_probability(
         acc = poke_round(ctx.trunc_bits, acc, 3686.0, 4096.0);
     }
 
-    let stage = clamp_i64((atk.boosts[5] as i64) - (def.boosts[6] as i64), -6, 6);
+    let mut stage = atk.boosts[5] as i64;
+    if def.boosts[6] != 0 && !mv.ignores_defense_and_evasion_stages() {
+        stage -= def.boosts[6] as i64;
+    }
+    let stage = clamp_i64(stage, -6, 6);
     if stage > 0 {
         acc = ((acc as f64) * ((stage + 3) as f64) / 3.0).floor() as i64;
     } else if stage < 0 {
@@ -1426,8 +1430,7 @@ fn execute_damaging_targets(
     }
 
     // Post-move effects
-    let sheer_force = atk_ab.has_flag(ability_flag::SHEER_FORCE)
-        && (!mv.secondaries.is_empty() || mv.special_kind == MoveSpecialKind::TriAttack);
+    let sheer_force = atk_ab.has_flag(ability_flag::SHEER_FORCE) && mv.has_secondary_effect();
 
     let finish_post_branch = |mut b: WorkingBranch,
                               hit_any: bool,

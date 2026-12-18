@@ -94,16 +94,30 @@ fn forced_replacement_composes_a_queued_attack_and_preserves_turn_observation() 
 }
 
 #[test]
-fn replacement_requires_one_legal_action_on_each_side() {
-    for bench in [0, 2] {
-        let (ctx, mut step) = replacement(bench);
-        let original = step.outcomes[0].state.clone();
-        resolve_forced_switches(&ctx, &mut step, &mut TurnScratch::new());
-        assert_eq!(step.outcomes.len(), 1);
-        assert_eq!(step.outcomes[0].state, original);
-        assert_eq!(step.outcomes[0].prob, 0.8);
-        assert_eq!(step.remaining_mass, 0.2);
-    }
+fn replacement_with_no_bench_resolves_the_only_pass_as_a_loss() {
+    let (ctx, mut step) = replacement(0);
+    let actions = crate::engine::legal_side_actions(&ctx, &step.outcomes[0].state, 1);
+    assert_eq!(actions.len(), 1);
+    resolve_forced_switches(&ctx, &mut step, &mut TurnScratch::new());
+    assert_eq!(step.outcomes.len(), 1);
+    assert_eq!(step.outcomes[0].terminal, Some(1.0));
+    assert_eq!(step.outcomes[0].prob, 0.8);
+    assert_eq!(step.remaining_mass, 0.2);
+}
+
+#[test]
+fn replacement_with_multiple_choices_preserves_the_decision() {
+    let (ctx, mut step) = replacement(2);
+    let original = step.outcomes[0].state.clone();
+    assert_eq!(
+        crate::engine::legal_side_actions(&ctx, &original, 1).len(),
+        2
+    );
+    resolve_forced_switches(&ctx, &mut step, &mut TurnScratch::new());
+    assert_eq!(step.outcomes.len(), 1);
+    assert_eq!(step.outcomes[0].state, original);
+    assert_eq!(step.outcomes[0].prob, 0.8);
+    assert_eq!(step.remaining_mass, 0.2);
 }
 
 #[test]

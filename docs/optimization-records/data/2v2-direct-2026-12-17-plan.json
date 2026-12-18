@@ -1,0 +1,4614 @@
+{
+  "seed": "20261217",
+  "cases": [
+    {
+      "split": "dev",
+      "id": "01-priority",
+      "kind": "priority",
+      "hpRange": [
+        15,
+        30
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "houndstone",
+              "speed": 68,
+              "hpPct": 20,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Houndstone",
+                "species": "Houndstone",
+                "level": 50,
+                "ability": "fluffy",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "shadowsneak",
+                  "doubleedge"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "azumarill",
+              "speed": 50,
+              "hpPct": 19,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Azumarill",
+                "species": "Azumarill",
+                "level": 50,
+                "ability": "hugepower",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "doubleedge",
+                  "aquajet"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "passimian",
+              "speed": 80,
+              "hpPct": 27,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Passimian",
+                "species": "Passimian",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "quickattack",
+                  "seedbomb"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "metagross",
+              "speed": 70,
+              "hpPct": 28,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Metagross",
+                "species": "Metagross",
+                "level": 50,
+                "ability": "lightmetal",
+                "gender": "N",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "doubleedge",
+                  "bulletpunch"
+                ],
+                "item": "metalcoat"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "02-protect",
+      "kind": "protect",
+      "hpRange": [
+        20,
+        38
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "snorlax",
+              "speed": 30,
+              "hpPct": 21,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Snorlax",
+                "species": "Snorlax",
+                "level": 50,
+                "ability": "thickfat",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "doubleedge",
+                  "wildcharge",
+                  "protect"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "sableye",
+              "speed": 50,
+              "hpPct": 24,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Sableye",
+                "species": "Sableye",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "aerialace",
+                  "protect"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "grapploct",
+              "speed": 42,
+              "hpPct": 36,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Grapploct",
+                "species": "Grapploct",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "drainpunch",
+                  "protect",
+                  "suckerpunch"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "noivern",
+              "speed": 123,
+              "hpPct": 21,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Noivern",
+                "species": "Noivern",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "aerialace",
+                  "protect"
+                ],
+                "item": "sharpbeak"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "03-fake-out",
+      "kind": "fake-out",
+      "hpRange": [
+        25,
+        50
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "pidgeot",
+              "speed": 101,
+              "hpPct": 33,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Pidgeot",
+                "species": "Pidgeot",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "bravebird",
+                  "quickattack",
+                  "aerialace"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "medicham",
+              "speed": 80,
+              "hpPct": 40,
+              "role": "fakeout",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Medicham",
+                "species": "Medicham",
+                "level": 50,
+                "ability": "purepower",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "drainpunch",
+                  "protect",
+                  "fakeout"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "infernape",
+              "speed": 108,
+              "hpPct": 33,
+              "role": "fakeout",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Infernape",
+                "species": "Infernape",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "fakeout",
+                  "machpunch",
+                  "protect"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "dondozo",
+              "speed": 35,
+              "hpPct": 49,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Dondozo",
+                "species": "Dondozo",
+                "level": 50,
+                "ability": "unaware",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "aquatail",
+                  "doubleedge",
+                  "wavecrash"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "04-accuracy",
+      "kind": "accuracy",
+      "hpRange": [
+        30,
+        55
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "gallade",
+              "speed": 80,
+              "hpPct": 33,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Gallade",
+                "species": "Gallade",
+                "level": 50,
+                "ability": "sharpness",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "xscissor",
+                  "drainpunch",
+                  "shadowsneak"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "golurk",
+              "speed": 55,
+              "hpPct": 31,
+              "role": "miss",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Golurk",
+                "species": "Golurk",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "N",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "doubleedge",
+                  "shadowpunch",
+                  "megakick"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "toxtricity",
+              "speed": 75,
+              "hpPct": 47,
+              "role": "miss",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Toxtricity",
+                "species": "Toxtricity",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "drainpunch",
+                  "wildcharge",
+                  "megakick"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "banette",
+              "speed": 65,
+              "hpPct": 45,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Banette",
+                "species": "Banette",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "shadowsneak",
+                  "suckerpunch",
+                  "shadowpunch"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "05-immunity",
+      "kind": "immunity",
+      "hpRange": [
+        28,
+        54
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "gourgeist",
+              "speed": 84,
+              "hpPct": 29,
+              "role": "ghost",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Gourgeist",
+                "species": "Gourgeist",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "protect",
+                  "seedbomb",
+                  "shadowsneak"
+                ],
+                "item": "spelltag"
+              }
+            },
+            {
+              "base": "lycanroc",
+              "speed": 110,
+              "hpPct": 46,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Lycanroc-Dusk",
+                "species": "Lycanroc-Dusk",
+                "level": 50,
+                "ability": "toughclaws",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "accelerock",
+                  "quickattack",
+                  "suckerpunch"
+                ],
+                "item": "blackglasses"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "skarmory",
+              "speed": 70,
+              "hpPct": 42,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Skarmory",
+                "species": "Skarmory",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "xscissor",
+                  "aerialace",
+                  "drillpeck"
+                ],
+                "item": "sharpbeak"
+              }
+            },
+            {
+              "base": "staraptor",
+              "speed": 100,
+              "hpPct": 33,
+              "role": "normal",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Staraptor",
+                "species": "Staraptor",
+                "level": 50,
+                "ability": "reckless",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "bravebird",
+                  "protect",
+                  "doubleedge"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "06-speed-tie",
+      "kind": "speed-tie",
+      "hpRange": [
+        40,
+        65
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "persian",
+              "speed": 115,
+              "hpPct": 62,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Persian",
+                "species": "Persian",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "protect",
+                  "fakeout",
+                  "aerialace"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "scizor",
+              "speed": 65,
+              "hpPct": 57,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Scizor",
+                "species": "Scizor",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 18,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 16
+                },
+                "moves": [
+                  "xscissor",
+                  "bulletpunch",
+                  "protect"
+                ],
+                "item": "silverpowder"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "banette",
+              "speed": 65,
+              "hpPct": 54,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Banette",
+                "species": "Banette",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 18,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 16
+                },
+                "moves": [
+                  "shadowsneak",
+                  "shadowpunch",
+                  "protect"
+                ],
+                "item": "spelltag"
+              }
+            },
+            {
+              "base": "beedrill",
+              "speed": 75,
+              "hpPct": 41,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Beedrill",
+                "species": "Beedrill",
+                "level": 50,
+                "ability": "sniper",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "protect",
+                  "doubleedge",
+                  "xscissor"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "07-weight",
+      "kind": "weight",
+      "hpRange": [
+        35,
+        70
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "toxtricity",
+              "speed": 75,
+              "hpPct": 59,
+              "role": "drain",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Toxtricity",
+                "species": "Toxtricity",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "drainpunch",
+                  "megakick",
+                  "protect"
+                ],
+                "item": "blackbelt"
+              }
+            },
+            {
+              "base": "tyrantrum",
+              "speed": 71,
+              "hpPct": 65,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Tyrantrum",
+                "species": "Tyrantrum",
+                "level": 50,
+                "ability": "strongjaw",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "dragonclaw",
+                  "protect",
+                  "highhorsepower",
+                  "headsmash"
+                ],
+                "item": "softsand"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "aggron",
+              "speed": 50,
+              "hpPct": 55,
+              "role": "lowkick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Aggron",
+                "species": "Aggron",
+                "level": 50,
+                "ability": "heavymetal",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "lowkick",
+                  "doubleedge",
+                  "protect"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "mamoswine",
+              "speed": 80,
+              "hpPct": 52,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Mamoswine",
+                "species": "Mamoswine",
+                "level": 50,
+                "ability": "thickfat",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "iceshard",
+                  "protect",
+                  "highhorsepower",
+                  "doubleedge"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "08-tailwind",
+      "kind": "tailwind",
+      "hpRange": [
+        42,
+        72
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "rhyperior",
+              "speed": 40,
+              "hpPct": 55,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Rhyperior",
+                "species": "Rhyperior",
+                "level": 50,
+                "ability": "reckless",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "doubleedge",
+                  "highhorsepower",
+                  "protect",
+                  "megahorn"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "appletun",
+              "speed": 30,
+              "hpPct": 54,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Appletun",
+                "species": "Appletun",
+                "level": 50,
+                "ability": "thickfat",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "grassyglide",
+                  "seedbomb",
+                  "highhorsepower"
+                ],
+                "item": "miracleseed"
+              }
+            }
+          ],
+          "tailwind": 2
+        },
+        {
+          "team": [
+            {
+              "base": "infernape",
+              "speed": 108,
+              "hpPct": 60,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Infernape",
+                "species": "Infernape",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "aerialace",
+                  "fakeout",
+                  "drainpunch"
+                ],
+                "item": "sharpbeak"
+              }
+            },
+            {
+              "base": "houndstone",
+              "speed": 68,
+              "hpPct": 70,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Houndstone",
+                "species": "Houndstone",
+                "level": 50,
+                "ability": "fluffy",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "doubleedge",
+                  "protect",
+                  "shadowsneak",
+                  "lastrespects"
+                ],
+                "item": "spelltag"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "09-recoil-orb",
+      "kind": "recoil-orb",
+      "hpRange": [
+        38,
+        70
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "gallade",
+              "speed": 80,
+              "hpPct": 47,
+              "role": "drain",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Gallade",
+                "species": "Gallade",
+                "level": 50,
+                "ability": "sharpness",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "protect",
+                  "aerialace",
+                  "drainpunch",
+                  "xscissor"
+                ],
+                "item": "blackbelt"
+              }
+            },
+            {
+              "base": "passimian",
+              "speed": 80,
+              "hpPct": 38,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Passimian",
+                "species": "Passimian",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "protect",
+                  "lowkick",
+                  "drainpunch"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "dondozo",
+              "speed": 35,
+              "hpPct": 70,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Dondozo",
+                "species": "Dondozo",
+                "level": 50,
+                "ability": "unaware",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "wavecrash",
+                  "protect",
+                  "doubleedge"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "scizor",
+              "speed": 65,
+              "hpPct": 40,
+              "role": "recoil",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Scizor",
+                "species": "Scizor",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "xscissor",
+                  "doubleedge",
+                  "protect",
+                  "aerialace"
+                ],
+                "item": "lifeorb"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "10-sucker",
+      "kind": "sucker",
+      "hpRange": [
+        40,
+        75
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "medicham",
+              "speed": 80,
+              "hpPct": 44,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Medicham",
+                "species": "Medicham",
+                "level": 50,
+                "ability": "purepower",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "megakick",
+                  "fakeout",
+                  "protect"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "rhyperior",
+              "speed": 40,
+              "hpPct": 58,
+              "role": "dance",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Rhyperior",
+                "species": "Rhyperior",
+                "level": 50,
+                "ability": "reckless",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "smartstrike",
+                  "protect",
+                  "swordsdance",
+                  "doubleedge"
+                ],
+                "item": "metalcoat"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "noivern",
+              "speed": 123,
+              "hpPct": 60,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Noivern",
+                "species": "Noivern",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "leechlife",
+                  "wildcharge",
+                  "protect"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "appletun",
+              "speed": 30,
+              "hpPct": 65,
+              "role": "suckerpunch",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Appletun",
+                "species": "Appletun",
+                "level": 50,
+                "ability": "thickfat",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "highhorsepower",
+                  "protect",
+                  "suckerpunch",
+                  "seedbomb"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "11-grass",
+      "kind": "grass",
+      "hpRange": [
+        45,
+        80
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "gourgeist",
+              "speed": 84,
+              "hpPct": 76,
+              "role": "grassyglide",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Gourgeist",
+                "species": "Gourgeist",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "protect",
+                  "seedbomb",
+                  "grassyglide",
+                  "powerwhip"
+                ],
+                "item": "miracleseed"
+              }
+            },
+            {
+              "base": "tyrantrum",
+              "speed": 71,
+              "hpPct": 51,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Tyrantrum",
+                "species": "Tyrantrum",
+                "level": 50,
+                "ability": "strongjaw",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "dragonclaw",
+                  "highhorsepower",
+                  "headsmash",
+                  "protect"
+                ],
+                "item": "softsand"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "golurk",
+              "speed": 55,
+              "hpPct": 45,
+              "role": "drain",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Golurk",
+                "species": "Golurk",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "N",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "lowkick",
+                  "protect",
+                  "highhorsepower",
+                  "drainpunch"
+                ],
+                "item": "blackbelt"
+              }
+            },
+            {
+              "base": "metagross",
+              "speed": 70,
+              "hpPct": 55,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Metagross",
+                "species": "Metagross",
+                "level": 50,
+                "ability": "lightmetal",
+                "gender": "N",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "shadowpunch",
+                  "protect",
+                  "doubleedge",
+                  "aerialace"
+                ],
+                "item": "sharpbeak"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 2
+    },
+    {
+      "split": "dev",
+      "id": "12-stages",
+      "kind": "stages",
+      "hpRange": [
+        50,
+        80
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "beedrill",
+              "speed": 75,
+              "hpPct": 70,
+              "role": "dance",
+              "atk": 1,
+              "def": 0,
+              "set": {
+                "name": "Beedrill",
+                "species": "Beedrill",
+                "level": 50,
+                "ability": "sniper",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "swordsdance",
+                  "aerialace",
+                  "doubleedge",
+                  "protect"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "staraptor",
+              "speed": 100,
+              "hpPct": 78,
+              "role": "",
+              "atk": 0,
+              "def": -1,
+              "set": {
+                "name": "Staraptor",
+                "species": "Staraptor",
+                "level": 50,
+                "ability": "reckless",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "quickattack",
+                  "bravebird",
+                  "protect",
+                  "aerialace"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "grapploct",
+              "speed": 42,
+              "hpPct": 64,
+              "role": "",
+              "atk": 0,
+              "def": 1,
+              "set": {
+                "name": "Grapploct",
+                "species": "Grapploct",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "suckerpunch",
+                  "drainpunch",
+                  "machpunch",
+                  "protect"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "lycanroc",
+              "speed": 110,
+              "hpPct": 76,
+              "role": "dance",
+              "atk": -1,
+              "def": 0,
+              "set": {
+                "name": "Lycanroc-Dusk",
+                "species": "Lycanroc-Dusk",
+                "level": 50,
+                "ability": "toughclaws",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "suckerpunch",
+                  "swordsdance",
+                  "doubleedge",
+                  "protect"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "13-bulk",
+      "kind": "bulk",
+      "hpRange": [
+        70,
+        98
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "pidgeot",
+              "speed": 101,
+              "hpPct": 96,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Pidgeot",
+                "species": "Pidgeot",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "quickattack",
+                  "protect",
+                  "bravebird",
+                  "aerialace"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "houndstone",
+              "speed": 68,
+              "hpPct": 93,
+              "role": "bulk",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Houndstone",
+                "species": "Houndstone",
+                "level": 50,
+                "ability": "fluffy",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "lastrespects",
+                  "doubleedge",
+                  "shadowsneak",
+                  "protect"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "skarmory",
+              "speed": 70,
+              "hpPct": 77,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Skarmory",
+                "species": "Skarmory",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "aerialace",
+                  "bravebird",
+                  "protect",
+                  "xscissor"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "aggron",
+              "speed": 50,
+              "hpPct": 76,
+              "role": "miss",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Aggron",
+                "species": "Aggron",
+                "level": 50,
+                "ability": "heavymetal",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "protect",
+                  "megakick",
+                  "lowkick",
+                  "smartstrike"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "14-no-protect",
+      "kind": "no-protect",
+      "hpRange": [
+        52,
+        82
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "snorlax",
+              "speed": 30,
+              "hpPct": 61,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Snorlax",
+                "species": "Snorlax",
+                "level": 50,
+                "ability": "thickfat",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "doubleedge",
+                  "highhorsepower",
+                  "seedbomb",
+                  "wildcharge"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "gourgeist",
+              "speed": 84,
+              "hpPct": 82,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Gourgeist",
+                "species": "Gourgeist",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "powerwhip",
+                  "grassyglide",
+                  "seedbomb",
+                  "shadowsneak"
+                ],
+                "item": "spelltag"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "persian",
+              "speed": 115,
+              "hpPct": 67,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Persian",
+                "species": "Persian",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "seedbomb",
+                  "aerialace",
+                  "doubleedge",
+                  "fakeout"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "sableye",
+              "speed": 50,
+              "hpPct": 66,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Sableye",
+                "species": "Sableye",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "fakeout",
+                  "suckerpunch",
+                  "shadowpunch",
+                  "shadowsneak"
+                ],
+                "item": "spelltag"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "dev",
+      "id": "15-two-timers",
+      "kind": "two-timers",
+      "hpRange": [
+        60,
+        95
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "golurk",
+              "speed": 55,
+              "hpPct": 92,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Golurk",
+                "species": "Golurk",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "N",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "megakick",
+                  "doubleedge",
+                  "shadowpunch",
+                  "drainpunch"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "sableye",
+              "speed": 50,
+              "hpPct": 78,
+              "role": "fakeout",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Sableye",
+                "species": "Sableye",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "protect",
+                  "fakeout",
+                  "lowkick",
+                  "suckerpunch"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "appletun",
+              "speed": 30,
+              "hpPct": 78,
+              "role": "grassyglide",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Appletun",
+                "species": "Appletun",
+                "level": 50,
+                "ability": "thickfat",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "seedbomb",
+                  "grassyglide",
+                  "protect",
+                  "highhorsepower"
+                ],
+                "item": "miracleseed"
+              }
+            },
+            {
+              "base": "passimian",
+              "speed": 80,
+              "hpPct": 91,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Passimian",
+                "species": "Passimian",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "doubleedge",
+                  "quickattack",
+                  "megakick",
+                  "lowkick"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 2
+        }
+      ],
+      "grassy": 1
+    },
+    {
+      "split": "dev",
+      "id": "16-full-hp",
+      "kind": "full-hp",
+      "hpRange": [
+        100,
+        100
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "azumarill",
+              "speed": 50,
+              "hpPct": 100,
+              "role": "recoil",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Azumarill",
+                "species": "Azumarill",
+                "level": 50,
+                "ability": "hugepower",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "aquajet",
+                  "doubleedge",
+                  "aquatail",
+                  "protect"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "scizor",
+              "speed": 65,
+              "hpPct": 100,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Scizor",
+                "species": "Scizor",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "doubleedge",
+                  "quickattack",
+                  "xscissor",
+                  "protect"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "mamoswine",
+              "speed": 80,
+              "hpPct": 100,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Mamoswine",
+                "species": "Mamoswine",
+                "level": 50,
+                "ability": "thickfat",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "iceshard",
+                  "protect",
+                  "doubleedge",
+                  "highhorsepower"
+                ],
+                "item": "nevermeltice"
+              }
+            },
+            {
+              "base": "infernape",
+              "speed": 108,
+              "hpPct": 100,
+              "role": "drain",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Infernape",
+                "species": "Infernape",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "fakeout",
+                  "drainpunch",
+                  "protect",
+                  "doubleedge"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "01-priority",
+      "kind": "priority",
+      "hpRange": [
+        15,
+        30
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "barbaracle",
+              "speed": 68,
+              "hpPct": 16,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Barbaracle",
+                "species": "Barbaracle",
+                "level": 50,
+                "ability": "toughclaws",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "xscissor",
+                  "dragonclaw"
+                ],
+                "item": "silverpowder"
+              }
+            },
+            {
+              "base": "samurott",
+              "speed": 85,
+              "hpPct": 30,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Samurott-Hisui",
+                "species": "Samurott-Hisui",
+                "level": 50,
+                "ability": "sharpness",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "sacredsword",
+                  "aquajet"
+                ],
+                "item": "mysticwater"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "trevenant",
+              "speed": 56,
+              "hpPct": 18,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Trevenant",
+                "species": "Trevenant",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "woodhammer",
+                  "drainpunch"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "espathra",
+              "speed": 105,
+              "hpPct": 23,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Espathra",
+                "species": "Espathra",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "quickattack",
+                  "bravebird"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "02-protect",
+      "kind": "protect",
+      "hpRange": [
+        20,
+        38
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "ariados",
+              "speed": 40,
+              "hpPct": 26,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Ariados",
+                "species": "Ariados",
+                "level": 50,
+                "ability": "sniper",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "protect",
+                  "megahorn"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "pangoro",
+              "speed": 58,
+              "hpPct": 38,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Pangoro",
+                "species": "Pangoro",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "protect",
+                  "megakick",
+                  "darkestlariat"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "wyrdeer",
+              "speed": 65,
+              "hpPct": 34,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Wyrdeer",
+                "species": "Wyrdeer",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "highhorsepower",
+                  "protect"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "falinks",
+              "speed": 75,
+              "hpPct": 32,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Falinks",
+                "species": "Falinks",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "N",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "seedbomb",
+                  "highhorsepower",
+                  "protect"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "03-fake-out",
+      "kind": "fake-out",
+      "hpRange": [
+        25,
+        50
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "grimmsnarl",
+              "speed": 60,
+              "hpPct": 33,
+              "role": "fakeout",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Grimmsnarl",
+                "species": "Grimmsnarl",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "protect",
+                  "powerwhip",
+                  "fakeout"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "toxicroak",
+              "speed": 85,
+              "hpPct": 27,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Toxicroak",
+                "species": "Toxicroak",
+                "level": 50,
+                "ability": "anticipation",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "bulletpunch",
+                  "drainpunch",
+                  "lowkick"
+                ],
+                "item": "metalcoat"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "perrserker",
+              "speed": 50,
+              "hpPct": 47,
+              "role": "fakeout",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Perrserker",
+                "species": "Perrserker",
+                "level": 50,
+                "ability": "toughclaws",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "seedbomb",
+                  "fakeout",
+                  "protect"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "arcanine",
+              "speed": 90,
+              "hpPct": 36,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Arcanine-Hisui",
+                "species": "Arcanine-Hisui",
+                "level": 50,
+                "ability": "flashfire",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "smartstrike",
+                  "wildcharge",
+                  "extremespeed"
+                ],
+                "item": "metalcoat"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "04-accuracy",
+      "kind": "accuracy",
+      "hpRange": [
+        30,
+        55
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "watchog",
+              "speed": 77,
+              "hpPct": 31,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Watchog",
+                "species": "Watchog",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "doubleedge",
+                  "lowkick",
+                  "seedbomb"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "typhlosion",
+              "speed": 95,
+              "hpPct": 42,
+              "role": "miss",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Typhlosion-Hisui",
+                "species": "Typhlosion-Hisui",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "wildcharge",
+                  "megakick",
+                  "doubleedge"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "wigglytuff",
+              "speed": 45,
+              "hpPct": 52,
+              "role": "miss",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Wigglytuff",
+                "species": "Wigglytuff",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "megakick",
+                  "doubleedge",
+                  "wildcharge"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "emboar",
+              "speed": 65,
+              "hpPct": 36,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Emboar",
+                "species": "Emboar",
+                "level": 50,
+                "ability": "reckless",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "headsmash",
+                  "lowkick",
+                  "drainpunch"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "05-immunity",
+      "kind": "immunity",
+      "hpRange": [
+        28,
+        54
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "maushold",
+              "speed": 111,
+              "hpPct": 30,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Maushold",
+                "species": "Maushold",
+                "level": 50,
+                "ability": "technician",
+                "gender": "N",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "doubleedge",
+                  "seedbomb",
+                  "aerialace"
+                ],
+                "item": "miracleseed"
+              }
+            },
+            {
+              "base": "conkeldurr",
+              "speed": 45,
+              "hpPct": 35,
+              "role": "normal",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Conkeldurr",
+                "species": "Conkeldurr",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "protect",
+                  "lowkick",
+                  "megakick"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "gogoat",
+              "speed": 68,
+              "hpPct": 46,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Gogoat",
+                "species": "Gogoat",
+                "level": 50,
+                "ability": "grasspelt",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "wildcharge",
+                  "doubleedge",
+                  "grassyglide"
+                ],
+                "item": "miracleseed"
+              }
+            },
+            {
+              "base": "annihilape",
+              "speed": 90,
+              "hpPct": 49,
+              "role": "ghost",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Annihilape",
+                "species": "Annihilape",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "shadowpunch",
+                  "protect",
+                  "doubleedge"
+                ],
+                "item": "spelltag"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "06-speed-tie",
+      "kind": "speed-tie",
+      "hpRange": [
+        40,
+        65
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "furfrou",
+              "speed": 102,
+              "hpPct": 46,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Furfrou",
+                "species": "Furfrou",
+                "level": 50,
+                "ability": "furcoat",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "protect",
+                  "wildcharge",
+                  "suckerpunch"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "toucannon",
+              "speed": 60,
+              "hpPct": 58,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Toucannon",
+                "species": "Toucannon",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 18,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 16
+                },
+                "moves": [
+                  "protect",
+                  "bravebird",
+                  "seedbomb"
+                ],
+                "item": "miracleseed"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "farfetchd",
+              "speed": 60,
+              "hpPct": 52,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Farfetch’d",
+                "species": "Farfetch’d",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 18,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 16
+                },
+                "moves": [
+                  "protect",
+                  "quickattack",
+                  "bravebird"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "diggersby",
+              "speed": 78,
+              "hpPct": 54,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Diggersby",
+                "species": "Diggersby",
+                "level": 50,
+                "ability": "hugepower",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "protect",
+                  "wildcharge",
+                  "lowkick"
+                ],
+                "item": "blackbelt"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "07-weight",
+      "kind": "weight",
+      "hpRange": [
+        35,
+        70
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "trevenant",
+              "speed": 56,
+              "hpPct": 43,
+              "role": "drain",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Trevenant",
+                "species": "Trevenant",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "seedbomb",
+                  "protect",
+                  "drainpunch"
+                ],
+                "item": "blackbelt"
+              }
+            },
+            {
+              "base": "inteleon",
+              "speed": 120,
+              "hpPct": 60,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Inteleon",
+                "species": "Inteleon",
+                "level": 50,
+                "ability": "sniper",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "iceshard",
+                  "aquajet",
+                  "suckerpunch",
+                  "protect"
+                ],
+                "item": "blackglasses"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "pawmot",
+              "speed": 105,
+              "hpPct": 41,
+              "role": "lowkick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Pawmot",
+                "species": "Pawmot",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "seedbomb",
+                  "lowkick",
+                  "protect"
+                ],
+                "item": "blackbelt"
+              }
+            },
+            {
+              "base": "kleavor",
+              "speed": 85,
+              "hpPct": 57,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Kleavor",
+                "species": "Kleavor",
+                "level": 50,
+                "ability": "sharpness",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "quickattack",
+                  "xscissor",
+                  "protect",
+                  "aerialace"
+                ],
+                "item": "silverpowder"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "08-tailwind",
+      "kind": "tailwind",
+      "hpRange": [
+        42,
+        72
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "samurott",
+              "speed": 85,
+              "hpPct": 45,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Samurott-Hisui",
+                "species": "Samurott-Hisui",
+                "level": 50,
+                "ability": "sharpness",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "aquajet",
+                  "protect",
+                  "xscissor",
+                  "suckerpunch"
+                ],
+                "item": "mysticwater"
+              }
+            },
+            {
+              "base": "emboar",
+              "speed": 65,
+              "hpPct": 69,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Emboar",
+                "species": "Emboar",
+                "level": 50,
+                "ability": "reckless",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "doubleedge",
+                  "suckerpunch",
+                  "headsmash"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "pangoro",
+              "speed": 58,
+              "hpPct": 68,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Pangoro",
+                "species": "Pangoro",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "megakick",
+                  "xscissor",
+                  "drainpunch"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "watchog",
+              "speed": 77,
+              "hpPct": 59,
+              "role": "hit",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Watchog",
+                "species": "Watchog",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "protect",
+                  "doubleedge",
+                  "seedbomb",
+                  "lowkick"
+                ],
+                "item": "miracleseed"
+              }
+            }
+          ],
+          "tailwind": 1
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "09-recoil-orb",
+      "kind": "recoil-orb",
+      "hpRange": [
+        38,
+        70
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "arcanine",
+              "speed": 90,
+              "hpPct": 48,
+              "role": "recoil",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Arcanine-Hisui",
+                "species": "Arcanine-Hisui",
+                "level": 50,
+                "ability": "flashfire",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "aerialace",
+                  "extremespeed",
+                  "protect",
+                  "doubleedge"
+                ],
+                "item": "lifeorb"
+              }
+            },
+            {
+              "base": "roserade",
+              "speed": 90,
+              "hpPct": 63,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Roserade",
+                "species": "Roserade",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "protect",
+                  "grassyglide",
+                  "powerwhip"
+                ],
+                "item": "miracleseed"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "annihilape",
+              "speed": 90,
+              "hpPct": 41,
+              "role": "drain",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Annihilape",
+                "species": "Annihilape",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "protect",
+                  "shadowpunch",
+                  "drainpunch",
+                  "doubleedge"
+                ],
+                "item": "blackbelt"
+              }
+            },
+            {
+              "base": "toxicroak",
+              "speed": 85,
+              "hpPct": 51,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Toxicroak",
+                "species": "Toxicroak",
+                "level": 50,
+                "ability": "anticipation",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "protect",
+                  "fakeout",
+                  "lowkick"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "10-sucker",
+      "kind": "sucker",
+      "hpRange": [
+        40,
+        75
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "farfetchd",
+              "speed": 60,
+              "hpPct": 64,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Farfetch’d",
+                "species": "Farfetch’d",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "aerialace",
+                  "protect",
+                  "quickattack"
+                ],
+                "item": "sharpbeak"
+              }
+            },
+            {
+              "base": "furfrou",
+              "speed": 102,
+              "hpPct": 52,
+              "role": "suckerpunch",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Furfrou",
+                "species": "Furfrou",
+                "level": 50,
+                "ability": "furcoat",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "wildcharge",
+                  "protect",
+                  "doubleedge",
+                  "suckerpunch"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "inteleon",
+              "speed": 120,
+              "hpPct": 43,
+              "role": "dance",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Inteleon",
+                "species": "Inteleon",
+                "level": 50,
+                "ability": "sniper",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "protect",
+                  "swordsdance",
+                  "suckerpunch",
+                  "iceshard"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "roserade",
+              "speed": 90,
+              "hpPct": 71,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Roserade",
+                "species": "Roserade",
+                "level": 50,
+                "ability": "technician",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "powerwhip",
+                  "seedbomb",
+                  "protect"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "11-grass",
+      "kind": "grass",
+      "hpRange": [
+        45,
+        80
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "grimmsnarl",
+              "speed": 60,
+              "hpPct": 80,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Grimmsnarl",
+                "species": "Grimmsnarl",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "protect",
+                  "drainpunch",
+                  "megakick",
+                  "lowkick"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "wigglytuff",
+              "speed": 45,
+              "hpPct": 56,
+              "role": "drain",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Wigglytuff",
+                "species": "Wigglytuff",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "drainpunch",
+                  "protect",
+                  "doubleedge",
+                  "wildcharge"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "ariados",
+              "speed": 40,
+              "hpPct": 66,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Ariados",
+                "species": "Ariados",
+                "level": 50,
+                "ability": "sniper",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "protect",
+                  "smartstrike",
+                  "suckerpunch",
+                  "megahorn"
+                ],
+                "item": "metalcoat"
+              }
+            },
+            {
+              "base": "gogoat",
+              "speed": 68,
+              "hpPct": 45,
+              "role": "grassyglide",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Gogoat",
+                "species": "Gogoat",
+                "level": 50,
+                "ability": "grasspelt",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "hornleech",
+                  "protect",
+                  "seedbomb",
+                  "grassyglide"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 2
+    },
+    {
+      "split": "frozen",
+      "id": "12-stages",
+      "kind": "stages",
+      "hpRange": [
+        50,
+        80
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "perrserker",
+              "speed": 50,
+              "hpPct": 53,
+              "role": "dance",
+              "atk": -1,
+              "def": 0,
+              "set": {
+                "name": "Perrserker",
+                "species": "Perrserker",
+                "level": 50,
+                "ability": "toughclaws",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "seedbomb",
+                  "swordsdance",
+                  "xscissor",
+                  "protect"
+                ],
+                "item": "miracleseed"
+              }
+            },
+            {
+              "base": "espathra",
+              "speed": 105,
+              "hpPct": 52,
+              "role": "",
+              "atk": 0,
+              "def": 1,
+              "set": {
+                "name": "Espathra",
+                "species": "Espathra",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "quickattack",
+                  "aerialace",
+                  "lowkick",
+                  "protect"
+                ],
+                "item": "sharpbeak"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "typhlosion",
+              "speed": 95,
+              "hpPct": 71,
+              "role": "",
+              "atk": 0,
+              "def": -1,
+              "set": {
+                "name": "Typhlosion-Hisui",
+                "species": "Typhlosion-Hisui",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "lowkick",
+                  "protect",
+                  "doubleedge",
+                  "aerialace"
+                ],
+                "item": "sharpbeak"
+              }
+            },
+            {
+              "base": "falinks",
+              "speed": 75,
+              "hpPct": 57,
+              "role": "dance",
+              "atk": 1,
+              "def": 0,
+              "set": {
+                "name": "Falinks",
+                "species": "Falinks",
+                "level": 50,
+                "ability": "defiant",
+                "gender": "N",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "smartstrike",
+                  "protect",
+                  "swordsdance",
+                  "seedbomb"
+                ],
+                "item": "metalcoat"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "13-bulk",
+      "kind": "bulk",
+      "hpRange": [
+        70,
+        98
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "conkeldurr",
+              "speed": 45,
+              "hpPct": 87,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Conkeldurr",
+                "species": "Conkeldurr",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "protect",
+                  "doubleedge",
+                  "highhorsepower",
+                  "machpunch"
+                ],
+                "item": "softsand"
+              }
+            },
+            {
+              "base": "diggersby",
+              "speed": 78,
+              "hpPct": 80,
+              "role": "miss",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Diggersby",
+                "species": "Diggersby",
+                "level": 50,
+                "ability": "hugepower",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "protect",
+                  "lowkick",
+                  "quickattack",
+                  "megakick"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "maushold",
+              "speed": 111,
+              "hpPct": 79,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Maushold",
+                "species": "Maushold",
+                "level": 50,
+                "ability": "technician",
+                "gender": "N",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "seedbomb",
+                  "lowkick",
+                  "aerialace",
+                  "protect"
+                ],
+                "item": "miracleseed"
+              }
+            },
+            {
+              "base": "furfrou",
+              "speed": 102,
+              "hpPct": 85,
+              "role": "bulk",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Furfrou",
+                "species": "Furfrou",
+                "level": 50,
+                "ability": "furcoat",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "suckerpunch",
+                  "wildcharge",
+                  "protect",
+                  "doubleedge"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "14-no-protect",
+      "kind": "no-protect",
+      "hpRange": [
+        52,
+        82
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "toucannon",
+              "speed": 60,
+              "hpPct": 81,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Toucannon",
+                "species": "Toucannon",
+                "level": 50,
+                "ability": "keeneye",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "bravebird",
+                  "seedbomb",
+                  "aerialace",
+                  "drillpeck"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "kleavor",
+              "speed": 85,
+              "hpPct": 54,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Kleavor",
+                "species": "Kleavor",
+                "level": 50,
+                "ability": "sharpness",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "aerialace",
+                  "quickattack",
+                  "xscissor",
+                  "doubleedge"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "pawmot",
+              "speed": 105,
+              "hpPct": 70,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Pawmot",
+                "species": "Pawmot",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "fakeout",
+                  "lowkick",
+                  "machpunch",
+                  "seedbomb"
+                ],
+                "item": ""
+              }
+            },
+            {
+              "base": "wyrdeer",
+              "speed": 65,
+              "hpPct": 56,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Wyrdeer",
+                "species": "Wyrdeer",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "highhorsepower",
+                  "megahorn",
+                  "wildcharge",
+                  "doubleedge"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    },
+    {
+      "split": "frozen",
+      "id": "15-two-timers",
+      "kind": "two-timers",
+      "hpRange": [
+        60,
+        95
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "pangoro",
+              "speed": 58,
+              "hpPct": 94,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Pangoro",
+                "species": "Pangoro",
+                "level": 50,
+                "ability": "ironfist",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "dragonclaw",
+                  "megakick",
+                  "xscissor",
+                  "drainpunch"
+                ],
+                "item": "dragonfang"
+              }
+            },
+            {
+              "base": "perrserker",
+              "speed": 50,
+              "hpPct": 82,
+              "role": "fakeout",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Perrserker",
+                "species": "Perrserker",
+                "level": 50,
+                "ability": "toughclaws",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "aerialace",
+                  "protect",
+                  "fakeout",
+                  "seedbomb"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "grimmsnarl",
+              "speed": 60,
+              "hpPct": 76,
+              "role": "",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Grimmsnarl",
+                "species": "Grimmsnarl",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "suckerpunch",
+                  "powerwhip",
+                  "megakick",
+                  "drainpunch"
+                ],
+                "item": "miracleseed"
+              }
+            },
+            {
+              "base": "gogoat",
+              "speed": 68,
+              "hpPct": 61,
+              "role": "grassyglide",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Gogoat",
+                "species": "Gogoat",
+                "level": 50,
+                "ability": "grasspelt",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 2,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 32
+                },
+                "moves": [
+                  "wildcharge",
+                  "hornleech",
+                  "protect",
+                  "grassyglide"
+                ],
+                "item": ""
+              }
+            }
+          ],
+          "tailwind": 1
+        }
+      ],
+      "grassy": 1
+    },
+    {
+      "split": "frozen",
+      "id": "16-full-hp",
+      "kind": "full-hp",
+      "hpRange": [
+        100,
+        100
+      ],
+      "sides": [
+        {
+          "team": [
+            {
+              "base": "wigglytuff",
+              "speed": 45,
+              "hpPct": 100,
+              "role": "drain",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Wigglytuff",
+                "species": "Wigglytuff",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Jolly",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "protect",
+                  "doubleedge",
+                  "megakick",
+                  "drainpunch"
+                ],
+                "item": "blackbelt"
+              }
+            },
+            {
+              "base": "espathra",
+              "speed": 105,
+              "hpPct": 100,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Espathra",
+                "species": "Espathra",
+                "level": 50,
+                "ability": "frisk",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 22,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 12
+                },
+                "moves": [
+                  "doubleedge",
+                  "protect",
+                  "quickattack",
+                  "lowkick"
+                ],
+                "item": "silkscarf"
+              }
+            }
+          ],
+          "tailwind": 0
+        },
+        {
+          "team": [
+            {
+              "base": "arcanine",
+              "speed": 90,
+              "hpPct": 100,
+              "role": "recoil",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Arcanine-Hisui",
+                "species": "Arcanine-Hisui",
+                "level": 50,
+                "ability": "flashfire",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 32,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 2
+                },
+                "moves": [
+                  "aerialace",
+                  "doubleedge",
+                  "protect",
+                  "extremespeed"
+                ],
+                "item": "silkscarf"
+              }
+            },
+            {
+              "base": "ariados",
+              "speed": 40,
+              "hpPct": 100,
+              "role": "quick",
+              "atk": 0,
+              "def": 0,
+              "set": {
+                "name": "Ariados",
+                "species": "Ariados",
+                "level": 50,
+                "ability": "sniper",
+                "gender": "M",
+                "nature": "Adamant",
+                "evs": {
+                  "hp": 10,
+                  "atk": 32,
+                  "def": 0,
+                  "spa": 0,
+                  "spd": 0,
+                  "spe": 24
+                },
+                "moves": [
+                  "smartstrike",
+                  "xscissor",
+                  "protect",
+                  "shadowsneak"
+                ],
+                "item": "spelltag"
+              }
+            }
+          ],
+          "tailwind": 0
+        }
+      ],
+      "grassy": 0
+    }
+  ],
+  "planSha256": "6f844242c6986d310d47915bb364ad138c332b48ef615de81c285c7206266605",
+  "provenance": [
+    {
+      "dir": "data/champions-replays/doubles",
+      "count": 30,
+      "idsSha256": "67bcac37acd8ef86bad5dcc92153a7ebec62e584ae0d8a169faa20a976130afb"
+    },
+    {
+      "dir": ".pruning-cache/train-replays/doubles",
+      "count": 240,
+      "idsSha256": "1882c9a5c91d9a585d4beb9e8a56315e31b774affb94ebff0b3c61979d4033bd"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual, parseArgs, promisify} from 'node:util';
 import {difference, expectedScore, verifyWeights} from '../dist/src/analysis/certificate-math.js';
 import {solveZeroSumMatrix} from '../dist/src/matrix-game.js';
@@ -14,6 +15,8 @@ import {decodeSessionSnapshot, encodeAdvanceOptions, encodeSessionOptions} from 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const now = () => performance.now();
 const execFileAsync = promisify(execFile);
+const weightScale = 2 ** 32;
+const entry = process.argv[1] && pathToFileURL(process.argv[1]).href;
 
 function options() {
   const {positionals, values} = parseArgs({
@@ -21,6 +24,11 @@ function options() {
     options: {
       prepared: {type: 'string'},
       full: {type: 'boolean', default: false},
+      sensitivity: {type: 'boolean', default: false},
+      direct: {type: 'boolean', default: false},
+      'target-pp': {type: 'string'},
+      rollouts: {type: 'string'},
+      seed: {type: 'string'},
       seconds: {type: 'string', default: '180'},
       depth: {type: 'string', default: '10'},
       workers: {type: 'string', default: '1'},
@@ -31,16 +39,23 @@ function options() {
   });
   const seconds = Number(values.seconds), depth = Number(values.depth);
   const ms = Math.round(seconds * 1000);
+  const rollouts = Number(values.rollouts ?? 512), seed = Number(values.seed ?? 0);
+  const targetPp = values['target-pp'] === undefined ? undefined : Number(values['target-pp']);
   const nativeMiB = Number(values['native-mib']);
   const maxBytes = Math.floor(nativeMiB * 1024 ** 2);
   if ((values.prepared === undefined ? positionals.length !== 1 : !values.prepared || positionals.length !== 0) ||
-      !values.out || !values.binary || !['1', '2'].includes(values.workers) ||
+      [values.full, values.sensitivity, values.direct].filter(Boolean).length > 1 ||
+      (targetPp !== undefined && (!values.direct || values.workers === '1' ||
+        !Number.isInteger(targetPp) || targetPp < 1 || targetPp > 100)) ||
+      (!values.direct && (values.seed !== undefined || values.rollouts !== undefined)) ||
+      ![values.seed, values.rollouts].every(v => v === undefined || /^\d+$/.test(v)) ||
+      ![rollouts, seed].every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff) || !values.out || !values.binary || !(values.direct ? ['1', '2', '4'] : ['1', '2']).includes(values.workers) ||
       !Number.isSafeInteger(ms) || ms < 1 || !Number.isSafeInteger(depth) || depth < 1 || depth > 32 ||
       !values['native-mib'].trim() || !Number.isSafeInteger(maxBytes) || maxBytes < 0 ||
       (nativeMiB > 0 && maxBytes === 0)) {
-    throw new Error('Usage: node scripts/vgc-sided.mjs (KEY | --prepared DIR) --seconds 180 --depth 10 --out FILE [--workers 1|2] [--full] [--native-mib 0] [--binary PATH]');
+    throw new Error('Usage: node scripts/vgc-sided.mjs (KEY | --prepared DIR) --seconds 180 --depth 10 --out FILE [--workers 1|2|4 (4 requires --direct)] [--full|--sensitivity|--direct [--rollouts N] [--seed N] [--target-pp 1..100 (requires 2 or 4 workers)]] [--native-mib 0] [--binary PATH]');
   }
-  return {key: positionals[0], prepared: values.prepared, full: values.full, seconds, ms, depth, workers: Number(values.workers),
+  return {key: positionals[0], prepared: values.prepared, full: values.full, sensitivity: values.sensitivity, direct: values.direct, rollouts, seed, targetPp, seconds, ms, depth, workers: Number(values.workers),
     nativeMiB, maxBytes, binary: resolve(values.binary), out: values.out};
 }
 
@@ -85,7 +100,7 @@ function readPrepared({prepared}) {
 function prepare({binary}, {ctxBuf, stateBuf, metadata, describe}) {
   const addonPath = resolve('dist/native/vgc_core.node');
   const addon = createRequire(import.meta.url)(addonPath);
-  // Decode the very same ABI payloads that the two CLI runs must reproduce.
+  // Decode the very same ABI payloads that each CLI proof must reproduce.
   const actionBytes = [0, 1].map(side => addon.legalActionsNative(ctxBuf, stateBuf, side));
   const legal = actionBytes.map(bytes => decodeSideActionList(bytes));
   if (legal.some(list => !list.length)) throw new Error('Expected a nonterminal root');
@@ -119,9 +134,12 @@ function checkActionBytes(actual, expected, side) {
   }
 }
 
-async function runSide(opts, files, side, {legal, actionBytes, input, ctxBuf, stateBuf}, running) {
+async function runCli(opts, files, side, {input, ctxBuf, stateBuf}, running) {
   const start = now();
-  const job = execFileAsync(opts.binary, [...files, String(side), String(opts.depth), String(opts.ms), ...(opts.full ? ['--full'] : [])], {
+  const flags = opts.full ? ['--full'] : opts.sensitivity ? ['--sensitivity'] :
+    opts.direct ? ['--direct', String(opts.rollouts), String(opts.seed), ...(opts.workers === 4 ? ['--parallel'] : [])] : [];
+  if (opts.targetPp !== undefined) flags.push('--target-pp', String(opts.targetPp));
+  const job = execFileAsync(opts.binary, [...files, String(side), String(opts.depth), String(opts.ms), ...flags], {
     encoding: 'utf8', maxBuffer: 64 * 1024 ** 2,
     env: {...process.env, RAYON_NUM_THREADS: '1'},
   });
@@ -138,12 +156,15 @@ async function runSide(opts, files, side, {legal, actionBytes, input, ctxBuf, st
     running.delete(child);
   }
   const elapsedMs = now() - start;
-  const data = JSON.parse(stdout);
-  checkActionBytes(data?.actionBytes, actionBytes, side);
   if (hash(readFileSync(opts.binary)) !== input.binarySha256 ||
       !readFileSync(files[0]).equals(ctxBuf) || !readFileSync(files[1]).equals(stateBuf)) {
     throw new Error(`CLI binary or battle input changed during side ${side}`);
   }
+  return {data: JSON.parse(stdout), elapsedMs};
+}
+
+function readSide(data, side, {legal, actionBytes}, elapsedMs) {
+  checkActionBytes(data?.actionBytes, actionBytes, side);
   const {rows, scores, stats} = data;
   if (data.side !== side || !Array.isArray(rows) || !Array.isArray(scores) ||
       !stats || typeof stats !== 'object' || Array.isArray(stats) ||
@@ -157,17 +178,52 @@ async function runSide(opts, files, side, {legal, actionBytes, input, ctxBuf, st
   const timedOut = stats.timedOut ?? stats.timed_out ?? stats.timeout;
   const stopReason = data.stopReason ?? data.stop_reason ?? stats.stopReason ?? stats.stop_reason ??
     stats.stop ?? (timedOut === true ? 'time' : timedOut === false ? 'completed' : 'not_reported');
+  // A paired invocation has only one process wall clock. Keep each side's
+  // own duration here and account for launch and exit once in sideWallMs.
+  if (elapsedMs === undefined) {
+    if (typeof stats.direct !== 'boolean' || !Number.isFinite(stats.prepareMs + stats.searchMs)) {
+      throw new Error(`Invalid paired statistics for side ${side}`);
+    }
+    elapsedMs = stats.prepareMs + stats.searchMs;
+  }
   return {side, rows, scores, stats, stopReason, elapsedMs, actionBytesVerified: true};
+}
+
+function checkPair(pair, sides, {ctxBuf, stateBuf}, workers) {
+  if (!isDeepStrictEqual(pair.input?.context, [...ctxBuf]) || !isDeepStrictEqual(pair.input?.state, [...stateBuf])) {
+    throw new Error('Paired proof does not match the battle input');
+  }
+  if (pair.weightScale !== weightScale || !Array.isArray(pair.witnesses) || pair.witnesses.length !== 2 ||
+      !pair.witnesses.every(w => Array.isArray(w?.weightUnits))) {
+    throw new Error('Invalid paired strategy weights');
+  }
+  // Rust can fall back to a single proof thread per side after admission.
+  const threads = workers === 4 && sides.every(s => s.stats.direct === true) ? 4 : 2;
+  if (pair.threads !== threads) throw new Error('Inconsistent paired thread count');
+  for (const key of ['prepareMs', 'searchMs', 'sidedVerifyMs', 'totalMs']) {
+    const value = pair.timing?.[key];
+    if (!Number.isFinite(value) || value < 0) throw new Error(`Invalid paired timing: ${key}`);
+  }
 }
 
 async function runSides(opts, files, prepared) {
   const running = new Set();
-  const run = side => runSide(opts, files, side, prepared, running);
-  if (opts.workers === 1) return [await run(0), await run(1)];
+  if (opts.direct && opts.workers > 1) {
+    const {data} = await runCli(opts, files, 'both', prepared, running);
+    if ((data.targetPp ?? undefined) !== opts.targetPp) throw new Error('Unexpected target width');
+    if (!Array.isArray(data.sides) || data.sides.length !== 2) throw new Error('Expected two paired proofs');
+    const sides = data.sides.map((proof, i) => readSide(proof, i, prepared));
+    return {sides, pair: data};
+  }
+  const run = async side => {
+    const {data, elapsedMs} = await runCli(opts, files, side, prepared, running);
+    return readSide(data, side, prepared, elapsedMs);
+  };
+  if (opts.workers === 1) return {sides: [await run(0), await run(1)]};
 
   const jobs = [run(0), run(1)];
   try {
-    return await Promise.all(jobs);
+    return {sides: await Promise.all(jobs)};
   } catch (error) {
     // This also covers malformed output and failed action or input checks.
     const stop = signal => {
@@ -183,9 +239,23 @@ async function runSides(opts, files, prepared) {
   }
 }
 
+// A pure proof keeps its binary64 scores. For a mixture, Rust rounds down
+// each score and then the integer dot product (solver/sided/witness.rs).
+function priceUnits(weightUnits, scores) {
+  const pure = weightUnits.indexOf(weightScale);
+  if (pure >= 0) return scores[pure].slice();
+  return scores[0].map((_, j) => {
+    let dot = 0n;
+    for (const [k, w] of weightUnits.entries()) {
+      if (w) dot += BigInt(w) * BigInt(Math.floor(scores[k][j] * weightScale));
+    }
+    return Number(dot >> 32n) / weightScale;
+  });
+}
+
 // Rows always belong to the player proving a floor. For side 1, replies
 // enumerate all original P1 rows. Preserve every positive weight and reply.
-function certify({side, rows, scores}, actions) {
+function certify({side, rows, scores, witness}, actions) {
   const replies = actions[1 - side];
   const trivial = !rows.length;
   // A deadline before the first completed row gives only the trivial floor.
@@ -193,11 +263,20 @@ function certify({side, rows, scores}, actions) {
     rows = [0];
     scores = [replies.map(() => 0)];
   }
-  const {p1: weights} = solveZeroSumMatrix(scores);
+  const units = witness?.weightUnits;
+  if (units !== undefined && (trivial || !Array.isArray(units) || !units.every(Number.isSafeInteger) ||
+      (witness.weightScale !== undefined && witness.weightScale !== weightScale))) {
+    throw new Error(`Invalid integer weights for side ${side}`);
+  }
+  const weights = units ? units.map(w => w / weightScale) : solveZeroSumMatrix(scores).p1;
   const mix = verifyWeights(weights, rows.length);
-  if (!mix) throw new Error(`Invalid strategy for side ${side}`);
-  const replyScores = replies.map((_, j) => mix.expectation(scores.map(row => row[j]), false));
+  if (!mix || (units && mix.normalized)) throw new Error(`Invalid strategy for side ${side}`);
+  const replyScores = units ? priceUnits(units, scores) :
+    replies.map((_, j) => mix.expectation(scores.map(row => row[j]), false));
   const guarantee = Math.min(...replyScores);
+  if (units && (witness.guarantee !== guarantee || !isDeepStrictEqual(witness.replyScores, replyScores))) {
+    throw new Error(`Inconsistent paired reply scores or guarantee for side ${side}`);
+  }
   const label = ({index, name, command, slots}) => name === undefined ? {index, slots} : {index, name, command};
   const support = weights.flatMap((weight, k) => {
     if (!weight) return [];
@@ -206,7 +285,8 @@ function certify({side, rows, scores}, actions) {
   });
   const worstReplies = replies.flatMap((action, j) =>
     replyScores[j] === guarantee ? [label(action)] : []);
-  return {side, guarantee, trivial, normalized: mix.normalized, support, replyScores, worstReplies};
+  return {side, guarantee, trivial, normalized: mix.normalized, support, replyScores, worstReplies,
+    ...(units && {weightScale, weightUnits: units})};
 }
 
 function interval(lower, upper) {
@@ -253,9 +333,10 @@ function runNative({ctxBuf, stateBuf, legal, addon}, {ms, maxBytes}) {
   return {report, result};
 }
 
-function mergeNative({side, rows, scores}, order, result) {
+function mergeNative({side, rows, scores, witness}, order, result) {
   const candidates = new Map(rows.map((i, r) => [i, scores[r]]));
   const own = order[side], replies = order[1 - side];
+  let improved = false;
   const merged = own.map((a, i) => replies.map((b, j) => {
     // i, j are legal indices. a, b are sorted snapshot indices. P2 proposes
     // columns, so negate and transpose the native utility interval for P2.
@@ -268,15 +349,21 @@ function mergeNative({side, rows, scores}, order, result) {
     if (score > 0 && score > expectedScore(side === 0 ? hi : -lo, false)) {
       throw new Error(`CLI side ${side} exceeds native ceiling at action ${i}, reply ${j}`);
     }
+    if (floor > score) improved = true;
     return Math.max(floor, score);
   }));
+  // Adding only zero rows doesn't justify replacing a paired witness.
+  if (!improved && witness.weightUnits) return {side, rows, scores, witness};
   return {side, rows: own.map((_, i) => i), scores: merged};
 }
 
 function checkCells([p1, p2]) {
   for (const [r, i] of p1.rows.entries()) {
     for (const [c, j] of p2.rows.entries()) {
-      if (p1.scores[r][j] > difference(1, p2.scores[c][i], false)) {
+      // For validated [0, 1] scores a conflict requires at least one
+      // entry >= 1/2. Sterbenz's lemma makes its complement exact.
+      const a = p1.scores[r][j], b = p2.scores[c][i];
+      if (Math.max(a, b) >= 0.5 && Math.min(a, b) > 1 - Math.max(a, b)) {
         throw new Error(`Conflicting certificates at native cell (${i}, ${j})`);
       }
     }
@@ -286,31 +373,35 @@ function checkCells([p1, p2]) {
 async function main() {
   const parseStart = now();
   const opts = options();
-  const parseMs = now() - parseStart;
   const read = opts.prepared ? readPrepared : await replayReader();
   const sessions = opts.maxBytes > 0 ? await import('../dist/src/native/index.js') : null;
-  const start = now() - parseMs;
+  const start = parseStart;
   const prepared = prepare(opts, read(opts));
   if (sessions && !sessions.hasNativeSessions(prepared.addon)) throw new Error('Native session API unavailable');
   const {ctxBuf, stateBuf, input} = prepared;
   const dir = mkdtempSync(join(tmpdir(), 'vgc-sided-'));
-  let sides, inputPrepareMs, sideWallMs;
+  let sides, pair, inputPrepareMs, sideWallMs;
   try {
     const files = [join(dir, 'ctx.bin'), join(dir, 'state.bin')];
     writeFileSync(files[0], ctxBuf);
     writeFileSync(files[1], stateBuf);
     const sideStart = now();
     inputPrepareMs = sideStart - start;
-    sides = await runSides(opts, files, prepared);
+    ({sides, pair} = await runSides(opts, files, prepared));
     sideWallMs = now() - sideStart;
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
   const checkStart = now();
+  if (pair) checkPair(pair, sides, prepared, opts.workers);
   checkCells(sides);
-  for (const side of sides) side.witness = certify(side, input.actions);
+  for (const side of sides) {
+    side.witness = certify({...side, witness: pair?.witnesses[side.side]}, input.actions);
+  }
   const sidedRoot = rootOf(sides.map(s => s.witness));
-  const sidedVerifyMs = now() - checkStart;
+  if (pair && !isDeepStrictEqual(sidedRoot, pair.root)) throw new Error('Inconsistent paired root interval');
+  const paired = pair?.timing;
+  const sidedVerifyMs = (paired?.sidedVerifyMs ?? 0) + (now() - checkStart);
   let root = sidedRoot, native, merged;
   if (opts.maxBytes > 0) {
     const {report, result} = runNative(prepared, opts);
@@ -318,7 +409,7 @@ async function main() {
     const mergeStart = now();
     const matrices = sides.map(side => mergeNative(side, native.legalToSnapshot, result));
     checkCells(matrices);
-    const witnesses = matrices.map(matrix => certify(matrix, input.actions));
+    const witnesses = matrices.map(matrix => matrix.witness ?? certify(matrix, input.actions));
     const verified = rootOf(witnesses);
     merged = {root: verified, witnesses, verifyMs: now() - mergeStart};
     // Keep the root reproducible using just the exported strategy witnesses.
@@ -329,19 +420,24 @@ async function main() {
   const sidePrepareMs = sides.map(s => s.stats.prepareMs ?? 0);
   const sideSearchMs = sides.map((s, i) => s.stats.searchMs ?? Math.max(0, s.elapsedMs - sidePrepareMs[i]));
   const sideSearchSumMs = sideSearchMs[0] + sideSearchMs[1];
-  // Parallel preparation and search follow the same longest reported path.
+  // The paired CLI measures shared preparation and wall search directly.
+  // Independent processes use the longest reported path for both phases.
   // sideWallMs measures the whole CLI phase, including launch and validation.
   const duration = i => sidePrepareMs[i] + sideSearchMs[i];
   const criticalSide = opts.workers === 1 ? null : (duration(0) >= duration(1) ? 0 : 1);
+  const proofPrepareMs = paired?.prepareMs ??
+    (criticalSide === null ? sidePrepareMs[0] + sidePrepareMs[1] : sidePrepareMs[criticalSide]);
+  const proofSearchMs = paired?.searchMs ?? (criticalSide === null ? sideSearchSumMs : sideSearchMs[criticalSide]);
   const timing = {
-    inputPrepareMs, sideMs, sideWallMs, sidePrepareMs, sideSearchMs, sideSearchSumMs, criticalSide, sidedVerifyMs,
+    inputPrepareMs, sideMs, sideWallMs, sidePrepareMs, sideSearchMs, sideSearchSumMs, criticalSide, paired, sidedVerifyMs,
     nativeMs: native?.elapsedMs ?? 0, mergeVerifyMs: merged?.verifyMs ?? 0,
-    prepareMs: inputPrepareMs + (criticalSide === null ? sidePrepareMs[0] + sidePrepareMs[1] : sidePrepareMs[criticalSide])
-      + (native?.stats.prepareMs ?? 0),
-    searchMs: (criticalSide === null ? sideSearchSumMs : sideSearchMs[criticalSide]) + (native?.advanceSearchMs ?? 0),
+    prepareMs: inputPrepareMs + proofPrepareMs + (native?.stats.prepareMs ?? 0),
+    searchMs: proofSearchMs + (native?.advanceSearchMs ?? 0),
     totalMs: now() - start,
   };
-  const concurrency = {workers: opts.workers, threadsPerWorker: 1, threads: opts.workers};
+  const workers = Math.min(opts.workers, 2);
+  const threads = pair?.threads ?? workers;
+  const concurrency = {workers, threadsPerWorker: threads / workers, threads};
   const report = {
     input, options: opts, node: process.version, ...concurrency, warmup: 0, runs: 1,
     scale: 'P1 win + half draw. Each side proves its own floor against all replies in native legal order.',
@@ -356,4 +452,6 @@ async function main() {
   console.log(JSON.stringify({key: opts.key, prepared: opts.prepared, out: opts.out, ...concurrency, root, sidedRoot, timing}));
 }
 
-await main();
+export {certify, checkCells, rootOf};
+
+if (entry === import.meta.url) await main();
