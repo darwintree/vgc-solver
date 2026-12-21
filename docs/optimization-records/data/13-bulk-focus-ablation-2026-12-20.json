@@ -1,0 +1,1951 @@
+{
+  "axes": {
+    "source": "600f027 + working tree",
+    "profile": "release-iter",
+    "backend": "vgc-sided --direct",
+    "rustc": "1.90.0",
+    "node": "24.20.0",
+    "sim": "0.11.2",
+    "warmup": 0,
+    "n": 1,
+    "initialPp": [
+      [
+        20,
+        8,
+        16,
+        20
+      ],
+      [
+        12,
+        16,
+        20,
+        8
+      ],
+      [
+        20,
+        16,
+        8,
+        16
+      ],
+      [
+        8,
+        8,
+        20,
+        12
+      ]
+    ],
+    "depth": 32,
+    "weightScale": 4294967296,
+    "approximate": false,
+    "cases": [
+      {
+        "file": "baseline/1-1000.json",
+        "sha256": "7e264576469cb71336baa24932ef7bc54d653fe94906846a127f51a35f67c744",
+        "binarySha256": "a06d7f06797df4859cdf098970b8cbfe8c9fa632e792e57d1d53b5173a035ad1",
+        "grid": 1,
+        "ms": 1000,
+        "root": {
+          "lower": 0.0,
+          "upper": 1.0,
+          "width": 1.0,
+          "widthPp": 100.0,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 0.0,
+            "stop": "time",
+            "directPool": 1,
+            "states": 6025,
+            "values": 36373219,
+            "refinements": 0,
+            "finishedDepth": 0,
+            "searchMs": 994.6535560000001,
+            "horizon": 16,
+            "hpProjections": 0,
+            "rollouts": 0,
+            "worst": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40,
+              41,
+              42,
+              43,
+              44,
+              45,
+              46,
+              47,
+              48,
+              49,
+              50,
+              51,
+              52,
+              53,
+              54,
+              55,
+              56,
+              57,
+              58,
+              59,
+              60,
+              61,
+              62,
+              63,
+              64,
+              65,
+              66,
+              67,
+              68,
+              69,
+              70,
+              71,
+              72,
+              73,
+              74,
+              75,
+              76,
+              77,
+              78,
+              79,
+              80,
+              81,
+              82,
+              83,
+              84,
+              85,
+              86,
+              87,
+              88,
+              89,
+              90,
+              91,
+              92,
+              93,
+              94,
+              95,
+              96,
+              97,
+              98,
+              99
+            ],
+            "weights": {
+              "59": 4294967296
+            },
+            "replies": {
+              "31": 0.0,
+              "39": 0.0,
+              "40": 0.0,
+              "49": 0.0
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.0,
+            "stop": "time",
+            "directPool": 1,
+            "states": 5760,
+            "values": 32817216,
+            "refinements": 0,
+            "finishedDepth": 1,
+            "searchMs": 1000.842373,
+            "horizon": 16,
+            "hpProjections": 0,
+            "rollouts": 0,
+            "worst": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40,
+              41,
+              42,
+              43,
+              44,
+              45,
+              46,
+              47,
+              48,
+              49,
+              50,
+              51,
+              52,
+              53,
+              54,
+              55,
+              56,
+              57,
+              58,
+              59,
+              60,
+              61,
+              62,
+              63,
+              64,
+              65,
+              66,
+              67,
+              68,
+              69,
+              70,
+              71,
+              72,
+              73,
+              74,
+              75,
+              76,
+              77,
+              78,
+              79,
+              80,
+              81,
+              82,
+              83,
+              84,
+              85,
+              86,
+              87,
+              88,
+              89,
+              90,
+              91,
+              92,
+              93,
+              94,
+              95,
+              96,
+              97,
+              98,
+              99
+            ],
+            "weights": {
+              "68": 4294967296
+            },
+            "replies": {
+              "31": 0.0,
+              "39": 0.0,
+              "40": 0.0,
+              "49": 0.0
+            }
+          }
+        ],
+        "reprice": {
+          "file": "baseline/1-1000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 0,
+          "upper": 1,
+          "width": 1
+        },
+        "rssKiB": 969608,
+        "prepareMs": 0.052092,
+        "searchMs": 1002.026509,
+        "sidedVerifyMs": 0.080161,
+        "totalMs": 1002.2598929999999
+      },
+      {
+        "file": "baseline/3-3000.json",
+        "sha256": "81aab1c6d2fcd359afa0ed79e85349ad61bda4e1fb2689ec1284db8e50405dbb",
+        "binarySha256": "a06d7f06797df4859cdf098970b8cbfe8c9fa632e792e57d1d53b5173a035ad1",
+        "grid": 3,
+        "ms": 3000,
+        "root": {
+          "lower": 6.336718797683716e-06,
+          "upper": 0.6001071906648576,
+          "width": 0.6001008539460599,
+          "widthPp": 60.010085394605994,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 6.336718797683716e-06,
+            "stop": "time",
+            "directPool": 1,
+            "states": 6048,
+            "values": 36640085,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 2961.024443,
+            "horizon": 16,
+            "hpProjections": 0,
+            "rollouts": 0,
+            "worst": [
+              10,
+              18,
+              47,
+              48,
+              68,
+              80,
+              88
+            ],
+            "weights": {
+              "39": 2,
+              "40": 12954,
+              "49": 261810513,
+              "51": 4033143827
+            },
+            "replies": {
+              "31": 0.018056476721540093,
+              "39": 0.1062654904089868,
+              "40": 6.357906386256218e-06,
+              "49": 0.00018683704547584057
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.3998928093351424,
+            "stop": "time",
+            "directPool": 1,
+            "states": 5760,
+            "values": 32817216,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 2961.947806,
+            "horizon": 16,
+            "hpProjections": 2,
+            "rollouts": 0,
+            "worst": [
+              31,
+              39,
+              49
+            ],
+            "weights": {
+              "47": 401737655,
+              "48": 1776472926,
+              "67": 2116756715
+            },
+            "replies": {
+              "31": 0.3998928093351424,
+              "39": 0.3998928093351424,
+              "40": 0.501549085136503,
+              "49": 0.399892809567973
+            }
+          }
+        ],
+        "reprice": {
+          "file": "baseline/3-3000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 6.336792921721136e-06,
+          "upper": 0.6001071902987961,
+          "width": 0.6001008535058745
+        },
+        "rssKiB": 973196,
+        "prepareMs": 0.039446,
+        "searchMs": 2964.206041,
+        "sidedVerifyMs": 0.082995,
+        "totalMs": 2964.5232109999997
+      },
+      {
+        "file": "baseline/1-6000.json",
+        "sha256": "2b18495500ff5c1fe81c91ba46aaceaaf2ebebb9d155ef17a5903bbbe8c07eb7",
+        "binarySha256": "a06d7f06797df4859cdf098970b8cbfe8c9fa632e792e57d1d53b5173a035ad1",
+        "grid": 1,
+        "ms": 6000,
+        "root": {
+          "lower": 5.381857044994831e-05,
+          "upper": 0.5790066926274449,
+          "width": 0.5789528740569949,
+          "widthPp": 57.89528740569949,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 5.381857044994831e-05,
+            "stop": "completed",
+            "directPool": 1,
+            "states": 6048,
+            "values": 36640085,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 2949.648314,
+            "horizon": 16,
+            "hpProjections": 295,
+            "rollouts": 0,
+            "worst": [
+              18,
+              68,
+              80
+            ],
+            "weights": {
+              "39": 2,
+              "40": 43162710,
+              "49": 690261903,
+              "51": 3561542681
+            },
+            "replies": {
+              "31": 0.059709292370826006,
+              "39": 0.4989350310061127,
+              "40": 0.00020174426026642323,
+              "49": 0.002918973797932267
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.42099330737255514,
+            "stop": "completed",
+            "directPool": 1,
+            "states": 5760,
+            "values": 32817216,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 2874.044406,
+            "horizon": 16,
+            "hpProjections": 200,
+            "rollouts": 0,
+            "worst": [
+              31,
+              39,
+              49
+            ],
+            "weights": {
+              "47": 1087091112,
+              "48": 1512167814,
+              "67": 1695708370
+            },
+            "replies": {
+              "31": 0.4209933076053858,
+              "39": 0.42099330737255514,
+              "40": 0.4612613902427256,
+              "49": 0.4209933076053858
+            }
+          }
+        ],
+        "reprice": {
+          "file": "baseline/1-6000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 5.381885454389543e-05,
+          "upper": 0.5790066922374819,
+          "width": 0.5789528733829381
+        },
+        "rssKiB": 976856,
+        "prepareMs": 0.041698,
+        "searchMs": 2954.639444,
+        "sidedVerifyMs": 0.099923,
+        "totalMs": 2954.974806
+      },
+      {
+        "file": "baseline/3-10000.json",
+        "sha256": "2ed6c5487cf4bb7c8f2813e2c89714b3b290156192676f40454dc637723da3d2",
+        "binarySha256": "a06d7f06797df4859cdf098970b8cbfe8c9fa632e792e57d1d53b5173a035ad1",
+        "grid": 3,
+        "ms": 10000,
+        "root": {
+          "lower": 5.381857044994831e-05,
+          "upper": 0.5790066926274449,
+          "width": 0.5789528740569949,
+          "widthPp": 57.89528740569949,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 5.381857044994831e-05,
+            "stop": "time",
+            "directPool": 1,
+            "states": 15904,
+            "values": 164772400,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 9963.332076,
+            "horizon": 16,
+            "hpProjections": 295,
+            "rollouts": 0,
+            "worst": [
+              18,
+              68,
+              80
+            ],
+            "weights": {
+              "39": 2,
+              "40": 43162710,
+              "49": 690261903,
+              "51": 3561542681
+            },
+            "replies": {
+              "31": 0.059709292370826006,
+              "39": 0.4989350310061127,
+              "40": 0.00020174426026642323,
+              "49": 0.002918973797932267
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.42099330737255514,
+            "stop": "time",
+            "directPool": 1,
+            "states": 15616,
+            "values": 167292481,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 9963.299893,
+            "horizon": 16,
+            "hpProjections": 200,
+            "rollouts": 0,
+            "worst": [
+              31,
+              39,
+              49
+            ],
+            "weights": {
+              "47": 1087091112,
+              "48": 1512167814,
+              "67": 1695708370
+            },
+            "replies": {
+              "31": 0.4209933076053858,
+              "39": 0.42099330737255514,
+              "40": 0.4612613902427256,
+              "49": 0.4209933076053858
+            }
+          }
+        ],
+        "reprice": {
+          "file": "baseline/3-10000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 5.381885454389543e-05,
+          "upper": 0.5790066922374819,
+          "width": 0.5789528733829381
+        },
+        "rssKiB": 978636,
+        "prepareMs": 0.039682999999999996,
+        "searchMs": 9979.052964999999,
+        "sidedVerifyMs": 0.121465,
+        "totalMs": 9979.424307000001
+      },
+      {
+        "file": "baseline/3-30000.json",
+        "sha256": "583c66a89563e4d16db6bdbfcee91b93a5db71023bcb0d7c4a906e4a64c89787",
+        "binarySha256": "a06d7f06797df4859cdf098970b8cbfe8c9fa632e792e57d1d53b5173a035ad1",
+        "grid": 3,
+        "ms": 30000,
+        "root": {
+          "lower": 0.0007986605633050203,
+          "upper": 0.5593409929424524,
+          "width": 0.5585423323791474,
+          "widthPp": 55.85423323791474,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 0.0007986605633050203,
+            "stop": "time",
+            "directPool": 1,
+            "states": 36692,
+            "values": 557223897,
+            "refinements": 1,
+            "finishedDepth": 12,
+            "searchMs": 29960.809825999997,
+            "horizon": 16,
+            "hpProjections": 541,
+            "rollouts": 0,
+            "worst": [
+              18,
+              40,
+              68
+            ],
+            "weights": {
+              "39": 2,
+              "40": 9351181,
+              "49": 877495224,
+              "51": 3408120889
+            },
+            "replies": {
+              "31": 0.08663245150819421,
+              "39": 0.5782760877627879,
+              "40": 0.000798660796135664,
+              "49": 0.017894038697704673
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.44065900705754757,
+            "stop": "time",
+            "directPool": 1,
+            "states": 37353,
+            "values": 561060731,
+            "refinements": 1,
+            "finishedDepth": 12,
+            "searchMs": 29968.226774000002,
+            "horizon": 16,
+            "hpProjections": 395,
+            "rollouts": 0,
+            "worst": [
+              31,
+              39,
+              49
+            ],
+            "weights": {
+              "47": 1299017933,
+              "48": 1413832048,
+              "67": 1582117315
+            },
+            "replies": {
+              "31": 0.44065900705754757,
+              "39": 0.44065900705754757,
+              "40": 0.47847733669914305,
+              "49": 0.4406590072903782
+            }
+          }
+        ],
+        "reprice": {
+          "file": "baseline/3-30000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 0.0007986609088520771,
+          "upper": 0.5593409925764518,
+          "width": 0.5585423316675997
+        },
+        "rssKiB": 976364,
+        "prepareMs": 0.04985,
+        "searchMs": 29968.246988,
+        "sidedVerifyMs": 0.111031,
+        "totalMs": 29968.660912
+      },
+      {
+        "file": "patched/1-1000.json",
+        "sha256": "13ecd04747c5cf59c61e1c89a576c6d4e55c822a6887f36d43f8f8747e8d92fb",
+        "binarySha256": "a7834d8beba8c9a6eb9058bf4316ca9fe26a4a1bf30799301fceebf5e0bea010",
+        "grid": 1,
+        "ms": 1000,
+        "root": {
+          "lower": 0.0,
+          "upper": 1.0,
+          "width": 1.0,
+          "widthPp": 100.0,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 0.0,
+            "stop": "time",
+            "directPool": 1,
+            "states": 6048,
+            "values": 36640085,
+            "refinements": 0,
+            "finishedDepth": 1,
+            "searchMs": 1040.038112,
+            "horizon": 16,
+            "hpProjections": 0,
+            "rollouts": 0,
+            "worst": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40,
+              41,
+              42,
+              43,
+              44,
+              45,
+              46,
+              47,
+              48,
+              49,
+              50,
+              51,
+              52,
+              53,
+              54,
+              55,
+              56,
+              57,
+              58,
+              59,
+              60,
+              61,
+              62,
+              63,
+              64,
+              65,
+              66,
+              67,
+              68,
+              69,
+              70,
+              71,
+              72,
+              73,
+              74,
+              75,
+              76,
+              77,
+              78,
+              79,
+              80,
+              81,
+              82,
+              83,
+              84,
+              85,
+              86,
+              87,
+              88,
+              89,
+              90,
+              91,
+              92,
+              93,
+              94,
+              95,
+              96,
+              97,
+              98,
+              99
+            ],
+            "weights": {
+              "59": 4294967296
+            },
+            "replies": {
+              "31": 0.0,
+              "39": 0.0,
+              "40": 0.0,
+              "49": 0.0
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.0,
+            "stop": "time",
+            "directPool": 1,
+            "states": 6240,
+            "values": 38426343,
+            "refinements": 0,
+            "finishedDepth": 1,
+            "searchMs": 1046.811853,
+            "horizon": 16,
+            "hpProjections": 0,
+            "rollouts": 0,
+            "worst": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40,
+              41,
+              42,
+              43,
+              44,
+              45,
+              46,
+              47,
+              48,
+              49,
+              50,
+              51,
+              52,
+              53,
+              54,
+              55,
+              56,
+              57,
+              58,
+              59,
+              60,
+              61,
+              62,
+              63,
+              64,
+              65,
+              66,
+              67,
+              68,
+              69,
+              70,
+              71,
+              72,
+              73,
+              74,
+              75,
+              76,
+              77,
+              78,
+              79,
+              80,
+              81,
+              82,
+              83,
+              84,
+              85,
+              86,
+              87,
+              88,
+              89,
+              90,
+              91,
+              92,
+              93,
+              94,
+              95,
+              96,
+              97,
+              98,
+              99
+            ],
+            "weights": {
+              "68": 4294967296
+            },
+            "replies": {
+              "31": 0.0,
+              "39": 0.0,
+              "40": 0.0,
+              "49": 0.0
+            }
+          }
+        ],
+        "reprice": {
+          "file": "patched/1-1000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 0,
+          "upper": 1,
+          "width": 1
+        },
+        "rssKiB": 1044320,
+        "prepareMs": 0.059364,
+        "searchMs": 1047.1858240000001,
+        "sidedVerifyMs": 0.061224999999999995,
+        "totalMs": 1047.480192
+      },
+      {
+        "file": "patched/3-3000.json",
+        "sha256": "c3f1773381b1811b693bbb159ccb5e5cfe82ed039973ef096e3238bfa4350ed1",
+        "binarySha256": "a7834d8beba8c9a6eb9058bf4316ca9fe26a4a1bf30799301fceebf5e0bea010",
+        "grid": 3,
+        "ms": 3000,
+        "root": {
+          "lower": 5.381857044994831e-05,
+          "upper": 0.5689696411136538,
+          "width": 0.5689158225432038,
+          "widthPp": 56.89158225432038,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 5.381857044994831e-05,
+            "stop": "time",
+            "directPool": 1,
+            "states": 8736,
+            "values": 43967338,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 2960.6545899999996,
+            "horizon": 16,
+            "hpProjections": 295,
+            "rollouts": 0,
+            "worst": [
+              18,
+              68,
+              80
+            ],
+            "weights": {
+              "39": 2,
+              "40": 43162710,
+              "49": 690261903,
+              "51": 3561542681
+            },
+            "replies": {
+              "31": 0.059709292370826006,
+              "39": 0.4989350310061127,
+              "40": 0.00020174426026642323,
+              "49": 0.002918973797932267
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.4310303588863462,
+            "stop": "time",
+            "directPool": 1,
+            "states": 8032,
+            "values": 47069887,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 2960.465697,
+            "horizon": 16,
+            "hpProjections": 200,
+            "rollouts": 0,
+            "worst": [
+              31,
+              39,
+              49
+            ],
+            "weights": {
+              "47": 1005690742,
+              "48": 1574950363,
+              "67": 1714326191
+            },
+            "replies": {
+              "31": 0.43103035911917686,
+              "39": 0.4310303588863462,
+              "40": 0.4685652165208012,
+              "49": 0.43103035911917686
+            }
+          }
+        ],
+        "reprice": {
+          "file": "patched/3-3000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 5.381885454389543e-05,
+          "upper": 0.5689696407350316,
+          "width": 0.5689158218804878
+        },
+        "rssKiB": 1044320,
+        "prepareMs": 0.034536000000000004,
+        "searchMs": 2965.196307,
+        "sidedVerifyMs": 0.12491100000000001,
+        "totalMs": 2965.5576789999996
+      },
+      {
+        "file": "patched/1-6000.json",
+        "sha256": "0d59d677f4995389f1fa08acd06e4a00832ec8c9438c8ec8c47556f69e9388c3",
+        "binarySha256": "a7834d8beba8c9a6eb9058bf4316ca9fe26a4a1bf30799301fceebf5e0bea010",
+        "grid": 1,
+        "ms": 6000,
+        "root": {
+          "lower": 5.381857044994831e-05,
+          "upper": 0.5689696411136538,
+          "width": 0.5689158225432038,
+          "widthPp": 56.89158225432038,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 5.381857044994831e-05,
+            "stop": "completed",
+            "directPool": 1,
+            "states": 6048,
+            "values": 36640085,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 2952.7702790000003,
+            "horizon": 16,
+            "hpProjections": 295,
+            "rollouts": 0,
+            "worst": [
+              18,
+              68,
+              80
+            ],
+            "weights": {
+              "39": 2,
+              "40": 43162710,
+              "49": 690261903,
+              "51": 3561542681
+            },
+            "replies": {
+              "31": 0.059709292370826006,
+              "39": 0.4989350310061127,
+              "40": 0.00020174426026642323,
+              "49": 0.002918973797932267
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.4310303588863462,
+            "stop": "completed",
+            "directPool": 1,
+            "states": 6240,
+            "values": 38426343,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 3108.491648,
+            "horizon": 16,
+            "hpProjections": 200,
+            "rollouts": 0,
+            "worst": [
+              31,
+              39,
+              49
+            ],
+            "weights": {
+              "47": 1005690742,
+              "48": 1574950363,
+              "67": 1714326191
+            },
+            "replies": {
+              "31": 0.43103035911917686,
+              "39": 0.4310303588863462,
+              "40": 0.4685652165208012,
+              "49": 0.43103035911917686
+            }
+          }
+        ],
+        "reprice": {
+          "file": "patched/1-6000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 5.381885454389543e-05,
+          "upper": 0.5689696407350316,
+          "width": 0.5689158218804878
+        },
+        "rssKiB": 1044408,
+        "prepareMs": 0.03247,
+        "searchMs": 3108.523018,
+        "sidedVerifyMs": 0.136771,
+        "totalMs": 3108.964924
+      },
+      {
+        "file": "patched/3-10000.json",
+        "sha256": "7b290bfb74a2ff3d470c15f4c4d266430a5cc9a9e445e33fda6ef6c7c2fa386b",
+        "binarySha256": "a7834d8beba8c9a6eb9058bf4316ca9fe26a4a1bf30799301fceebf5e0bea010",
+        "grid": 3,
+        "ms": 10000,
+        "root": {
+          "lower": 5.381857044994831e-05,
+          "upper": 0.5689696411136538,
+          "width": 0.5689158225432038,
+          "widthPp": 56.89158225432038,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 5.381857044994831e-05,
+            "stop": "time",
+            "directPool": 1,
+            "states": 16800,
+            "values": 186885412,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 9962.013777,
+            "horizon": 16,
+            "hpProjections": 295,
+            "rollouts": 0,
+            "worst": [
+              18,
+              68,
+              80
+            ],
+            "weights": {
+              "39": 2,
+              "40": 43162710,
+              "49": 690261903,
+              "51": 3561542681
+            },
+            "replies": {
+              "31": 0.059709292370826006,
+              "39": 0.4989350310061127,
+              "40": 0.00020174426026642323,
+              "49": 0.002918973797932267
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.4310303588863462,
+            "stop": "time",
+            "directPool": 1,
+            "states": 16992,
+            "values": 191259804,
+            "refinements": 0,
+            "finishedDepth": 12,
+            "searchMs": 9969.595162,
+            "horizon": 16,
+            "hpProjections": 200,
+            "rollouts": 0,
+            "worst": [
+              31,
+              39,
+              49
+            ],
+            "weights": {
+              "47": 1005690742,
+              "48": 1574950363,
+              "67": 1714326191
+            },
+            "replies": {
+              "31": 0.43103035911917686,
+              "39": 0.4310303588863462,
+              "40": 0.4685652165208012,
+              "49": 0.43103035911917686
+            }
+          }
+        ],
+        "reprice": {
+          "file": "patched/3-10000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 5.381885454389543e-05,
+          "upper": 0.5689696407350316,
+          "width": 0.5689158218804878
+        },
+        "rssKiB": 1044688,
+        "prepareMs": 0.061276000000000004,
+        "searchMs": 9969.611747,
+        "sidedVerifyMs": 0.101994,
+        "totalMs": 9969.99091
+      },
+      {
+        "file": "patched/3-30000.json",
+        "sha256": "02b0e45974d49dd85142a92dd7c486b25895bfe8456fd88f7b24795d5fc14476",
+        "binarySha256": "a7834d8beba8c9a6eb9058bf4316ca9fe26a4a1bf30799301fceebf5e0bea010",
+        "grid": 3,
+        "ms": 30000,
+        "root": {
+          "lower": 0.0007986605633050203,
+          "upper": 0.5131642944179475,
+          "width": 0.5123656338546425,
+          "widthPp": 51.23656338546425,
+          "under10pp": false
+        },
+        "threads": 4,
+        "sides": [
+          {
+            "index": 0,
+            "guarantee": 0.0007986605633050203,
+            "stop": "time",
+            "directPool": 1,
+            "states": 34644,
+            "values": 522248023,
+            "refinements": 1,
+            "finishedDepth": 12,
+            "searchMs": 29971.13555,
+            "horizon": 16,
+            "hpProjections": 541,
+            "rollouts": 0,
+            "worst": [
+              18,
+              40,
+              68
+            ],
+            "weights": {
+              "39": 2,
+              "40": 9351181,
+              "49": 877495224,
+              "51": 3408120889
+            },
+            "replies": {
+              "31": 0.08663245150819421,
+              "39": 0.5782760877627879,
+              "40": 0.000798660796135664,
+              "49": 0.017894038697704673
+            }
+          },
+          {
+            "index": 1,
+            "guarantee": 0.48683570558205247,
+            "stop": "completed",
+            "directPool": 1,
+            "states": 32784,
+            "values": 452160752,
+            "refinements": 2,
+            "finishedDepth": 12,
+            "searchMs": 28901.695293,
+            "horizon": 16,
+            "hpProjections": 690,
+            "rollouts": 0,
+            "worst": [
+              39,
+              40,
+              49
+            ],
+            "weights": {
+              "47": 1524138382,
+              "48": 1309212169,
+              "67": 1461616745
+            },
+            "replies": {
+              "31": 0.49071077443659306,
+              "39": 0.48683570558205247,
+              "40": 0.48683570558205247,
+              "49": 0.48683570558205247
+            }
+          }
+        ],
+        "reprice": {
+          "file": "patched/3-30000.json",
+          "counts": [
+            100,
+            100
+          ],
+          "lower": 0.0007986609088520771,
+          "upper": 0.5131642941454656,
+          "width": 0.5123656332366135
+        },
+        "rssKiB": 1044456,
+        "prepareMs": 0.03301,
+        "searchMs": 29979.987543,
+        "sidedVerifyMs": 0.140794,
+        "totalMs": 29980.413472
+      }
+    ]
+  },
+  "program": {
+    "source": "600f027 + working tree",
+    "profile": "release-iter",
+    "rustc": "1.90.0",
+    "workers": 4,
+    "VGC_DIRECT_POOL": 1,
+    "backend": "vgc-sided --direct",
+    "warmup": 0,
+    "initialPp": [
+      [
+        20,
+        8,
+        16,
+        20
+      ],
+      [
+        12,
+        16,
+        20,
+        8
+      ],
+      [
+        20,
+        16,
+        8,
+        16
+      ],
+      [
+        8,
+        8,
+        20,
+        12
+      ]
+    ],
+    "depth": 32,
+    "results": {
+      "baseline": {
+        "hash": "a06d7f06797df4859cdf098970b8cbfe8c9fa632e792e57d1d53b5173a035ad1",
+        "fixed": [
+          {
+            "file": "baseline-G1-6000-pair1.json",
+            "prepareMs": 0.039994999999999996,
+            "searchMs": 4210.547227,
+            "sidedVerifyMs": 0.119246,
+            "totalMs": 4211.0125180000005,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 949.9921875,
+            "cpuSecs": 11.610000000000001,
+            "wall": 4.22,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          },
+          {
+            "file": "baseline-G1-6000-pair2.json",
+            "prepareMs": 0.033945,
+            "searchMs": 3837.041051,
+            "sidedVerifyMs": 0.105461,
+            "totalMs": 3837.375653,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 949.99609375,
+            "cpuSecs": 10.72,
+            "wall": 3.84,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          },
+          {
+            "file": "baseline-G1-6000-pair3.json",
+            "prepareMs": 0.033963,
+            "searchMs": 4130.437162,
+            "sidedVerifyMs": 0.10295,
+            "totalMs": 4130.838503,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 952.62109375,
+            "cpuSecs": 11.07,
+            "wall": 4.14,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          },
+          {
+            "file": "baseline-G1-6000-pair4.json",
+            "prepareMs": 0.045613,
+            "searchMs": 4157.3184249999995,
+            "sidedVerifyMs": 0.12019300000000001,
+            "totalMs": 4157.677015,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 949.72265625,
+            "cpuSecs": 10.780000000000001,
+            "wall": 4.16,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          },
+          {
+            "file": "baseline-G1-6000-pair5.json",
+            "prepareMs": 0.058196000000000005,
+            "searchMs": 4177.603859000001,
+            "sidedVerifyMs": 0.12467000000000002,
+            "totalMs": 4177.980324,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 951.54296875,
+            "cpuSecs": 10.21,
+            "wall": 4.18,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          }
+        ],
+        "medians": {
+          "prepareMs": 0.039994999999999996,
+          "searchMs": 4157.3184249999995,
+          "sidedVerifyMs": 0.119246,
+          "totalMs": 4157.677015,
+          "rssMiB": 949.99609375,
+          "cpuSecs": 10.780000000000001,
+          "width": 0.5789528740569949,
+          "states": 11808,
+          "ops": 69457301
+        },
+        "anytime": [
+          {
+            "file": "baseline-G1-1000-paired.json",
+            "prepareMs": 0.064054,
+            "searchMs": 1039.5921230000001,
+            "sidedVerifyMs": 0.050158,
+            "totalMs": 1039.871013,
+            "lower": 0.0,
+            "upper": 1.0,
+            "width": 1.0,
+            "widthPp": 100.0,
+            "under10pp": false,
+            "rssMiB": 951.6796875,
+            "cpuSecs": 2.85,
+            "wall": 1.04,
+            "ops": 69220918,
+            "states": 11787,
+            "depths": [
+              0,
+              1
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "time",
+              "time"
+            ]
+          },
+          {
+            "file": "baseline-G3-3000-paired.json",
+            "prepareMs": 0.035048,
+            "searchMs": 2988.228449,
+            "sidedVerifyMs": 0.146582,
+            "totalMs": 2988.759783,
+            "lower": 1.4039687812328339e-07,
+            "upper": 0.5829602014273405,
+            "width": 0.5829600610304624,
+            "widthPp": 58.29600610304624,
+            "under10pp": false,
+            "rssMiB": 951.8125,
+            "cpuSecs": 8.62,
+            "wall": 2.99,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              10,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "time",
+              "time"
+            ]
+          },
+          {
+            "file": "baseline-G3-10000-paired.json",
+            "prepareMs": 0.063916,
+            "searchMs": 9982.021248000001,
+            "sidedVerifyMs": 0.18564499999999998,
+            "totalMs": 9982.621845000001,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 952.578125,
+            "cpuSecs": 27.18,
+            "wall": 9.99,
+            "ops": 211802886,
+            "states": 25248,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "time",
+              "time"
+            ]
+          },
+          {
+            "file": "baseline-G3-30000-paired.json",
+            "prepareMs": 0.036297,
+            "searchMs": 29971.885482,
+            "sidedVerifyMs": 0.101713,
+            "totalMs": 29972.253203,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5593409929424524,
+            "width": 0.5592871743720025,
+            "widthPp": 55.92871743720025,
+            "under10pp": false,
+            "rssMiB": 1044.67578125,
+            "cpuSecs": 68.88,
+            "wall": 29.99,
+            "ops": 644688537,
+            "states": 48217,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              1
+            ],
+            "stop": [
+              "time",
+              "time"
+            ]
+          }
+        ]
+      },
+      "candidate": {
+        "hash": "34ad2f72852e6e44f0525383d1e3bc7e93ff14b8b6e96f139cb12329a9d8dd83",
+        "fixed": [
+          {
+            "file": "candidate-G1-6000-pair1.json",
+            "prepareMs": 0.032293999999999996,
+            "searchMs": 3524.5790340000003,
+            "sidedVerifyMs": 0.096275,
+            "totalMs": 3524.992698,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 916.90625,
+            "cpuSecs": 8.69,
+            "wall": 3.53,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          },
+          {
+            "file": "candidate-G1-6000-pair2.json",
+            "prepareMs": 0.060241,
+            "searchMs": 3638.0483090000002,
+            "sidedVerifyMs": 0.142822,
+            "totalMs": 3638.566914,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 917.734375,
+            "cpuSecs": 9.739999999999998,
+            "wall": 3.64,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          },
+          {
+            "file": "candidate-G1-6000-pair3.json",
+            "prepareMs": 0.05819,
+            "searchMs": 4312.2149309999995,
+            "sidedVerifyMs": 0.09605999999999999,
+            "totalMs": 4312.650618000001,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 916.859375,
+            "cpuSecs": 9.94,
+            "wall": 4.32,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          },
+          {
+            "file": "candidate-G1-6000-pair4.json",
+            "prepareMs": 0.06172999999999999,
+            "searchMs": 3600.6882029999997,
+            "sidedVerifyMs": 0.126897,
+            "totalMs": 3601.2036150000004,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 916.98046875,
+            "cpuSecs": 9.64,
+            "wall": 3.6,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          },
+          {
+            "file": "candidate-G1-6000-pair5.json",
+            "prepareMs": 0.059319,
+            "searchMs": 3390.281419,
+            "sidedVerifyMs": 0.085897,
+            "totalMs": 3390.617324,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 917.68359375,
+            "cpuSecs": 8.18,
+            "wall": 3.39,
+            "ops": 69457301,
+            "states": 11808,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "completed",
+              "completed"
+            ]
+          }
+        ],
+        "medians": {
+          "prepareMs": 0.059319,
+          "searchMs": 3600.6882029999997,
+          "sidedVerifyMs": 0.096275,
+          "totalMs": 3601.2036150000004,
+          "rssMiB": 916.98046875,
+          "cpuSecs": 9.64,
+          "width": 0.5789528740569949,
+          "states": 11808,
+          "ops": 69457301
+        },
+        "anytime": [
+          {
+            "file": "candidate-G1-1000-paired.json",
+            "prepareMs": 0.034952,
+            "searchMs": 1019.4280630000001,
+            "sidedVerifyMs": 0.08760899999999999,
+            "totalMs": 1019.6518020000001,
+            "lower": 0.0,
+            "upper": 1.0,
+            "width": 1.0,
+            "widthPp": 100.0,
+            "under10pp": false,
+            "rssMiB": 864.51171875,
+            "cpuSecs": 3.02,
+            "wall": 1.02,
+            "ops": 65268849,
+            "states": 11324,
+            "depths": [
+              0,
+              1
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "time",
+              "time"
+            ]
+          },
+          {
+            "file": "candidate-G3-3000-paired.json",
+            "prepareMs": 0.034754,
+            "searchMs": 2969.265236,
+            "sidedVerifyMs": 0.15565800000000002,
+            "totalMs": 2969.794449,
+            "lower": 3.9993785321712494e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789666988421232,
+            "widthPp": 57.896669884212315,
+            "under10pp": false,
+            "rssMiB": 917.3203125,
+            "cpuSecs": 7.970000000000001,
+            "wall": 2.97,
+            "ops": 76726979,
+            "states": 13600,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "time",
+              "time"
+            ]
+          },
+          {
+            "file": "candidate-G3-10000-paired.json",
+            "prepareMs": 0.032923,
+            "searchMs": 9972.649215000001,
+            "sidedVerifyMs": 0.092498,
+            "totalMs": 9972.986798000002,
+            "lower": 5.381857044994831e-05,
+            "upper": 0.5790066926274449,
+            "width": 0.5789528740569949,
+            "widthPp": 57.89528740569949,
+            "under10pp": false,
+            "rssMiB": 917.19140625,
+            "cpuSecs": 24.83,
+            "wall": 9.98,
+            "ops": 274506729,
+            "states": 28832,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              0,
+              0
+            ],
+            "stop": [
+              "time",
+              "time"
+            ]
+          },
+          {
+            "file": "candidate-G3-30000-paired.json",
+            "prepareMs": 0.059071,
+            "searchMs": 29968.920852,
+            "sidedVerifyMs": 0.130499,
+            "totalMs": 29969.363213,
+            "lower": 0.0007986605633050203,
+            "upper": 0.5593409929424524,
+            "width": 0.5585423323791474,
+            "widthPp": 55.85423323791474,
+            "under10pp": false,
+            "rssMiB": 917.50390625,
+            "cpuSecs": 84.19,
+            "wall": 29.98,
+            "ops": 1031707425,
+            "states": 69748,
+            "depths": [
+              12,
+              12
+            ],
+            "refinements": [
+              1,
+              1
+            ],
+            "stop": [
+              "time",
+              "time"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

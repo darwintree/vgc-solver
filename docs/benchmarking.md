@@ -33,6 +33,36 @@ npm run benchmark -- --solver bounded --case sucker-punch-3 --workers 9 --warmup
 
 算法及 API／CLI 配置差异见[有界搜索技术](optimization-techniques/bounded-search.md)，case 3–5 的历史验收见[优化记录](optimization-records/bounded-fullpp.md)。预算检查发生在转移和 backup 之间，并在原生转移的随机分支边界协作截止；当前模拟器调用不能被抢占，实际搜索耗时可能略超预算。
 
+## 2v2 子局面
+
+从 `dev/13-bulk` 的满 PP 根局重放三组 1v2 和三组 1v1，见[子局面导出、基线和证书复核](vgc-sided-subgames.md)。默认原生 bounded、直接攻击保证和手写候选策略分开计时。已经走过的回合按实际消耗保留 PP。每份结果都标明是单个检查点、给定首回合行动对的期望，还是完整根局。测量结果见[分治实验](optimization-records/13-bulk-subgames-2026-12-20.md)。
+
+另有 `--crossfire` 导出的[友伤与换目标对照](vgc-sided-subgames.md#友伤与自动更换目标)和 `--stall` 导出的[守住消耗对照](vgc-sided-subgames.md#延迟击倒与守住消耗)。第七局用 `--priority` 单独导出，命令与实际剩余 PP 见[额外的先制残局](vgc-sided-subgames.md#额外的先制残局)。第八局用 `--duo` 单独导出，见[低 HP 的 2v1 检查点](vgc-sided-subgames.md#低-hp-的-2v1-检查点)。用 `--threshold` 和 `--trio` 分别导出[双方都可能两击击倒的 1v1](vgc-sided-subgames.md#双方都可能两击击倒的-1v1) 和[同一血线的 1v2 对照](vgc-sided-subgames.md#同一血线的-1v2-对照)。用 `--adjacent` 一次导出[30 与 31 HP 的 1v2 对照](vgc-sided-subgames.md#相差一点-hp-的对照)。另有四条[两回合后的四存活路径](optimization-records/13-bulk-focus-2026-12-20.md#复现与核验)，均从同一满 PP 原局重放。
+
+用 `--aggron` 导出[波士可多拉单守的三个 2v1](vgc-sided-subgames.md#波士可多拉单守的三个-2v1)。其中两局即使复用已编译的阵容表，仍未在 5 秒内达到宽度 0.10。
+
+### 按 HP 分档求完整双打根局
+
+当前 [13-bulk 目标](optimization-records/13-bulk-goal-2026-12-19.md)为 5 秒冷启动、根宽不超过 0.10。默认用一级网格，二级网格单独对照，保留每次的实际准备、搜索、验证、总计和进程墙钟。历史一秒实验仍使用原记录的命令。另有[同阵容的留出查询](vgc-sided-subgames.md#同阵容的留出查询)用于评估每对阵容编译 60 秒、每个局面查询 5 秒的独立方案。
+
+在已执行 `npm run build`、`npm run build:native` 的仓库根目录运行。生成的根局使用原生满 PP。输入导出、编译和独立复价的时间单列。Rust 计时包括每局从零构建网格、搜索、策略混合和内部验证。
+
+```bash
+work=$(mktemp -d)
+node scripts/vgc-sided-bench/generate.mjs --split dev \
+  --plan docs/optimization-records/data/2v2-direct-2026-12-17-plan.json \
+  --out "$work/inputs"
+VGC_DIRECT_GRID=1 VGC_DIRECT_POOL=9 node scripts/vgc-sided-bench/run.mjs \
+  --prepared "$work/inputs/dev/13-bulk" --out "$work/grid" \
+  --binary native/vgc-core/target/release/vgc-sided --depth 32 --ms 5000 \
+  --runs 3 --workers 4 --direct --rollouts 128 --seeds 0 --target-pp 10
+node scripts/vgc-sided-verify.mjs "$work/inputs/dev/13-bulk" "$work/grid"/report-*.json
+```
+
+`--workers 4` 打开双侧并行和辅助线程，`VGC_DIRECT_POOL=9` 指每侧增加 9 名辅助线程。两侧均走 direct 时，实际线程上限为 20。用报告的 `threads` 和两侧 `stats.grid` 核对准入。网格不使用 rollout。若网格在总预算的 1/8 内完成，剩余时间还会用于普通 direct，后者可用命令行设置的 rollout。此时同侧的 `stats.grid` 和 `stats.adaptive` 同时为真。对照组将 `VGC_DIRECT_GRID` 设为 0，另设新输出目录。宽预算可设为 3 并增加 `--ms`。没有启用近似统计合同。见[网格的保证条件](optimization-techniques/bounded-search.md#固定槽位直伤双打的-hp-网格)和[根局测量记录](optimization-records/13-bulk-grid-2026-12-20.md)。
+
+最后一档算完且仍有时间时，网格可[沿策略支撑继续展开](optimization-techniques/bounded-search.md#沿策略支撑继续展开)。较宽预算的复测分别使用 1 档 3000 毫秒、2 档 10000 毫秒和 3 档 30000 毫秒。每次换用空输出目录。完整的逐次数据、两回合检查点和留出对照见[按支撑展开](optimization-records/13-bulk-focus-2026-12-20.md)、[重叠区间与连守](optimization-records/13-bulk-cover-2026-12-20.md)、[全员守住与共享运算图](optimization-records/13-bulk-group-2026-12-20.md)、[回合内延迟投影](optimization-records/13-bulk-delay-2026-12-20.md)、[一对二混合击杀](optimization-records/13-bulk-pressure-2026-12-20.md)及[短 PP 前缀](optimization-records/13-bulk-prefix-2026-12-20.md)。[冻结策略和 GPU 验证](optimization-records/13-bulk-frozen-2026-12-20.md)及[多层 CUDA 验证](optimization-records/13-bulk-cuda-multi-2026-12-20.md)的离线计时单列。区分显存常驻、首次构图与传输、完整策略发现。[反制样本差](optimization-records/13-bulk-discovery-2026-12-20.md)和[固定策略的离线复价](optimization-records/13-bulk-two-2026-12-20.md)都不记入一秒成绩。
+
 ## 并行 benchmark 口径
 
 `--workers` 命令使用常驻工作线程池，每次独立求解。

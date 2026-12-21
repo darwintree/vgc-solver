@@ -1,0 +1,1838 @@
+{
+  "schema": 1,
+  "head": "600f027 + working tree",
+  "architecture": "WSL2 x86_64 i5-13600K 20 logical CPUs",
+  "rustc": "1.90.0",
+  "manifest": {
+    "schema": 1,
+    "abiVersion": 2,
+    "id": "13-1v2-priority",
+    "split": "dev",
+    "variant": "base",
+    "survivors": [
+      1,
+      2
+    ],
+    "contextSha256": "fb431d330814050e7fe59d0e1fe0bd0ee72081c66992686680b1ad2ca8514c9c",
+    "stateSha256": "d7f8aa711d93872cf435f0f7c70651e9d8c0bf3c06a2559ef6abb2944f5f3d0d",
+    "actionCounts": [
+      10,
+      100
+    ],
+    "minPP": 8,
+    "minOrdinaryPP": 8,
+    "source": {
+      "split": "dev",
+      "id": "13-bulk",
+      "variant": "base",
+      "battleSeed": [
+        57841,
+        6840,
+        15655,
+        64809
+      ],
+      "contextSha256": "fb431d330814050e7fe59d0e1fe0bd0ee72081c66992686680b1ad2ca8514c9c",
+      "stateSha256": "274ff45374b9226ae189df26703b791f542dfd3de73fe9115508af7de782e06e"
+    },
+    "steps": [
+      {
+        "actions": [
+          {
+            "index": 40,
+            "command": "move 3 +1, move 1 +1",
+            "name": "Brave Bird +1, Last Respects +1",
+            "slots": [
+              {
+                "kind": "move",
+                "slot": 0,
+                "moveIndex": 2,
+                "targetSide": 1,
+                "targetSlot": 0
+              },
+              {
+                "kind": "move",
+                "slot": 1,
+                "moveIndex": 0,
+                "targetSide": 1,
+                "targetSlot": 0
+              }
+            ]
+          },
+          {
+            "index": 37,
+            "command": "move 2 +1, move 4 +1",
+            "name": "Brave Bird +1, Smart Strike +1",
+            "slots": [
+              {
+                "kind": "move",
+                "slot": 0,
+                "moveIndex": 1,
+                "targetSide": 0,
+                "targetSlot": 0
+              },
+              {
+                "kind": "move",
+                "slot": 1,
+                "moveIndex": 3,
+                "targetSide": 0,
+                "targetSlot": 0
+              }
+            ]
+          }
+        ],
+        "probability": 0.09798389010959212,
+        "hp": [
+          0,
+          157,
+          35,
+          135
+        ],
+        "stateSha256": "e04b5df65b60fcf60d688386dad7477b9c6c6334d9cf658e4f28befacbc8771e",
+        "simulatorReplay": true
+      },
+      {
+        "actions": [
+          {
+            "index": 1,
+            "command": "pass, move 1 +2",
+            "name": "Pass, Last Respects +2",
+            "slots": [
+              {
+                "kind": "pass",
+                "slot": 0
+              },
+              {
+                "kind": "move",
+                "slot": 1,
+                "moveIndex": 0,
+                "targetSide": 1,
+                "targetSlot": 1
+              }
+            ]
+          },
+          {
+            "index": 48,
+            "command": "move 2 +2, move 4 +2",
+            "name": "Brave Bird +2, Smart Strike +2",
+            "slots": [
+              {
+                "kind": "move",
+                "slot": 0,
+                "moveIndex": 1,
+                "targetSide": 0,
+                "targetSlot": 1
+              },
+              {
+                "kind": "move",
+                "slot": 1,
+                "moveIndex": 3,
+                "targetSide": 0,
+                "targetSlot": 1
+              }
+            ]
+          }
+        ],
+        "probability": 0.007735570271809896,
+        "hp": [
+          0,
+          87,
+          22,
+          87
+        ],
+        "stateSha256": "57a1656c13d4652f93c080a29261ee6bea6d484d37a210cd3900543253af5d32",
+        "simulatorReplay": true
+      },
+      {
+        "actions": [
+          {
+            "index": 1,
+            "command": "pass, move 1 +2",
+            "name": "Pass, Last Respects +2",
+            "slots": [
+              {
+                "kind": "pass",
+                "slot": 0
+              },
+              {
+                "kind": "move",
+                "slot": 1,
+                "moveIndex": 0,
+                "targetSide": 1,
+                "targetSlot": 1
+              }
+            ]
+          },
+          {
+            "index": 18,
+            "command": "move 1 +2, move 4 +2",
+            "name": "Aerial Ace +2, Smart Strike +2",
+            "slots": [
+              {
+                "kind": "move",
+                "slot": 0,
+                "moveIndex": 0,
+                "targetSide": 0,
+                "targetSlot": 1
+              },
+              {
+                "kind": "move",
+                "slot": 1,
+                "moveIndex": 3,
+                "targetSide": 0,
+                "targetSlot": 1
+              }
+            ]
+          }
+        ],
+        "probability": 0.015471140543619796,
+        "hp": [
+          0,
+          37,
+          22,
+          36
+        ],
+        "stateSha256": "d7f8aa711d93872cf435f0f7c70651e9d8c0bf3c06a2559ef6abb2944f5f3d0d",
+        "simulatorReplay": true
+      }
+    ],
+    "roster": [
+      {
+        "side": 0,
+        "slot": 0,
+        "species": "pidgeot",
+        "hp": 0,
+        "maxHp": 160,
+        "fainted": true,
+        "activeTurns": 0,
+        "protectStreak": 0,
+        "moves": [
+          "quickattack",
+          "protect",
+          "bravebird",
+          "aerialace"
+        ],
+        "pp": {
+          "quickattack": 20,
+          "protect": 8,
+          "bravebird": 15,
+          "aerialace": 20
+        },
+        "maxPP": {
+          "quickattack": 20,
+          "protect": 8,
+          "bravebird": 16,
+          "aerialace": 20
+        }
+      },
+      {
+        "side": 0,
+        "slot": 1,
+        "species": "houndstone",
+        "hp": 37,
+        "maxHp": 169,
+        "fainted": false,
+        "activeTurns": 3,
+        "protectStreak": 0,
+        "moves": [
+          "lastrespects",
+          "doubleedge",
+          "shadowsneak",
+          "protect"
+        ],
+        "pp": {
+          "lastrespects": 9,
+          "doubleedge": 16,
+          "shadowsneak": 20,
+          "protect": 8
+        },
+        "maxPP": {
+          "lastrespects": 12,
+          "doubleedge": 16,
+          "shadowsneak": 20,
+          "protect": 8
+        }
+      },
+      {
+        "side": 1,
+        "slot": 0,
+        "species": "skarmory",
+        "hp": 22,
+        "maxHp": 172,
+        "fainted": false,
+        "activeTurns": 3,
+        "protectStreak": 0,
+        "moves": [
+          "aerialace",
+          "bravebird",
+          "protect",
+          "xscissor"
+        ],
+        "pp": {
+          "aerialace": 19,
+          "bravebird": 14,
+          "protect": 8,
+          "xscissor": 16
+        },
+        "maxPP": {
+          "aerialace": 20,
+          "bravebird": 16,
+          "protect": 8,
+          "xscissor": 16
+        }
+      },
+      {
+        "side": 1,
+        "slot": 1,
+        "species": "aggron",
+        "hp": 36,
+        "maxHp": 177,
+        "fainted": false,
+        "activeTurns": 3,
+        "protectStreak": 0,
+        "moves": [
+          "protect",
+          "megakick",
+          "lowkick",
+          "smartstrike"
+        ],
+        "pp": {
+          "protect": 8,
+          "megakick": 8,
+          "lowkick": 20,
+          "smartstrike": 9
+        },
+        "maxPP": {
+          "protect": 8,
+          "megakick": 8,
+          "lowkick": 20,
+          "smartstrike": 12
+        }
+      }
+    ]
+  },
+  "baseline": [
+    {
+      "backend": "native",
+      "solver": "bounded",
+      "node": "v24.20.0",
+      "native": {
+        "version": "0.1.0",
+        "abiVersion": 2,
+        "threadsAvailable": 20
+      },
+      "sim": "0.11.2",
+      "mods": "0.11.2",
+      "source": {
+        "split": "dev",
+        "id": "13-bulk",
+        "variant": "base",
+        "battleSeed": [
+          57841,
+          6840,
+          15655,
+          64809
+        ],
+        "contextSha256": "fb431d330814050e7fe59d0e1fe0bd0ee72081c66992686680b1ad2ca8514c9c",
+        "stateSha256": "274ff45374b9226ae189df26703b791f542dfd3de73fe9115508af7de782e06e"
+      },
+      "addonSha256": "28a0e454df7de1da7c0159443866749bb8d4cd64f7630160a6c4342d35743e28",
+      "indexSha256": "506af931129d5ed125432cc882e7f3aad86f9be830150aa632b31755665aca25",
+      "workers": 1,
+      "warmup": 0,
+      "runs": 3,
+      "options": {
+        "tolerance": 0.2,
+        "threads": 1,
+        "maxSearchMs": 1000,
+        "maxNodes": 100000,
+        "warmStartRoot": true,
+        "lazyCells": true,
+        "enablePrior": true,
+        "selectionPolicy": "auto"
+      },
+      "id": "13-1v2-priority",
+      "run": 1,
+      "stateSha256": "d7f8aa711d93872cf435f0f7c70651e9d8c0bf3c06a2559ef6abb2944f5f3d0d",
+      "roster": [
+        {
+          "side": 0,
+          "slot": 0,
+          "species": "pidgeot",
+          "hp": 0,
+          "maxHp": 160,
+          "fainted": true,
+          "activeTurns": 0,
+          "protectStreak": 0,
+          "moves": [
+            "quickattack",
+            "protect",
+            "bravebird",
+            "aerialace"
+          ],
+          "pp": {
+            "quickattack": 20,
+            "protect": 8,
+            "bravebird": 15,
+            "aerialace": 20
+          },
+          "maxPP": {
+            "quickattack": 20,
+            "protect": 8,
+            "bravebird": 16,
+            "aerialace": 20
+          }
+        },
+        {
+          "side": 0,
+          "slot": 1,
+          "species": "houndstone",
+          "hp": 37,
+          "maxHp": 169,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "lastrespects",
+            "doubleedge",
+            "shadowsneak",
+            "protect"
+          ],
+          "pp": {
+            "lastrespects": 9,
+            "doubleedge": 16,
+            "shadowsneak": 20,
+            "protect": 8
+          },
+          "maxPP": {
+            "lastrespects": 12,
+            "doubleedge": 16,
+            "shadowsneak": 20,
+            "protect": 8
+          }
+        },
+        {
+          "side": 1,
+          "slot": 0,
+          "species": "skarmory",
+          "hp": 22,
+          "maxHp": 172,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "aerialace",
+            "bravebird",
+            "protect",
+            "xscissor"
+          ],
+          "pp": {
+            "aerialace": 19,
+            "bravebird": 14,
+            "protect": 8,
+            "xscissor": 16
+          },
+          "maxPP": {
+            "aerialace": 20,
+            "bravebird": 16,
+            "protect": 8,
+            "xscissor": 16
+          }
+        },
+        {
+          "side": 1,
+          "slot": 1,
+          "species": "aggron",
+          "hp": 36,
+          "maxHp": 177,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "protect",
+            "megakick",
+            "lowkick",
+            "smartstrike"
+          ],
+          "pp": {
+            "protect": 8,
+            "megakick": 8,
+            "lowkick": 20,
+            "smartstrike": 9
+          },
+          "maxPP": {
+            "protect": 8,
+            "megakick": 8,
+            "lowkick": 20,
+            "smartstrike": 12
+          }
+        }
+      ],
+      "actionCounts": [
+        10,
+        100
+      ],
+      "timing": {
+        "prepareMs": 0.089847,
+        "searchMs": 10.437162,
+        "totalMs": 12.626616999999953
+      },
+      "lowerBound": 0.06510551365296047,
+      "upperBound": 0.2079529233611134,
+      "width": 0.14284740970815293,
+      "converged": true,
+      "exact": false,
+      "stopReason": null,
+      "stats": {
+        "nodes": 61,
+        "expandedStates": 61,
+        "solvedStates": 61,
+        "discoveredStates": 61,
+        "transitionCalls": 603,
+        "simulatorRuns": 1597,
+        "memoHits": 89,
+        "ppCacheHits": 124,
+        "backupUpdates": 988,
+        "expandedCells": 603,
+        "matrixSolves": 199,
+        "searchMs": 10.437162,
+        "prepareMs": 0.089847,
+        "terminalEnvelopes": 0,
+        "monotoneUpdates": 4,
+        "ppBoundUpdates": 17,
+        "boxSplits": 0,
+        "equivCellsFilled": 7707,
+        "protectContractions": 15,
+        "gpuPriorCalls": 0,
+        "gpuPriorMs": 0
+      }
+    },
+    {
+      "backend": "native",
+      "solver": "bounded",
+      "node": "v24.20.0",
+      "native": {
+        "version": "0.1.0",
+        "abiVersion": 2,
+        "threadsAvailable": 20
+      },
+      "sim": "0.11.2",
+      "mods": "0.11.2",
+      "source": {
+        "split": "dev",
+        "id": "13-bulk",
+        "variant": "base",
+        "battleSeed": [
+          57841,
+          6840,
+          15655,
+          64809
+        ],
+        "contextSha256": "fb431d330814050e7fe59d0e1fe0bd0ee72081c66992686680b1ad2ca8514c9c",
+        "stateSha256": "274ff45374b9226ae189df26703b791f542dfd3de73fe9115508af7de782e06e"
+      },
+      "addonSha256": "28a0e454df7de1da7c0159443866749bb8d4cd64f7630160a6c4342d35743e28",
+      "indexSha256": "506af931129d5ed125432cc882e7f3aad86f9be830150aa632b31755665aca25",
+      "workers": 1,
+      "warmup": 0,
+      "runs": 3,
+      "options": {
+        "tolerance": 0.2,
+        "threads": 1,
+        "maxSearchMs": 1000,
+        "maxNodes": 100000,
+        "warmStartRoot": true,
+        "lazyCells": true,
+        "enablePrior": true,
+        "selectionPolicy": "auto"
+      },
+      "id": "13-1v2-priority",
+      "run": 2,
+      "stateSha256": "d7f8aa711d93872cf435f0f7c70651e9d8c0bf3c06a2559ef6abb2944f5f3d0d",
+      "roster": [
+        {
+          "side": 0,
+          "slot": 0,
+          "species": "pidgeot",
+          "hp": 0,
+          "maxHp": 160,
+          "fainted": true,
+          "activeTurns": 0,
+          "protectStreak": 0,
+          "moves": [
+            "quickattack",
+            "protect",
+            "bravebird",
+            "aerialace"
+          ],
+          "pp": {
+            "quickattack": 20,
+            "protect": 8,
+            "bravebird": 15,
+            "aerialace": 20
+          },
+          "maxPP": {
+            "quickattack": 20,
+            "protect": 8,
+            "bravebird": 16,
+            "aerialace": 20
+          }
+        },
+        {
+          "side": 0,
+          "slot": 1,
+          "species": "houndstone",
+          "hp": 37,
+          "maxHp": 169,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "lastrespects",
+            "doubleedge",
+            "shadowsneak",
+            "protect"
+          ],
+          "pp": {
+            "lastrespects": 9,
+            "doubleedge": 16,
+            "shadowsneak": 20,
+            "protect": 8
+          },
+          "maxPP": {
+            "lastrespects": 12,
+            "doubleedge": 16,
+            "shadowsneak": 20,
+            "protect": 8
+          }
+        },
+        {
+          "side": 1,
+          "slot": 0,
+          "species": "skarmory",
+          "hp": 22,
+          "maxHp": 172,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "aerialace",
+            "bravebird",
+            "protect",
+            "xscissor"
+          ],
+          "pp": {
+            "aerialace": 19,
+            "bravebird": 14,
+            "protect": 8,
+            "xscissor": 16
+          },
+          "maxPP": {
+            "aerialace": 20,
+            "bravebird": 16,
+            "protect": 8,
+            "xscissor": 16
+          }
+        },
+        {
+          "side": 1,
+          "slot": 1,
+          "species": "aggron",
+          "hp": 36,
+          "maxHp": 177,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "protect",
+            "megakick",
+            "lowkick",
+            "smartstrike"
+          ],
+          "pp": {
+            "protect": 8,
+            "megakick": 8,
+            "lowkick": 20,
+            "smartstrike": 9
+          },
+          "maxPP": {
+            "protect": 8,
+            "megakick": 8,
+            "lowkick": 20,
+            "smartstrike": 12
+          }
+        }
+      ],
+      "actionCounts": [
+        10,
+        100
+      ],
+      "timing": {
+        "prepareMs": 0.07288,
+        "searchMs": 10.613685,
+        "totalMs": 11.208884000000012
+      },
+      "lowerBound": 0.06510551365296047,
+      "upperBound": 0.2079529233611134,
+      "width": 0.14284740970815293,
+      "converged": true,
+      "exact": false,
+      "stopReason": null,
+      "stats": {
+        "nodes": 61,
+        "expandedStates": 61,
+        "solvedStates": 61,
+        "discoveredStates": 61,
+        "transitionCalls": 603,
+        "simulatorRuns": 1597,
+        "memoHits": 89,
+        "ppCacheHits": 124,
+        "backupUpdates": 988,
+        "expandedCells": 603,
+        "matrixSolves": 199,
+        "searchMs": 10.613685,
+        "prepareMs": 0.07288,
+        "terminalEnvelopes": 0,
+        "monotoneUpdates": 4,
+        "ppBoundUpdates": 17,
+        "boxSplits": 0,
+        "equivCellsFilled": 7707,
+        "protectContractions": 15,
+        "gpuPriorCalls": 0,
+        "gpuPriorMs": 0
+      }
+    },
+    {
+      "backend": "native",
+      "solver": "bounded",
+      "node": "v24.20.0",
+      "native": {
+        "version": "0.1.0",
+        "abiVersion": 2,
+        "threadsAvailable": 20
+      },
+      "sim": "0.11.2",
+      "mods": "0.11.2",
+      "source": {
+        "split": "dev",
+        "id": "13-bulk",
+        "variant": "base",
+        "battleSeed": [
+          57841,
+          6840,
+          15655,
+          64809
+        ],
+        "contextSha256": "fb431d330814050e7fe59d0e1fe0bd0ee72081c66992686680b1ad2ca8514c9c",
+        "stateSha256": "274ff45374b9226ae189df26703b791f542dfd3de73fe9115508af7de782e06e"
+      },
+      "addonSha256": "28a0e454df7de1da7c0159443866749bb8d4cd64f7630160a6c4342d35743e28",
+      "indexSha256": "506af931129d5ed125432cc882e7f3aad86f9be830150aa632b31755665aca25",
+      "workers": 1,
+      "warmup": 0,
+      "runs": 3,
+      "options": {
+        "tolerance": 0.2,
+        "threads": 1,
+        "maxSearchMs": 1000,
+        "maxNodes": 100000,
+        "warmStartRoot": true,
+        "lazyCells": true,
+        "enablePrior": true,
+        "selectionPolicy": "auto"
+      },
+      "id": "13-1v2-priority",
+      "run": 3,
+      "stateSha256": "d7f8aa711d93872cf435f0f7c70651e9d8c0bf3c06a2559ef6abb2944f5f3d0d",
+      "roster": [
+        {
+          "side": 0,
+          "slot": 0,
+          "species": "pidgeot",
+          "hp": 0,
+          "maxHp": 160,
+          "fainted": true,
+          "activeTurns": 0,
+          "protectStreak": 0,
+          "moves": [
+            "quickattack",
+            "protect",
+            "bravebird",
+            "aerialace"
+          ],
+          "pp": {
+            "quickattack": 20,
+            "protect": 8,
+            "bravebird": 15,
+            "aerialace": 20
+          },
+          "maxPP": {
+            "quickattack": 20,
+            "protect": 8,
+            "bravebird": 16,
+            "aerialace": 20
+          }
+        },
+        {
+          "side": 0,
+          "slot": 1,
+          "species": "houndstone",
+          "hp": 37,
+          "maxHp": 169,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "lastrespects",
+            "doubleedge",
+            "shadowsneak",
+            "protect"
+          ],
+          "pp": {
+            "lastrespects": 9,
+            "doubleedge": 16,
+            "shadowsneak": 20,
+            "protect": 8
+          },
+          "maxPP": {
+            "lastrespects": 12,
+            "doubleedge": 16,
+            "shadowsneak": 20,
+            "protect": 8
+          }
+        },
+        {
+          "side": 1,
+          "slot": 0,
+          "species": "skarmory",
+          "hp": 22,
+          "maxHp": 172,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "aerialace",
+            "bravebird",
+            "protect",
+            "xscissor"
+          ],
+          "pp": {
+            "aerialace": 19,
+            "bravebird": 14,
+            "protect": 8,
+            "xscissor": 16
+          },
+          "maxPP": {
+            "aerialace": 20,
+            "bravebird": 16,
+            "protect": 8,
+            "xscissor": 16
+          }
+        },
+        {
+          "side": 1,
+          "slot": 1,
+          "species": "aggron",
+          "hp": 36,
+          "maxHp": 177,
+          "fainted": false,
+          "activeTurns": 3,
+          "protectStreak": 0,
+          "moves": [
+            "protect",
+            "megakick",
+            "lowkick",
+            "smartstrike"
+          ],
+          "pp": {
+            "protect": 8,
+            "megakick": 8,
+            "lowkick": 20,
+            "smartstrike": 9
+          },
+          "maxPP": {
+            "protect": 8,
+            "megakick": 8,
+            "lowkick": 20,
+            "smartstrike": 12
+          }
+        }
+      ],
+      "actionCounts": [
+        10,
+        100
+      ],
+      "timing": {
+        "prepareMs": 0.175804,
+        "searchMs": 12.5991,
+        "totalMs": 13.325728000000026
+      },
+      "lowerBound": 0.06510551365296047,
+      "upperBound": 0.2079529233611134,
+      "width": 0.14284740970815293,
+      "converged": true,
+      "exact": false,
+      "stopReason": null,
+      "stats": {
+        "nodes": 61,
+        "expandedStates": 61,
+        "solvedStates": 61,
+        "discoveredStates": 61,
+        "transitionCalls": 603,
+        "simulatorRuns": 1597,
+        "memoHits": 89,
+        "ppCacheHits": 124,
+        "backupUpdates": 988,
+        "expandedCells": 603,
+        "matrixSolves": 199,
+        "searchMs": 12.5991,
+        "prepareMs": 0.175804,
+        "terminalEnvelopes": 0,
+        "monotoneUpdates": 4,
+        "ppBoundUpdates": 17,
+        "boxSplits": 0,
+        "equivCellsFilled": 7707,
+        "protectContractions": 15,
+        "gpuPriorCalls": 0,
+        "gpuPriorMs": 0
+      }
+    }
+  ],
+  "proof": {
+    "profile": "release-iter",
+    "test": "priority_and_heavy_attack_mix_against_all_replies",
+    "VGC_SUBGAMES_ROOT": "inputs/dev/13-bulk",
+    "workers": 1,
+    "warmup": 0,
+    "scale": "win=1 draw=0.5 loss=0",
+    "samples": [
+      {
+        "lowerUnits": 640279441349,
+        "upperUnits": 640279441736,
+        "denominator": 1099511627776,
+        "prepareMs": 7.985613,
+        "searchMs": 596.723891,
+        "totalMs": 604.709504
+      },
+      {
+        "lowerUnits": 640279441349,
+        "upperUnits": 640279441736,
+        "denominator": 1099511627776,
+        "prepareMs": 7.578679,
+        "searchMs": 596.690793,
+        "totalMs": 604.269472
+      },
+      {
+        "lowerUnits": 640279441349,
+        "upperUnits": 640279441736,
+        "denominator": 1099511627776,
+        "prepareMs": 7.956185,
+        "searchMs": 601.236806,
+        "totalMs": 609.192991
+      }
+    ]
+  },
+  "independent": {
+    "replay": {
+      "node": "v24.20.0",
+      "native": {
+        "version": "0.1.0",
+        "abiVersion": 2,
+        "threadsAvailable": 20
+      },
+      "plugin": "28a0e454df7de1da7c0159443866749bb8d4cd64f7630160a6c4342d35743e28",
+      "context": "fb431d330814050e7fe59d0e1fe0bd0ee72081c66992686680b1ad2ca8514c9c",
+      "root": "274ff45374b9226ae189df26703b791f542dfd3de73fe9115508af7de782e06e",
+      "turns": [
+        {
+          "ids": [
+            40,
+            37
+          ],
+          "commands": [
+            "move 3 +1, move 1 +1",
+            "move 2 +1, move 4 +1"
+          ],
+          "hp": [
+            0,
+            157,
+            35,
+            135
+          ],
+          "nativeBranches": 59,
+          "probability": 0.09798389010959212,
+          "state": "e04b5df65b60fcf60d688386dad7477b9c6c6334d9cf658e4f28befacbc8771e"
+        },
+        {
+          "ids": [
+            1,
+            48
+          ],
+          "commands": [
+            "pass, move 1 +2",
+            "move 2 +2, move 4 +2"
+          ],
+          "hp": [
+            0,
+            87,
+            22,
+            87
+          ],
+          "rolls": [
+            90,
+            85,
+            86
+          ],
+          "nativeBranches": 2312,
+          "probability": 0.007735570271809896,
+          "state": "57a1656c13d4652f93c080a29261ee6bea6d484d37a210cd3900543253af5d32"
+        },
+        {
+          "ids": [
+            1,
+            18
+          ],
+          "commands": [
+            "pass, move 1 +2",
+            "move 1 +2, move 4 +2"
+          ],
+          "hp": [
+            0,
+            37,
+            22,
+            36
+          ],
+          "rolls": [
+            88,
+            90,
+            86
+          ],
+          "nativeBranches": 663,
+          "probability": 0.015471140543619796,
+          "state": "d7f8aa711d93872cf435f0f7c70651e9d8c0bf3c06a2559ef6abb2944f5f3d0d"
+        }
+      ],
+      "survivors": [
+        {
+          "hp": 37,
+          "pp": [
+            9,
+            16,
+            20,
+            8
+          ],
+          "protectStreak": 0
+        },
+        {
+          "hp": 22,
+          "pp": [
+            19,
+            14,
+            8,
+            16
+          ],
+          "protectStreak": 0
+        },
+        {
+          "hp": 36,
+          "pp": [
+            8,
+            8,
+            20,
+            9
+          ],
+          "protectStreak": 0
+        }
+      ]
+    },
+    "damage": {
+      "shadowsneak": {
+        "normal": [
+          25,
+          25,
+          25,
+          25,
+          25,
+          27,
+          27,
+          27,
+          27,
+          27,
+          28,
+          28,
+          28,
+          28,
+          28,
+          30
+        ],
+        "critical": [
+          37,
+          37,
+          39,
+          39,
+          39,
+          40,
+          40,
+          40,
+          40,
+          42,
+          42,
+          42,
+          43,
+          43,
+          43,
+          45
+        ]
+      },
+      "lastrespects": {
+        "normal": [
+          48,
+          48,
+          49,
+          49,
+          49,
+          51,
+          51,
+          51,
+          52,
+          52,
+          54,
+          54,
+          54,
+          55,
+          55,
+          57
+        ],
+        "critical": [
+          72,
+          73,
+          73,
+          75,
+          75,
+          76,
+          76,
+          78,
+          79,
+          79,
+          81,
+          81,
+          82,
+          82,
+          84,
+          85
+        ]
+      },
+      "bravebird": {
+        "normal": [
+          38,
+          38,
+          39,
+          39,
+          39,
+          40,
+          40,
+          41,
+          41,
+          42,
+          42,
+          42,
+          43,
+          43,
+          44,
+          45
+        ],
+        "critical": [
+          57,
+          57,
+          58,
+          59,
+          60,
+          60,
+          60,
+          61,
+          62,
+          63,
+          63,
+          64,
+          65,
+          66,
+          66,
+          67
+        ]
+      },
+      "smartstrike": {
+        "normal": [
+          29,
+          30,
+          30,
+          30,
+          30,
+          31,
+          31,
+          32,
+          32,
+          33,
+          33,
+          33,
+          33,
+          34,
+          34,
+          35
+        ],
+        "critical": [
+          44,
+          45,
+          45,
+          45,
+          46,
+          47,
+          47,
+          48,
+          48,
+          48,
+          49,
+          50,
+          50,
+          51,
+          51,
+          52
+        ]
+      }
+    },
+    "ids": {
+      "X": 6,
+      "Y": 1,
+      "P": 9,
+      "D": 48,
+      "T": 68
+    },
+    "names": {
+      "X": "pass, move 3 +1",
+      "Y": "pass, move 1 +2",
+      "P": "pass, move 4",
+      "D": "move 2 +2, move 4 +2",
+      "T": "move 3, move 4 +2"
+    },
+    "certificate": {
+      "q": "23/24",
+      "old": {
+        "x": "24/47",
+        "y": "23/47",
+        "lower": "23/47",
+        "width": "6109013638565233/65710181481907896"
+      },
+      "C0": {
+        "r": "1",
+        "x": "24/47",
+        "y": "23/47",
+        "d": "24/47",
+        "t": "23/47",
+        "lower": "23/47",
+        "upper": "5774114968585/11799278412984",
+        "rows": {
+          "X": "5774114968585/11799278412984",
+          "other": "23/47",
+          "P": "1/3"
+        },
+        "checks": [
+          {
+            "sGuards": false,
+            "aBlocked": false,
+            "X": "23/24",
+            "Y": "0",
+            "floor": "23/47"
+          },
+          {
+            "sGuards": false,
+            "aBlocked": true,
+            "X": "23/24",
+            "Y": "0",
+            "floor": "23/47"
+          },
+          {
+            "sGuards": true,
+            "aBlocked": false,
+            "X": "0",
+            "Y": "1",
+            "floor": "23/47"
+          },
+          {
+            "sGuards": true,
+            "aBlocked": true,
+            "X": "23/36",
+            "Y": "23/36",
+            "floor": "23/36"
+          }
+        ]
+      },
+      "C1": {
+        "r": "1/3",
+        "x": "72/95",
+        "y": "23/95",
+        "d": "26/95",
+        "t": "69/95",
+        "lower": "69/95",
+        "upper": "17322344904697/23849605302840",
+        "rows": {
+          "X": "17322344904697/23849605302840",
+          "other": "69/95",
+          "P": "1/3"
+        },
+        "checks": [
+          {
+            "sGuards": false,
+            "aBlocked": false,
+            "X": "23/24",
+            "Y": "0",
+            "floor": "69/95"
+          },
+          {
+            "sGuards": false,
+            "aBlocked": true,
+            "X": "23/24",
+            "Y": "0",
+            "floor": "69/95"
+          },
+          {
+            "sGuards": true,
+            "aBlocked": false,
+            "X": "23/36",
+            "Y": "1",
+            "floor": "69/95"
+          },
+          {
+            "sGuards": true,
+            "aBlocked": true,
+            "X": "299/324",
+            "Y": "23/81",
+            "floor": "5911/7695"
+          }
+        ]
+      },
+      "root": {
+        "x": "1104/5569",
+        "p": "4465/5569",
+        "d": "3384/5569",
+        "t": "2185/5569",
+        "lower": "3243/5569",
+        "upper": "814150210546151/1398088967700168",
+        "width": "50255/1398088967700168",
+        "rows": {
+          "X": "593515503451558439/1019206857453422472",
+          "P": "814150210546151/1398088967700168",
+          "other": "2185/5569"
+        }
+      },
+      "scoreInterval": [
+        "0.582330759561860",
+        "0.582330759597806"
+      ],
+      "scoreWidthAtMost": "0.000000000035946",
+      "utilityInterval": [
+        "0.164661519123720",
+        "0.164661519195612"
+      ],
+      "shortHorizon": [
+        {
+          "turns": 6,
+          "lower": "81992/150363",
+          "upper": "2369716/4059801",
+          "maxWidth": "28/729",
+          "interval": [
+            "0.545293722524823",
+            "0.583702501674344"
+          ]
+        },
+        {
+          "turns": 9,
+          "lower": "46533499832/79909063083",
+          "upper": "33922925442898/58253706987507",
+          "maxWidth": "730/10460353203",
+          "interval": [
+            "0.582330689870140",
+            "0.582330759657460"
+          ]
+        }
+      ],
+      "converged": true,
+      "exact": false
+    },
+    "simChecks": {
+      "allProtect": [
+        {
+          "cmd": "pass, move 4",
+          "counters": [
+            3,
+            3,
+            0
+          ]
+        },
+        {
+          "cmd": "pass, move 3 +1",
+          "counters": [
+            0,
+            3,
+            3
+          ]
+        }
+      ],
+      "low": [
+        {
+          "previous": null,
+          "strikes": 8,
+          "repeatProtectDenominators": [
+            3,
+            9,
+            27,
+            81,
+            243,
+            729,
+            729
+          ]
+        },
+        {
+          "previous": "move 2 +2, move 4 +2",
+          "strikes": 7,
+          "repeatProtectDenominators": [
+            3,
+            9,
+            27,
+            81,
+            243,
+            729
+          ]
+        }
+      ]
+    },
+    "nativeAudit": {
+      "cells": 5339,
+      "edges": 17708,
+      "healthy": [
+        {
+          "label": "checkpoint",
+          "hp": [
+            37,
+            22,
+            36
+          ],
+          "streak": [
+            0,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 10,
+          "checkedCells": 314,
+          "minFloor": 0.5823307595618603,
+          "maxCeiling": 0.5823307595978058
+        },
+        {
+          "label": "P/D",
+          "hp": [
+            37,
+            22,
+            36
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 10,
+          "checkedCells": 216,
+          "minFloor": 0.48936170212765956,
+          "maxCeiling": 0.4893617021724928
+        },
+        {
+          "label": "P/T",
+          "hp": [
+            37,
+            22,
+            36
+          ],
+          "streak": [
+            1,
+            1,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 10,
+          "checkedCells": 216,
+          "minFloor": 0.7263157894736842,
+          "maxCeiling": 0.726315789495865
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            36
+          ],
+          "streak": [
+            1,
+            0,
+            1
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            29
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            30
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            26
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            27
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            28
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            18,
+            23
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            18,
+            24
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            18,
+            25
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            16,
+            17
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            16,
+            18
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            16,
+            19
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            15,
+            16
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            17,
+            20
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            24
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            25
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            18
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            19
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            20
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        },
+        {
+          "label": "P/other",
+          "hp": [
+            37,
+            22,
+            21
+          ],
+          "streak": [
+            1,
+            0,
+            0
+          ],
+          "allOpponentColumns": 100,
+          "allOpponentRows": 0,
+          "checkedCells": 200,
+          "minFloor": 0.48936170212765956
+        }
+      ],
+      "duels": [
+        {
+          "opponent": "A",
+          "turns": 8
+        },
+        {
+          "opponent": "S",
+          "turns": 9
+        }
+      ],
+      "low": [
+        {
+          "strikes": 8,
+          "guards": 8,
+          "unresolvedMass": "1/7625597484987"
+        },
+        {
+          "strikes": 7,
+          "guards": 7,
+          "unresolvedMass": "1/10460353203"
+        },
+        {
+          "strikes": 7,
+          "guards": 7,
+          "unresolvedMass": "1/10460353203"
+        }
+      ],
+      "doubleProtectStreaks": [
+        1,
+        2
+      ]
+    }
+  }
+}

@@ -1,0 +1,3377 @@
+{
+  "inputSha256": "6cde3d5e52f3eed4ebb01b5cb3031859e44c170cf41b23a146a8f8b6a8aea823",
+  "source": {
+    "split": "dev",
+    "id": "13-bulk",
+    "variant": "base",
+    "battleSeed": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "contextSha256": "fb431d330814050e7fe59d0e1fe0bd0ee72081c66992686680b1ad2ca8514c9c",
+    "stateSha256": "274ff45374b9226ae189df26703b791f542dfd3de73fe9115508af7de782e06e"
+  },
+  "states": {
+    "13-2v2-cell-36-37-0": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        102,
+        135
+      ],
+      "probability": 0.059895833333333336,
+      "seeded": false,
+      "stateSha256": "18dee52f0c4dc5425718d4881671934aae7cfbb66f11b6449ff1f40829436c31"
+    },
+    "13-2v2-cell-36-37-1": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        104,
+        135
+      ],
+      "probability": 0.2994791666666667,
+      "seeded": false,
+      "stateSha256": "adefe24992ab4185cafc09bbaae5aeeca98f61766492893b763bb9d85a654ab6"
+    },
+    "13-2v2-cell-36-37-2": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        105,
+        135
+      ],
+      "probability": 0.2994791666666667,
+      "seeded": true,
+      "stateSha256": "c0080d437f7858bd29b3cc4f98edb76877e6ebc937101270d1cab292bba9a235"
+    },
+    "13-2v2-cell-36-37-3": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        107,
+        135
+      ],
+      "probability": 0.2994791666666667,
+      "seeded": false,
+      "stateSha256": "a0859215ea50917075f01e3fbe2af1ac0201d5322edaa59b8f67061d9b30171f"
+    },
+    "13-2v2-cell-36-37-4": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        87,
+        135
+      ],
+      "probability": 0.0026041666666666665,
+      "seeded": false,
+      "stateSha256": "297d0a455a6bbdc60e3329aec380b6f38d8a06321a3c0e76a42afceb3d4fc368"
+    },
+    "13-2v2-cell-36-37-5": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        89,
+        135
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "b0692f34792aae21042bd57c632705a7610f59add8a1199c6da03850e5d3a877"
+    },
+    "13-2v2-cell-36-37-6": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        90,
+        135
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "d769278129feadb4e2ae4e8238901b6b71480ca78e569b5ce542d7acea65b858"
+    },
+    "13-2v2-cell-36-37-7": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        92,
+        135
+      ],
+      "probability": 0.010416666666666666,
+      "seeded": false,
+      "stateSha256": "3a1570d638fc2b006567eaaebb709625f4e4a4223da355e62f1a047dae8e90cc"
+    },
+    "13-2v2-cell-36-37-8": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        93,
+        135
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "932b420bfba65bd9163e255ed4741758661db5f0fc6bbdfda92ee6a81d2163b7"
+    },
+    "13-2v2-cell-36-37-9": {
+      "cell": [
+        36,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        95,
+        135
+      ],
+      "probability": 0.005208333333333333,
+      "seeded": false,
+      "stateSha256": "5e68fba6ff96a6e7bdab74ee248a379d7c5ccd74fb3409466c782f98f9057041"
+    },
+    "13-2v2-cell-30-37-0": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        95,
+        135
+      ],
+      "probability": 0.059895833333333336,
+      "seeded": false,
+      "stateSha256": "0148417629e49ad2835cf4ddc970ff1d41ca8cd717ef0649fbf2a26d9f10f68c"
+    },
+    "13-2v2-cell-30-37-1": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        96,
+        135
+      ],
+      "probability": 0.23958333333333334,
+      "seeded": false,
+      "stateSha256": "a6f56ae90d99f05f6a213bc6bffacb83b5c74ee3e8d15039718f8219a19543cc"
+    },
+    "13-2v2-cell-30-37-2": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        98,
+        135
+      ],
+      "probability": 0.23958333333333334,
+      "seeded": false,
+      "stateSha256": "4b487d205b35b30ad162c774a5d6b5642f9a8c72eed3eae086850d2343acf2c1"
+    },
+    "13-2v2-cell-30-37-3": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        99,
+        135
+      ],
+      "probability": 0.23958333333333334,
+      "seeded": true,
+      "stateSha256": "af257a83c9bdcf94cc3e10a9a7d12d1312e708456876b9a94adbb3564d9afc63"
+    },
+    "13-2v2-cell-30-37-4": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        101,
+        135
+      ],
+      "probability": 0.1796875,
+      "seeded": false,
+      "stateSha256": "2775e73492486966f8513431699a5ae765c3efd63f293463b57d5981cd8c85ef"
+    },
+    "13-2v2-cell-30-37-5": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        77,
+        135
+      ],
+      "probability": 0.0026041666666666665,
+      "seeded": false,
+      "stateSha256": "9dd510fccaeec640aa42a6955dbab3bdd32bdbd9731ab66d7af8abc47a61951f"
+    },
+    "13-2v2-cell-30-37-6": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        78,
+        135
+      ],
+      "probability": 0.005208333333333333,
+      "seeded": false,
+      "stateSha256": "a57d93ceccd12f8beabd34f8555535721490237d01c55ab69fdc24bb53aec6e7"
+    },
+    "13-2v2-cell-30-37-7": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        80,
+        135
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "89c8c084fca6fb9ff8e47ba861a711b5242d22b382bb72e08bac9eac863be2b4"
+    },
+    "13-2v2-cell-30-37-8": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        81,
+        135
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "d1a40a41affadd37d6845343d92613fbf84531872826ef7f4162ae19f5cdb94e"
+    },
+    "13-2v2-cell-30-37-9": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        83,
+        135
+      ],
+      "probability": 0.005208333333333333,
+      "seeded": false,
+      "stateSha256": "0b66f69892229a5ba4dd3726012f4cad1ece5718ecd0e36d703a8d1097886a79"
+    },
+    "13-2v2-cell-30-37-10": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        84,
+        135
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "31544162232257dab07bb5d87421b1612179721f41467251aacc47b4d4fd73f5"
+    },
+    "13-2v2-cell-30-37-11": {
+      "cell": [
+        30,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        86,
+        135
+      ],
+      "probability": 0.005208333333333333,
+      "seeded": false,
+      "stateSha256": "6863c0ab25e5f13bcc3c7f404df20d2642ce256e18da61d9040e2bf68fb75bfa"
+    },
+    "13-2v2-cell-31-37-0": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        105
+      ],
+      "probability": 0.059895833333333336,
+      "seeded": false,
+      "stateSha256": "3c4ef5492ce7443ff8c00bbc201a224f259a60c81313f792cd387613209f44ab"
+    },
+    "13-2v2-cell-31-37-1": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        107
+      ],
+      "probability": 0.2994791666666667,
+      "seeded": false,
+      "stateSha256": "ffc24b7d8194d79404644e1edb1d88883eb897356808ae3138f51aa272e7b730"
+    },
+    "13-2v2-cell-31-37-2": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        108
+      ],
+      "probability": 0.2994791666666667,
+      "seeded": true,
+      "stateSha256": "b7fb2c2adfe6941167b129ae0039cfcafcb2fb4ce375e822bddced941f4cb40a"
+    },
+    "13-2v2-cell-31-37-3": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        110
+      ],
+      "probability": 0.2994791666666667,
+      "seeded": false,
+      "stateSha256": "4b40ce6e76a13261600c3a4b2e2d4ac0ba2b89231f420ca08e317a7292d59f2e"
+    },
+    "13-2v2-cell-31-37-4": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        90
+      ],
+      "probability": 0.0026041666666666665,
+      "seeded": false,
+      "stateSha256": "bdb7ae453aef8af781db4c1a3e8a655705e2eb2ecdec9899ede6ae31c6906348"
+    },
+    "13-2v2-cell-31-37-5": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        92
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "87f2d374d7a63407b6ce1568a4683e4bb0630f86454f2cd36fff47ec39cbf9ff"
+    },
+    "13-2v2-cell-31-37-6": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        93
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "30d01b0aee18af53388e4ad166266c72a8488282798272ca0c5df4fa28760abc"
+    },
+    "13-2v2-cell-31-37-7": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        95
+      ],
+      "probability": 0.010416666666666666,
+      "seeded": false,
+      "stateSha256": "3b34a8d8363a7848968e1901b69ea2ab4432f512c80a6ac229b284cbf3fccbfb"
+    },
+    "13-2v2-cell-31-37-8": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        96
+      ],
+      "probability": 0.0078125,
+      "seeded": false,
+      "stateSha256": "39a3abec5af81a2d220f1fff445a1bdae845526e8127d89af35b6c2d97cc42f9"
+    },
+    "13-2v2-cell-31-37-9": {
+      "cell": [
+        31,
+        37
+      ],
+      "hp": [
+        154,
+        157,
+        132,
+        98
+      ],
+      "probability": 0.005208333333333333,
+      "seeded": false,
+      "stateSha256": "1c31df05e8564d53652e90f2d12b6559f19d98e9b1e4b2a7cb157094c6790bcf"
+    }
+  },
+  "experiments": {
+    "before-remaining-direct": {
+      "config": {
+        "depth": 32,
+        "ms": 1000,
+        "workers": 4,
+        "runs": 1,
+        "warmup": 0,
+        "schedule": "direct",
+        "approximate": false,
+        "rollouts": 128,
+        "seeds": [
+          0
+        ],
+        "targetPp": 10
+      },
+      "binarySha256": "cb38d60cbbca07fded44417feb5103f17af1d7a767df7b4cd9775ef629a9a5c2",
+      "addonSha256": "58eabfc577e1cd4c77a0d6ad6a04c3e19248c8e3940ba34022345f81673eba33",
+      "samples": [
+        {
+          "id": "13-2v2-cell-36-37-0",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.044939,
+            "searchMs": 1001.237603,
+            "sidedVerifyMs": 0.019828000000000002,
+            "totalMs": 1001.402131
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            5
+          ],
+          "zeroColumns": [
+            100,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-1",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.044113,
+            "searchMs": 1001.9338520000001,
+            "sidedVerifyMs": 0.023504,
+            "totalMs": 1002.1016060000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            5
+          ],
+          "zeroColumns": [
+            100,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.040966,
+            "searchMs": 1001.6405479999999,
+            "sidedVerifyMs": 0.022306999999999997,
+            "totalMs": 1001.804699
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            5
+          ],
+          "zeroColumns": [
+            100,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.0446,
+            "searchMs": 1001.212899,
+            "sidedVerifyMs": 0.022885,
+            "totalMs": 1001.380173
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            5
+          ],
+          "zeroColumns": [
+            100,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-4",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.045746,
+            "searchMs": 1001.492518,
+            "sidedVerifyMs": 0.031176000000000002,
+            "totalMs": 1001.676494
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-5",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.040947,
+            "searchMs": 1001.3875320000001,
+            "sidedVerifyMs": 0.020926,
+            "totalMs": 1001.5541160000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-6",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.046142,
+            "searchMs": 1001.553565,
+            "sidedVerifyMs": 0.032382999999999995,
+            "totalMs": 1001.738762
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-7",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.048488,
+            "searchMs": 1001.2424609999999,
+            "sidedVerifyMs": 0.021471,
+            "totalMs": 1001.412883
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            5
+          ],
+          "zeroColumns": [
+            100,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-8",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.043688,
+            "searchMs": 1001.359906,
+            "sidedVerifyMs": 0.019442,
+            "totalMs": 1001.5293819999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            5
+          ],
+          "zeroColumns": [
+            100,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-9",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.044801,
+            "searchMs": 1002.3145689999999,
+            "sidedVerifyMs": 0.032352,
+            "totalMs": 1002.4924260000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-0",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.043192999999999995,
+            "searchMs": 1001.8321809999999,
+            "sidedVerifyMs": 0.033711000000000005,
+            "totalMs": 1002.0089089999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-1",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.040612999999999996,
+            "searchMs": 1001.3660669999999,
+            "sidedVerifyMs": 0.024838,
+            "totalMs": 1001.5331359999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            5
+          ],
+          "zeroColumns": [
+            100,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.041826999999999996,
+            "searchMs": 1003.228767,
+            "sidedVerifyMs": 0.032164,
+            "totalMs": 1003.4025330000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            6
+          ],
+          "zeroColumns": [
+            100,
+            94
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.04546,
+            "searchMs": 1001.2969570000001,
+            "sidedVerifyMs": 0.021984,
+            "totalMs": 1001.463926
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            5
+          ],
+          "zeroColumns": [
+            100,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-4",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.041881,
+            "searchMs": 1001.349195,
+            "sidedVerifyMs": 0.020905,
+            "totalMs": 1001.517042
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            6
+          ],
+          "zeroColumns": [
+            100,
+            94
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-5",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.044288,
+            "searchMs": 1001.728534,
+            "sidedVerifyMs": 0.031827,
+            "totalMs": 1001.906463
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-6",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.046408,
+            "searchMs": 1001.6436829999999,
+            "sidedVerifyMs": 0.031182,
+            "totalMs": 1001.821254
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-7",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.043941,
+            "searchMs": 1001.841572,
+            "sidedVerifyMs": 0.031798,
+            "totalMs": 1002.0501390000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-8",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.047976000000000005,
+            "searchMs": 1001.4908760000001,
+            "sidedVerifyMs": 0.025223,
+            "totalMs": 1001.6651720000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            4
+          ],
+          "zeroColumns": [
+            100,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-9",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.04775,
+            "searchMs": 1001.443404,
+            "sidedVerifyMs": 0.019981000000000002,
+            "totalMs": 1001.612113
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            3
+          ],
+          "zeroColumns": [
+            100,
+            97
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-10",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.04265,
+            "searchMs": 1001.4179080000001,
+            "sidedVerifyMs": 0.029854,
+            "totalMs": 1001.5973010000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            3
+          ],
+          "zeroColumns": [
+            100,
+            97
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-11",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.041090999999999996,
+            "searchMs": 1001.412614,
+            "sidedVerifyMs": 0.030853,
+            "totalMs": 1001.587625
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            0,
+            3
+          ],
+          "zeroColumns": [
+            100,
+            97
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-0",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.055696999999999997,
+            "searchMs": 1001.477884,
+            "sidedVerifyMs": 0.026128000000000002,
+            "totalMs": 1001.665612
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            12,
+            5
+          ],
+          "zeroColumns": [
+            94,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-1",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.047196,
+            "searchMs": 1001.051569,
+            "sidedVerifyMs": 0.02671,
+            "totalMs": 1001.2242410000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1,
+            5
+          ],
+          "zeroColumns": [
+            99,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.041684000000000006,
+            "searchMs": 1000.9127490000001,
+            "sidedVerifyMs": 0.033475,
+            "totalMs": 1001.0882569999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1,
+            5
+          ],
+          "zeroColumns": [
+            99,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.053087999999999996,
+            "searchMs": 1000.795396,
+            "sidedVerifyMs": 0.022334999999999997,
+            "totalMs": 1000.9717359999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1,
+            5
+          ],
+          "zeroColumns": [
+            99,
+            95
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-4",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.041837,
+            "searchMs": 1001.3305400000002,
+            "sidedVerifyMs": 0.023461000000000003,
+            "totalMs": 1001.5014499999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            12,
+            4
+          ],
+          "zeroColumns": [
+            93,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-5",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039675,
+            "searchMs": 1000.7904780000001,
+            "sidedVerifyMs": 0.033232000000000005,
+            "totalMs": 1000.9644589999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            12,
+            4
+          ],
+          "zeroColumns": [
+            93,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-6",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.048027,
+            "searchMs": 1000.8443149999999,
+            "sidedVerifyMs": 0.02949,
+            "totalMs": 1001.029672
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            12,
+            4
+          ],
+          "zeroColumns": [
+            93,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-7",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.043217000000000005,
+            "searchMs": 1001.7948729999999,
+            "sidedVerifyMs": 0.0303,
+            "totalMs": 1001.971414
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            20,
+            4
+          ],
+          "zeroColumns": [
+            93,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-8",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.0435,
+            "searchMs": 1002.020084,
+            "sidedVerifyMs": 0.035288,
+            "totalMs": 1002.2024110000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            20,
+            4
+          ],
+          "zeroColumns": [
+            93,
+            96
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-9",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.043099,
+            "searchMs": 1001.685397,
+            "sidedVerifyMs": 0.035717,
+            "totalMs": 1001.8717809999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            20,
+            5
+          ],
+          "zeroColumns": [
+            93,
+            95
+          ]
+        }
+      ]
+    },
+    "before-remaining-wide": {
+      "config": {
+        "depth": 32,
+        "ms": 30000,
+        "workers": 4,
+        "runs": 1,
+        "warmup": 0,
+        "schedule": "direct",
+        "approximate": false,
+        "rollouts": 128,
+        "seeds": [
+          0
+        ],
+        "targetPp": 10
+      },
+      "binarySha256": "cb38d60cbbca07fded44417feb5103f17af1d7a767df7b4cd9775ef629a9a5c2",
+      "addonSha256": "58eabfc577e1cd4c77a0d6ad6a04c3e19248c8e3940ba34022345f81673eba33",
+      "samples": [
+        {
+          "id": "13-2v2-cell-36-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.06153,
+            "searchMs": 30091.299151000003,
+            "sidedVerifyMs": 0.17191700000000001,
+            "totalMs": 30091.643833
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            10,
+            8
+          ],
+          "zeroColumns": [
+            93,
+            92
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.047878,
+            "searchMs": 30084.82356,
+            "sidedVerifyMs": 0.048029999999999996,
+            "totalMs": 30085.023677999998
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            11,
+            8
+          ],
+          "zeroColumns": [
+            93,
+            92
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.045092999999999994,
+            "searchMs": 30053.521701,
+            "sidedVerifyMs": 0.06418599999999999,
+            "totalMs": 30053.736412
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            false,
+            false
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            13,
+            13
+          ],
+          "zeroColumns": [
+            90,
+            89
+          ]
+        }
+      ]
+    },
+    "after-remaining-same": {
+      "config": {
+        "depth": 32,
+        "ms": 1000,
+        "workers": 2,
+        "runs": 1,
+        "warmup": 0,
+        "schedule": "direct",
+        "approximate": false,
+        "rollouts": 128,
+        "seeds": [
+          0
+        ],
+        "targetPp": 10
+      },
+      "binarySha256": "23f2b0fcbf1128e4eb86282893de32c5f145da8170c55bea1b17fa163626fc28",
+      "addonSha256": "5bcaf70e1e661f6ea21ce1f67be11aa7723f04238252441400d527a5808b2278",
+      "samples": [
+        {
+          "id": "13-2v2-cell-36-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.038721,
+            "searchMs": 1008.203306,
+            "sidedVerifyMs": 0.225765,
+            "totalMs": 1008.8984320000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9915444790385664,
+            "width": 0.9915444790385664,
+            "widthPp": 99.15444790385664,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            649,
+            1452
+          ],
+          "zeroColumns": [
+            59,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.040501999999999996,
+            "searchMs": 1004.793486,
+            "sidedVerifyMs": 0.201843,
+            "totalMs": 1005.482883
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9953870661556721,
+            "width": 0.9953870661556721,
+            "widthPp": 99.53870661556721,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            795,
+            1371
+          ],
+          "zeroColumns": [
+            54,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.038615000000000003,
+            "searchMs": 1005.3060620000001,
+            "sidedVerifyMs": 0.072488,
+            "totalMs": 1005.735276
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 2,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            229,
+            1349
+          ],
+          "zeroColumns": [
+            72,
+            1
+          ]
+        }
+      ]
+    },
+    "after-remaining-direct": {
+      "config": {
+        "depth": 32,
+        "ms": 1000,
+        "workers": 4,
+        "runs": 1,
+        "warmup": 0,
+        "schedule": "direct",
+        "approximate": false,
+        "rollouts": 128,
+        "seeds": [
+          0
+        ],
+        "targetPp": 10
+      },
+      "binarySha256": "23f2b0fcbf1128e4eb86282893de32c5f145da8170c55bea1b17fa163626fc28",
+      "addonSha256": "5bcaf70e1e661f6ea21ce1f67be11aa7723f04238252441400d527a5808b2278",
+      "samples": [
+        {
+          "id": "13-2v2-cell-36-37-0",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039736,
+            "searchMs": 1004.9213319999999,
+            "sidedVerifyMs": 0.17986400000000002,
+            "totalMs": 1005.554163
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9935925358440727,
+            "width": 0.9935925358440727,
+            "widthPp": 99.35925358440727,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            731,
+            1411
+          ],
+          "zeroColumns": [
+            53,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-1",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039082000000000006,
+            "searchMs": 1005.5499070000001,
+            "sidedVerifyMs": 0.18645799999999998,
+            "totalMs": 1006.1962950000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9943511469755322,
+            "width": 0.9943511469755322,
+            "widthPp": 99.43511469755322,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            657,
+            1426
+          ],
+          "zeroColumns": [
+            59,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.038769,
+            "searchMs": 1005.419432,
+            "sidedVerifyMs": 0.17554499999999998,
+            "totalMs": 1006.062483
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9915444790385664,
+            "width": 0.9915444790385664,
+            "widthPp": 99.15444790385664,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            649,
+            1452
+          ],
+          "zeroColumns": [
+            59,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.050676,
+            "searchMs": 1005.585065,
+            "sidedVerifyMs": 0.18660200000000002,
+            "totalMs": 1006.246811
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9912442213390023,
+            "width": 0.9912442213390023,
+            "widthPp": 99.12442213390023,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            593,
+            1479
+          ],
+          "zeroColumns": [
+            60,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-4",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039393,
+            "searchMs": 1006.2589360000001,
+            "sidedVerifyMs": 0.295061,
+            "totalMs": 1006.993155
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1132,
+            1215
+          ],
+          "zeroColumns": [
+            10,
+            1
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-5",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039785,
+            "searchMs": 1006.447756,
+            "sidedVerifyMs": 0.17551599999999998,
+            "totalMs": 1007.0742130000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9990501762367785,
+            "width": 0.9990501762367785,
+            "widthPp": 99.90501762367785,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1002,
+            1271
+          ],
+          "zeroColumns": [
+            11,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-6",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.040013,
+            "searchMs": 1004.776991,
+            "sidedVerifyMs": 0.180223,
+            "totalMs": 1005.411367
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9990327022969723,
+            "width": 0.9990327022969723,
+            "widthPp": 99.90327022969723,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1015,
+            1299
+          ],
+          "zeroColumns": [
+            11,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-7",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.03865,
+            "searchMs": 1004.5523949999999,
+            "sidedVerifyMs": 0.174441,
+            "totalMs": 1005.1740819999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9976446095388383,
+            "width": 0.9976446095388383,
+            "widthPp": 99.76446095388383,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            995,
+            1309
+          ],
+          "zeroColumns": [
+            10,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-8",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.037528,
+            "searchMs": 1005.672739,
+            "sidedVerifyMs": 0.183945,
+            "totalMs": 1006.3108650000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9989994612988085,
+            "width": 0.9989994612988085,
+            "widthPp": 99.89994612988085,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1024,
+            1321
+          ],
+          "zeroColumns": [
+            10,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-36-37-9",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.040605999999999996,
+            "searchMs": 1005.0081399999999,
+            "sidedVerifyMs": 0.184384,
+            "totalMs": 1005.6611200000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9989703325554729,
+            "width": 0.9989703325554729,
+            "widthPp": 99.89703325554729,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            994,
+            1343
+          ],
+          "zeroColumns": [
+            10,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-0",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.070604,
+            "searchMs": 1004.3290949999999,
+            "sidedVerifyMs": 0.182124,
+            "totalMs": 1005.018766
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9989703325554729,
+            "width": 0.9989703325554729,
+            "widthPp": 99.89703325554729,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            980,
+            1343
+          ],
+          "zeroColumns": [
+            10,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-1",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.037243000000000005,
+            "searchMs": 1005.4772290000001,
+            "sidedVerifyMs": 0.193849,
+            "totalMs": 1006.148329
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9989322437904775,
+            "width": 0.9989322437904775,
+            "widthPp": 99.89322437904775,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            973,
+            1352
+          ],
+          "zeroColumns": [
+            10,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.040355999999999996,
+            "searchMs": 1005.5266469999999,
+            "sidedVerifyMs": 0.182236,
+            "totalMs": 1006.1883170000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9977973829954863,
+            "width": 0.9977973829954863,
+            "widthPp": 99.77973829954863,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            842,
+            1362
+          ],
+          "zeroColumns": [
+            53,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039793999999999996,
+            "searchMs": 1005.464084,
+            "sidedVerifyMs": 0.289394,
+            "totalMs": 1006.183204
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9953870661556721,
+            "width": 0.9953870661556721,
+            "widthPp": 99.53870661556721,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            676,
+            1344
+          ],
+          "zeroColumns": [
+            54,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-4",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.037384,
+            "searchMs": 1005.4603159999999,
+            "sidedVerifyMs": 0.173262,
+            "totalMs": 1006.085934
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.994951049098745,
+            "width": 0.994951049098745,
+            "widthPp": 99.4951049098745,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            748,
+            1383
+          ],
+          "zeroColumns": [
+            52,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-5",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.042099,
+            "searchMs": 1004.0090230000001,
+            "sidedVerifyMs": 0.18081799999999998,
+            "totalMs": 1004.5883550000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1178,
+            981
+          ],
+          "zeroColumns": [
+            10,
+            10
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-6",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.034789999999999995,
+            "searchMs": 1003.9849569999999,
+            "sidedVerifyMs": 0.28779,
+            "totalMs": 1004.661947
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1125,
+            988
+          ],
+          "zeroColumns": [
+            10,
+            10
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-7",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.037474,
+            "searchMs": 1003.8818759999999,
+            "sidedVerifyMs": 0.285008,
+            "totalMs": 1004.567188
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1110,
+            1032
+          ],
+          "zeroColumns": [
+            10,
+            7
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-8",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.037534,
+            "searchMs": 1004.323257,
+            "sidedVerifyMs": 0.294256,
+            "totalMs": 1005.0409760000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1164,
+            1017
+          ],
+          "zeroColumns": [
+            10,
+            10
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-9",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039448,
+            "searchMs": 1004.3522330000001,
+            "sidedVerifyMs": 0.365479,
+            "totalMs": 1005.1485600000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1072,
+            1029
+          ],
+          "zeroColumns": [
+            10,
+            9
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-10",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039723,
+            "searchMs": 1004.510435,
+            "sidedVerifyMs": 0.33538399999999996,
+            "totalMs": 1005.2598539999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1093,
+            1109
+          ],
+          "zeroColumns": [
+            10,
+            3
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-11",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.042668,
+            "searchMs": 1004.617682,
+            "sidedVerifyMs": 0.32040399999999997,
+            "totalMs": 1005.3646789999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            1114,
+            1136
+          ],
+          "zeroColumns": [
+            10,
+            2
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-0",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.050806000000000004,
+            "searchMs": 1006.055994,
+            "sidedVerifyMs": 0.38860700000000004,
+            "totalMs": 1006.824114
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            229,
+            1290
+          ],
+          "zeroColumns": [
+            71,
+            2
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-1",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.161533,
+            "searchMs": 1006.277621,
+            "sidedVerifyMs": 0.407712,
+            "totalMs": 1007.2234
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            229,
+            1351
+          ],
+          "zeroColumns": [
+            72,
+            1
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.043095,
+            "searchMs": 1011.059337,
+            "sidedVerifyMs": 0.520906,
+            "totalMs": 1011.9492359999999
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            229,
+            1347
+          ],
+          "zeroColumns": [
+            72,
+            1
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.037608,
+            "searchMs": 1005.979123,
+            "sidedVerifyMs": 0.3856,
+            "totalMs": 1006.7461490000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            229,
+            1426
+          ],
+          "zeroColumns": [
+            71,
+            1
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-4",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.056653,
+            "searchMs": 1006.9269700000001,
+            "sidedVerifyMs": 0.36877299999999996,
+            "totalMs": 1007.661119
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            256,
+            1055
+          ],
+          "zeroColumns": [
+            72,
+            9
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-5",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.036564,
+            "searchMs": 1005.2593830000001,
+            "sidedVerifyMs": 0.464726,
+            "totalMs": 1006.069796
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            248,
+            1056
+          ],
+          "zeroColumns": [
+            72,
+            10
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-6",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.037666000000000005,
+            "searchMs": 1005.2334489999998,
+            "sidedVerifyMs": 0.35396700000000003,
+            "totalMs": 1005.9538610000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            248,
+            1062
+          ],
+          "zeroColumns": [
+            72,
+            10
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-7",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.038507,
+            "searchMs": 1005.0075,
+            "sidedVerifyMs": 0.437627,
+            "totalMs": 1005.7968180000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            239,
+            1079
+          ],
+          "zeroColumns": [
+            71,
+            6
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-8",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.038292,
+            "searchMs": 1010.5572990000001,
+            "sidedVerifyMs": 0.533222,
+            "totalMs": 1011.540814
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            238,
+            1067
+          ],
+          "zeroColumns": [
+            71,
+            10
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-9",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.038332,
+            "searchMs": 1005.355968,
+            "sidedVerifyMs": 0.490504,
+            "totalMs": 1006.196833
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            239,
+            1105
+          ],
+          "zeroColumns": [
+            71,
+            8
+          ]
+        }
+      ]
+    },
+    "after-remaining-wide": {
+      "config": {
+        "depth": 32,
+        "ms": 30000,
+        "workers": 4,
+        "runs": 1,
+        "warmup": 0,
+        "schedule": "direct",
+        "approximate": false,
+        "rollouts": 128,
+        "seeds": [
+          0
+        ],
+        "targetPp": 10
+      },
+      "binarySha256": "23f2b0fcbf1128e4eb86282893de32c5f145da8170c55bea1b17fa163626fc28",
+      "addonSha256": "5bcaf70e1e661f6ea21ce1f67be11aa7723f04238252441400d527a5808b2278",
+      "samples": [
+        {
+          "id": "13-2v2-cell-36-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.041914,
+            "searchMs": 11288.020299,
+            "sidedVerifyMs": 0.195322,
+            "totalMs": 11288.707191
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9893328440375626,
+            "width": 0.9893328440375626,
+            "widthPp": 98.93328440375626,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "capacity",
+            "capacity"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            661,
+            1489
+          ],
+          "zeroColumns": [
+            58,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-30-37-3",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.036825000000000004,
+            "searchMs": 18266.860004000002,
+            "sidedVerifyMs": 0.194706,
+            "totalMs": 18267.561862000002
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9953870661556721,
+            "width": 0.9953870661556721,
+            "widthPp": 99.53870661556721,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "capacity",
+            "capacity"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            830,
+            1378
+          ],
+          "zeroColumns": [
+            20,
+            0
+          ]
+        },
+        {
+          "id": "13-2v2-cell-31-37-2",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.039409,
+            "searchMs": 17779.212434,
+            "sidedVerifyMs": 0.178681,
+            "totalMs": 17779.761995
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9777157895732671,
+            "width": 0.9777157895732671,
+            "widthPp": 97.77157895732671,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "capacity",
+            "capacity"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            262,
+            1397
+          ],
+          "zeroColumns": [
+            61,
+            0
+          ]
+        }
+      ]
+    },
+    "after-root-1000": {
+      "config": {
+        "depth": 32,
+        "ms": 1000,
+        "workers": 4,
+        "runs": 3,
+        "warmup": 0,
+        "schedule": "direct",
+        "approximate": false,
+        "rollouts": 128,
+        "seeds": [
+          0
+        ],
+        "targetPp": 10
+      },
+      "binarySha256": "23f2b0fcbf1128e4eb86282893de32c5f145da8170c55bea1b17fa163626fc28",
+      "addonSha256": "5bcaf70e1e661f6ea21ce1f67be11aa7723f04238252441400d527a5808b2278",
+      "samples": [
+        {
+          "id": "13-bulk",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.040081,
+            "searchMs": 1005.526871,
+            "sidedVerifyMs": 0.500331,
+            "totalMs": 1006.3956880000001
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            211,
+            1642
+          ],
+          "zeroColumns": [
+            72,
+            7
+          ]
+        },
+        {
+          "id": "13-bulk",
+          "run": 2,
+          "timing": {
+            "prepareMs": 0.043886,
+            "searchMs": 1004.517732,
+            "sidedVerifyMs": 0.526138,
+            "totalMs": 1005.445546
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            211,
+            1642
+          ],
+          "zeroColumns": [
+            72,
+            7
+          ]
+        },
+        {
+          "id": "13-bulk",
+          "run": 3,
+          "timing": {
+            "prepareMs": 0.037977,
+            "searchMs": 1005.246168,
+            "sidedVerifyMs": 0.534675,
+            "totalMs": 1006.154955
+          },
+          "root": {
+            "lower": 0,
+            "upper": 1,
+            "width": 1,
+            "widthPp": 100,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "time",
+            "time"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            211,
+            1641
+          ],
+          "zeroColumns": [
+            72,
+            8
+          ]
+        }
+      ]
+    },
+    "after-root-30000": {
+      "config": {
+        "depth": 32,
+        "ms": 30000,
+        "workers": 4,
+        "runs": 1,
+        "warmup": 0,
+        "schedule": "direct",
+        "approximate": false,
+        "rollouts": 128,
+        "seeds": [
+          0
+        ],
+        "targetPp": 10
+      },
+      "binarySha256": "23f2b0fcbf1128e4eb86282893de32c5f145da8170c55bea1b17fa163626fc28",
+      "addonSha256": "5bcaf70e1e661f6ea21ce1f67be11aa7723f04238252441400d527a5808b2278",
+      "samples": [
+        {
+          "id": "13-bulk",
+          "run": 1,
+          "timing": {
+            "prepareMs": 0.042401,
+            "searchMs": 12876.391587,
+            "sidedVerifyMs": 0.052947,
+            "totalMs": 12876.863249
+          },
+          "root": {
+            "lower": 0,
+            "upper": 0.9941098222722455,
+            "width": 0.9941098222722455,
+            "widthPp": 99.41098222722455,
+            "under10pp": false
+          },
+          "threads": 4,
+          "direct": [
+            true,
+            true
+          ],
+          "stopReasons": [
+            "capacity",
+            "capacity"
+          ],
+          "status": "miss",
+          "positiveCells": [
+            221,
+            1674
+          ],
+          "zeroColumns": [
+            70,
+            0
+          ]
+        }
+      ]
+    }
+  },
+  "backup": {
+    "p2": 37,
+    "cells": [
+      {
+        "p1": 36,
+        "previous": 0.0058901777277545345,
+        "proved": 0.007944950865445813,
+        "retained": 0.007944950865445813
+      },
+      {
+        "p1": 30,
+        "previous": 0.006859283680872367,
+        "proved": 0.0028576151374484953,
+        "retained": 0.006859283680872367
+      },
+      {
+        "p1": 31,
+        "previous": 0.008541252260329195,
+        "proved": 0.006673656768422612,
+        "retained": 0.008541252260329195
+      }
+    ],
+    "worstReply": 30,
+    "replyCount": 100,
+    "reports": 35,
+    "states": 32,
+    "original": {
+      "lower": 0,
+      "upper": 0.9941098222722455,
+      "width": 0.9941098222722455,
+      "widthPp": 99.41098222722455,
+      "under10pp": false
+    },
+    "lower": 0,
+    "upper": 0.9931407163191277,
+    "width": 0.9931407163191277,
+    "parentMs": 12876.863249,
+    "childMs": 79536.93385100001,
+    "backupMs": 233.41175200000004,
+    "archive": "13-bulk-protect-proofs-2026-12-20.tar.gz",
+    "archiveSha256": "b2b9c29f6f318ef83997065ceda3cb647c25e6062adb3d39a7cbc122ce098608"
+  }
+}

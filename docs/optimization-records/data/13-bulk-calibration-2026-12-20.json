@@ -1,0 +1,335 @@
+{
+  "schema": 1,
+  "scope": "dev/13-bulk native one-turn projections only",
+  "node": "v24.20.0",
+  "native": {
+    "version": "0.1.0",
+    "abiVersion": 2
+  },
+  "input": {
+    "archive": "docs/optimization-records/data/13-bulk-delay-compact-2026-12-20.json",
+    "plan": "docs/optimization-records/data/2v2-direct-2026-12-17-plan.json",
+    "contextSha256": "fb431d330814050e7fe59d0e1fe0bd0ee72081c66992686680b1ad2ca8514c9c",
+    "stateSha256": "274ff45374b9226ae189df26703b791f542dfd3de73fe9115508af7de782e06e",
+    "archiveBytesEqual": true,
+    "actionCounts": [
+      100,
+      100
+    ],
+    "roster": [
+      {
+        "species": "pidgeot",
+        "hp": 154,
+        "moves": [
+          "quickattack",
+          "protect",
+          "bravebird",
+          "aerialace"
+        ],
+        "pp": [
+          20,
+          8,
+          16,
+          20
+        ]
+      },
+      {
+        "species": "houndstone",
+        "hp": 157,
+        "moves": [
+          "lastrespects",
+          "doubleedge",
+          "shadowsneak",
+          "protect"
+        ],
+        "pp": [
+          12,
+          16,
+          20,
+          8
+        ]
+      },
+      {
+        "species": "skarmory",
+        "hp": 132,
+        "moves": [
+          "aerialace",
+          "bravebird",
+          "protect",
+          "xscissor"
+        ],
+        "pp": [
+          20,
+          16,
+          8,
+          16
+        ]
+      },
+      {
+        "species": "aggron",
+        "hp": 135,
+        "moves": [
+          "protect",
+          "megakick",
+          "lowkick",
+          "smartstrike"
+        ],
+        "pp": [
+          8,
+          8,
+          20,
+          12
+        ]
+      }
+    ]
+  },
+  "grid": {
+    "p1": [
+      10,
+      13,
+      16,
+      19,
+      30,
+      33,
+      36,
+      39,
+      50,
+      53,
+      56,
+      59,
+      80,
+      83,
+      86,
+      89
+    ],
+    "p2": [
+      10,
+      12,
+      15,
+      18,
+      40,
+      42,
+      45,
+      48,
+      60,
+      62,
+      65,
+      68,
+      80,
+      82,
+      85,
+      88
+    ],
+    "pairs": 256,
+    "outcomes": 152231,
+    "allFourAlive": true,
+    "massTolerance": 1e-10,
+    "maxMassError": 1.6209256159527285e-14
+  },
+  "pp": {
+    "basis": "P1-major pairs vs paired debit masks in grid order, one bit per move in roster order",
+    "p1Debits": [
+      "10001000",
+      "10000100",
+      "10000010",
+      "10000001",
+      "01001000",
+      "01000100",
+      "01000010",
+      "01000001",
+      "00101000",
+      "00100100",
+      "00100010",
+      "00100001",
+      "00011000",
+      "00010100",
+      "00010010",
+      "00010001"
+    ],
+    "p2Debits": [
+      "10001000",
+      "10000100",
+      "10000010",
+      "10000001",
+      "01001000",
+      "01000100",
+      "01000010",
+      "01000001",
+      "00101000",
+      "00100100",
+      "00100010",
+      "00100001",
+      "00011000",
+      "00010100",
+      "00010010",
+      "00010001"
+    ],
+    "identityOrder": 256,
+    "rank": 256,
+    "fixedP1Rank": 16,
+    "fixedP2Rank": 16
+  },
+  "availability": {
+    "horizon": 7,
+    "minRemainingPP": 7,
+    "masks": [
+      "1111111111111111"
+    ],
+    "rank": 1
+  },
+  "protect": {
+    "p1": [
+      16,
+      19,
+      36,
+      39
+    ],
+    "p2": [
+      10,
+      18,
+      60,
+      68
+    ],
+    "axes": [
+      "chosen",
+      "PP spent",
+      "protectStreak > 0"
+    ],
+    "pairs": 16,
+    "outcomes": 2674,
+    "diagonalSize": 15,
+    "diagonalOutcomes": 2673,
+    "exceptions": [
+      {
+        "p1": 39,
+        "p2": 60,
+        "outcomes": 1,
+        "x": "1111",
+        "y": "1111",
+        "z": "1110"
+      }
+    ],
+    "diagonal": [
+      {
+        "p1": 16,
+        "p2": 10,
+        "outcomes": 110,
+        "x": "0001",
+        "y": "0001",
+        "z": "0001"
+      },
+      {
+        "p1": 16,
+        "p2": 18,
+        "outcomes": 1950,
+        "x": "0000",
+        "y": "0000",
+        "z": "0000"
+      },
+      {
+        "p1": 16,
+        "p2": 60,
+        "outcomes": 1,
+        "x": "0011",
+        "y": "0011",
+        "z": "0011"
+      },
+      {
+        "p1": 16,
+        "p2": 68,
+        "outcomes": 80,
+        "x": "0010",
+        "y": "0010",
+        "z": "0010"
+      },
+      {
+        "p1": 19,
+        "p2": 10,
+        "outcomes": 1,
+        "x": "0101",
+        "y": "0101",
+        "z": "0101"
+      },
+      {
+        "p1": 19,
+        "p2": 18,
+        "outcomes": 5,
+        "x": "0100",
+        "y": "0100",
+        "z": "0100"
+      },
+      {
+        "p1": 19,
+        "p2": 60,
+        "outcomes": 1,
+        "x": "0111",
+        "y": "0111",
+        "z": "0111"
+      },
+      {
+        "p1": 19,
+        "p2": 68,
+        "outcomes": 5,
+        "x": "0110",
+        "y": "0110",
+        "z": "0110"
+      },
+      {
+        "p1": 36,
+        "p2": 10,
+        "outcomes": 110,
+        "x": "1001",
+        "y": "1001",
+        "z": "1001"
+      },
+      {
+        "p1": 36,
+        "p2": 18,
+        "outcomes": 390,
+        "x": "1000",
+        "y": "1000",
+        "z": "1000"
+      },
+      {
+        "p1": 36,
+        "p2": 60,
+        "outcomes": 1,
+        "x": "1011",
+        "y": "1011",
+        "z": "1011"
+      },
+      {
+        "p1": 36,
+        "p2": 68,
+        "outcomes": 16,
+        "x": "1010",
+        "y": "1010",
+        "z": "1010"
+      },
+      {
+        "p1": 39,
+        "p2": 10,
+        "outcomes": 1,
+        "x": "1101",
+        "y": "1101",
+        "z": "1101"
+      },
+      {
+        "p1": 39,
+        "p2": 18,
+        "outcomes": 1,
+        "x": "1100",
+        "y": "1100",
+        "z": "1100"
+      },
+      {
+        "p1": 39,
+        "p2": 68,
+        "outcomes": 1,
+        "x": "1110",
+        "y": "1110",
+        "z": "1110"
+      }
+    ]
+  }
+}
