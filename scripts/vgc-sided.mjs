@@ -11,6 +11,7 @@ import {difference, expectedScore, verifyWeights} from '../dist/src/analysis/cer
 import {solveZeroSumMatrix} from '../dist/src/matrix-game.js';
 import {decodeSideActionList, encodePersistentState} from '../dist/src/native/codec.js';
 import {decodeSessionSnapshot, encodeAdvanceOptions, encodeSessionOptions} from '../dist/src/native/session-codec.js';
+import {pairedThreads} from './vgc-sided-verify.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const now = () => performance.now();
@@ -26,6 +27,7 @@ function options() {
       full: {type: 'boolean', default: false},
       sensitivity: {type: 'boolean', default: false},
       direct: {type: 'boolean', default: false},
+      approx: {type: 'boolean', default: false},
       'target-pp': {type: 'string'},
       rollouts: {type: 'string'},
       seed: {type: 'string'},
@@ -45,6 +47,7 @@ function options() {
   const maxBytes = Math.floor(nativeMiB * 1024 ** 2);
   if ((values.prepared === undefined ? positionals.length !== 1 : !values.prepared || positionals.length !== 0) ||
       [values.full, values.sensitivity, values.direct].filter(Boolean).length > 1 ||
+      (values.approx && !values.direct) ||
       (targetPp !== undefined && (!values.direct || values.workers === '1' ||
         !Number.isInteger(targetPp) || targetPp < 1 || targetPp > 100)) ||
       (!values.direct && (values.seed !== undefined || values.rollouts !== undefined)) ||
@@ -53,9 +56,9 @@ function options() {
       !Number.isSafeInteger(ms) || ms < 1 || !Number.isSafeInteger(depth) || depth < 1 || depth > 32 ||
       !values['native-mib'].trim() || !Number.isSafeInteger(maxBytes) || maxBytes < 0 ||
       (nativeMiB > 0 && maxBytes === 0)) {
-    throw new Error('Usage: node scripts/vgc-sided.mjs (KEY | --prepared DIR) --seconds 180 --depth 10 --out FILE [--workers 1|2|4 (4 requires --direct)] [--full|--sensitivity|--direct [--rollouts N] [--seed N] [--target-pp 1..100 (requires 2 or 4 workers)]] [--native-mib 0] [--binary PATH]');
+    throw new Error('Usage: node scripts/vgc-sided.mjs (KEY | --prepared DIR) --seconds 180 --depth 10 --out FILE [--workers 1|2|4 (4 requires --direct)] [--full|--sensitivity|--direct [--rollouts N] [--seed N] [--approx] [--target-pp 1..100 (requires 2 or 4 workers)]] [--native-mib 0] [--binary PATH]');
   }
-  return {key: positionals[0], prepared: values.prepared, full: values.full, sensitivity: values.sensitivity, direct: values.direct, rollouts, seed, targetPp, seconds, ms, depth, workers: Number(values.workers),
+  return {key: positionals[0], prepared: values.prepared, full: values.full, sensitivity: values.sensitivity, direct: values.direct, approx: values.approx, rollouts, seed, targetPp, seconds, ms, depth, workers: Number(values.workers),
     nativeMiB, maxBytes, binary: resolve(values.binary), out: values.out};
 }
 
@@ -137,7 +140,7 @@ function checkActionBytes(actual, expected, side) {
 async function runCli(opts, files, side, {input, ctxBuf, stateBuf}, running) {
   const start = now();
   const flags = opts.full ? ['--full'] : opts.sensitivity ? ['--sensitivity'] :
-    opts.direct ? ['--direct', String(opts.rollouts), String(opts.seed), ...(opts.workers === 4 ? ['--parallel'] : [])] : [];
+    opts.direct ? ['--direct', String(opts.rollouts), String(opts.seed), ...(opts.workers === 4 ? ['--parallel'] : []), ...(opts.approx ? ['--approx'] : [])] : [];
   if (opts.targetPp !== undefined) flags.push('--target-pp', String(opts.targetPp));
   const job = execFileAsync(opts.binary, [...files, String(side), String(opts.depth), String(opts.ms), ...flags], {
     encoding: 'utf8', maxBuffer: 64 * 1024 ** 2,
@@ -198,7 +201,7 @@ function checkPair(pair, sides, {ctxBuf, stateBuf}, workers) {
     throw new Error('Invalid paired strategy weights');
   }
   // Rust can fall back to a single proof thread per side after admission.
-  const threads = workers === 4 && sides.every(s => s.stats.direct === true) ? 4 : 2;
+  const threads = pairedThreads(sides, workers);
   if (pair.threads !== threads) throw new Error('Inconsistent paired thread count');
   for (const key of ['prepareMs', 'searchMs', 'sidedVerifyMs', 'totalMs']) {
     const value = pair.timing?.[key];

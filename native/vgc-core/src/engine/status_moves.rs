@@ -1102,7 +1102,8 @@ fn execute_targeted_status_move(
         || blocked_sub
         || prankster_blocked
         || (!bounced
-            && def_active && def_ab.has_flag(ability_flag::GOOD_AS_GOLD)
+            && def_active
+            && def_ab.has_flag(ability_flag::GOOD_AS_GOLD)
             && t_side != actor_side)
         || powder_blocked
         || (mv.status_inflict != StatusId::None

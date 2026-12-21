@@ -1,7 +1,7 @@
 //! One-sided score matrices in [0, 1]. Floating point chooses a strategy.
 //! Only the pure floor or a full integer repricing can enter the proof.
 use super::super::guarantee;
-use crate::solver::matrix::{solve_zero_sum_matrix, MatrixScratch};
+use crate::solver::matrix::{solve_matrix_fast, solve_zero_sum_matrix, MatrixScratch};
 use smallvec::{smallvec, SmallVec};
 
 #[cfg(test)]
@@ -14,6 +14,34 @@ const EPS: f64 = 1e-12;
 type Term = (usize, f64);
 type Mix = SmallVec<[Term; SUPPORT]>;
 
+// All scores are finite. Split the dependency chain for wide rows,
+// then locate the first minimizer in the original column order.
+#[inline]
+fn wide_min(values: &[f64]) -> f64 {
+    let mut lo = [f64::INFINITY; 8];
+    let mut blocks = values.chunks_exact(8);
+    for b in &mut blocks {
+        for k in 0..8 {
+            if b[k] < lo[k] {
+                lo[k] = b[k];
+            }
+        }
+    }
+    lo.into_iter()
+        .chain(blocks.remainder().iter().copied())
+        .reduce(|a, b| if b < a { b } else { a })
+        .unwrap()
+}
+
+#[inline]
+fn wide_argmin(values: &[f64]) -> (usize, f64) {
+    let low = wide_min(values);
+    match values.iter().position(|&v| v == low) {
+        Some(i) => (i, values[i]),
+        None => minimum(values.iter().copied()),
+    }
+}
+
 // A row can be discarded as a *pure* candidate at its first non-improvement.
 // It is still available in every mixed solve.
 fn pure(m: &[f64], n: usize) -> (usize, f64) {
@@ -24,6 +52,16 @@ fn pure(m: &[f64], n: usize) -> (usize, f64) {
             minimum(m.chunks_exact(2).map(|r| -r[0].min(r[1])))
         };
         return (i, -neg);
+    }
+    if n >= 32 {
+        let mut best = (0, wide_min(&m[..n]));
+        for (i, row) in m.chunks_exact(n).enumerate().skip(1) {
+            let low = wide_min(row);
+            if low > best.1 {
+                best = (i, low);
+            }
+        }
+        return best;
     }
     let mut best = (0, m[..n].iter().copied().fold(1., f64::min));
     'rows: for (i, r) in m.chunks_exact(n).enumerate().skip(1) {
@@ -53,8 +91,6 @@ fn minimum(values: impl Iterator<Item = f64>) -> (usize, f64) {
 fn worst(m: &[f64], n: usize, x: &[Term]) -> (usize, f64) {
     let row = |i: usize| &m[i * n..(i + 1) * n];
     match x {
-        &[(i, p)] => minimum(row(i).iter().map(|&v| p * v)),
-        &[(i, p), (k, q)] => minimum(row(i).iter().zip(row(k)).map(|(&a, &b)| p * a + q * b)),
         _ if (16..=128).contains(&n) => {
             let mut sums = [0.; 128];
             for &(i, p) in x {
@@ -62,8 +98,10 @@ fn worst(m: &[f64], n: usize, x: &[Term]) -> (usize, f64) {
                     *s += p * v;
                 }
             }
-            minimum(sums[..n].iter().copied())
+            wide_argmin(&sums[..n])
         }
+        &[(i, p)] => minimum(row(i).iter().map(|&v| p * v)),
+        &[(i, p), (k, q)] => minimum(row(i).iter().zip(row(k)).map(|(&a, &b)| p * a + q * b)),
         _ => minimum((0..n).map(|j| x.iter().map(|&(i, p)| p * m[i * n + j]).sum())),
     }
 }
@@ -295,7 +333,12 @@ fn propose(m: &[f64], n: usize, seed: usize, previous: &[f64]) -> Option<(Mix, f
     // The two-column envelope handles arbitrary external rows in one pass
     // per pivot. A third binding column requires further pricing.
     let (i, _) = minimum(m.chunks_exact(n).map(|r| -r[seed]));
-    let (j, _) = minimum(m[i * n..(i + 1) * n].iter().copied());
+    let row = &m[i * n..(i + 1) * n];
+    let (j, _) = if n >= 32 {
+        wide_argmin(row)
+    } else {
+        minimum(row.iter().copied())
+    };
     if j != seed {
         if let Some(solution) = two_columns(m, n, seed, j) {
             return Some(solution);
@@ -305,6 +348,60 @@ fn propose(m: &[f64], n: usize, seed: usize, previous: &[f64]) -> Option<(Mix, f
 }
 
 const SCALE: u64 = 1 << 32;
+
+fn integer_weights(x: &[Term]) -> [u64; SUPPORT] {
+    let mut weights = [0u64; SUPPORT];
+    let mut used = 0;
+    let mut total = 0.;
+    for (t, &(_, p)) in x.iter().enumerate() {
+        total += p;
+        let cut = if t + 1 == x.len() {
+            SCALE
+        } else {
+            ((total * SCALE as f64).round() as u64).clamp(used, SCALE)
+        };
+        weights[t] = cut - used;
+        used = cut;
+    }
+    weights
+}
+
+// The grid has exactly representable scores in units of 2^-30. Return
+// a proposal only. The grid must price it against every current reply.
+pub(super) fn grid_plan(
+    m: &[f64],
+    n: usize,
+    lp: &mut MatrixScratch,
+) -> Option<(usize, f64, SmallVec<[(usize, u64); SUPPORT]>)> {
+    let (best, floor, seed) = start(m, n);
+    let Some(j) = seed else {
+        return Some((best, floor, smallvec![(best, SCALE)]));
+    };
+    // An ill-conditioned basis can defeat both the sparse proposal and
+    // the dense LP. Try a different basis via the restricted game. Only
+    // the usual full integer repricing in the caller can admit a plan.
+    let mix = match propose(m, n, j, &[]) {
+        Some((mix, _)) => mix,
+        None => {
+            let sol = solve_matrix_fast(m, m.len() / n, n, Default::default(), lp).ok()?;
+            sol.p1
+                .into_iter()
+                .enumerate()
+                .filter(|&(_, p)| p > 0.)
+                .collect()
+        }
+    };
+    if mix.is_empty() || mix.len() > SUPPORT {
+        return None;
+    }
+    let weights = integer_weights(&mix);
+    let plan = mix
+        .into_iter()
+        .zip(weights)
+        .filter_map(|((i, _), w)| (w > 0).then_some((i, w)))
+        .collect();
+    Some((best, floor, plan))
+}
 
 // Round cumulative probabilities, pinning the endpoints at 0 and 2^32.
 // Every integer weight is nonnegative and their sum is exact. Even a
@@ -323,19 +420,7 @@ fn certified(m: &[f64], n: usize, x: &[Term]) -> f64 {
             .unwrap();
         return (low >> 32) as f64 / SCALE as f64;
     }
-    let mut weights = [0u64; SUPPORT];
-    let mut used = 0;
-    let mut total = 0.;
-    for (t, &(_, p)) in x.iter().enumerate() {
-        total += p;
-        let cut = if t + 1 == x.len() {
-            SCALE
-        } else {
-            ((total * SCALE as f64).round() as u64).clamp(used, SCALE)
-        };
-        weights[t] = cut - used;
-        used = cut;
-    }
+    let weights = integer_weights(x);
     let mut low = SCALE;
     for j in 0..n {
         let mut dot = 0u128;

@@ -3,8 +3,8 @@
 use smallvec::SmallVec;
 
 use crate::context::{
-    ability_flag, id_hash, move_flag, ItemArchetype, MoveCategory, MoveSpecialKind,
-    MoveTargetType, RulesetId, StaticContext, TypeId,
+    ability_flag, id_hash, move_flag, ItemArchetype, MoveCategory, MoveSpecialKind, MoveTargetType,
+    RulesetId, StaticContext, TypeId,
 };
 use crate::engine::damage::{
     active_ability_spec, active_item_id_hash, active_item_spec, active_types, has_type,
@@ -139,7 +139,10 @@ pub fn legal_slot_actions(
                 bench_index,
             })
             .collect();
-        let required = pending_slots.iter().filter(|ps| ps.side == side_u8 && !ps.revive).count();
+        let required = pending_slots
+            .iter()
+            .filter(|ps| ps.side == side_u8 && !ps.revive)
+            .count();
         if choices.len() < required {
             choices.push(SlotAction::Pass { slot: slot_u8 });
         }
@@ -425,15 +428,13 @@ pub fn legal_slot_actions(
             }
         }
     }
-    let octolock_trapped = poke.octolock_side >= 0
-        && poke.octolock_slot >= 0
-        && {
-            let os = poke.octolock_side as usize;
-            let osl = poke.octolock_slot as usize;
-            osl < (state.sides[os].active_len as usize).min(2)
-                && state.sides[os].active[osl] >= 0
-                && !state.sides[os].pokemon[state.sides[os].active[osl] as usize].fainted
-        };
+    let octolock_trapped = poke.octolock_side >= 0 && poke.octolock_slot >= 0 && {
+        let os = poke.octolock_side as usize;
+        let osl = poke.octolock_slot as usize;
+        osl < (state.sides[os].active_len as usize).min(2)
+            && state.sides[os].active[osl] >= 0
+            && !state.sides[os].pokemon[state.sides[os].active[osl] as usize].fainted
+    };
     let is_trapped = (!has_shed_shell && poke.commanded)
         || (!is_ghost
             && !has_shed_shell
@@ -482,18 +483,20 @@ pub fn legal_side_actions(
     for &a0 in &s0 {
         for &a1 in &s1 {
             if let (
-                SlotAction::Switch { bench_index: b0, .. },
-                SlotAction::Switch { bench_index: b1, .. },
+                SlotAction::Switch {
+                    bench_index: b0, ..
+                },
+                SlotAction::Switch {
+                    bench_index: b1, ..
+                },
             ) = (a0, a1)
             {
                 if b0 == b1 {
                     continue;
                 }
             }
-            if let (
-                SlotAction::Move { mega: true, .. },
-                SlotAction::Move { mega: true, .. },
-            ) = (a0, a1)
+            if let (SlotAction::Move { mega: true, .. }, SlotAction::Move { mega: true, .. }) =
+                (a0, a1)
             {
                 continue;
             }

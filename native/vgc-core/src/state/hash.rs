@@ -537,9 +537,7 @@ impl SideState {
                 | ((future_moves[0].is_some() as u8) << 2)
                 | ((future_moves[1].is_some() as u8) << 3),
         ]);
-        let w2 = (wish_hp[0] as u64)
-            | ((wish_hp[1] as u64) << 16)
-            | ((pokemon.len() as u64) << 32);
+        let w2 = (wish_hp[0] as u64) | ((wish_hp[1] as u64) << 16) | ((pokemon.len() as u64) << 32);
         [w0, w1, w2]
     }
 }

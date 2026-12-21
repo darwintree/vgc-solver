@@ -250,7 +250,14 @@ pub fn trigger_entry_abilities(
         set_weather(ctx, &mut branch.state, ab.sets_weather, side_idx, poke_idx);
     }
     if ab.sets_terrain != TerrainId::None {
-        set_terrain(ctx, &mut branch.state, ab.sets_terrain, side_idx, poke_idx, scratch);
+        set_terrain(
+            ctx,
+            &mut branch.state,
+            ab.sets_terrain,
+            side_idx,
+            poke_idx,
+            scratch,
+        );
     }
     if ab.has_flag(ability_flag::CURES_BURN_ON_START)
         && branch.state.sides[side_idx].pokemon[poke_idx].status == StatusId::Brn
@@ -264,8 +271,17 @@ pub fn trigger_entry_abilities(
     }
     if ab.embody_aspect_stat < 7 {
         apply_stat_boost(
-            ctx, branch, side_idx, poke_idx, ab.embody_aspect_stat as usize, 1, false, false, None,
-            true, scratch,
+            ctx,
+            branch,
+            side_idx,
+            poke_idx,
+            ab.embody_aspect_stat as usize,
+            1,
+            false,
+            false,
+            None,
+            true,
+            scratch,
         );
     }
     if ab.has_flag(ability_flag::DOWNLOAD) {
@@ -287,9 +303,13 @@ pub fn trigger_entry_abilities(
             total_spd += apply_boost_to_stat(if wr { os.def } else { os.spd }, op.boosts[3]);
         }
         if total_def > 0 && total_def >= total_spd {
-            apply_stat_boost(ctx, branch, side_idx, poke_idx, 2, 1, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx, branch, side_idx, poke_idx, 2, 1, false, false, None, true, scratch,
+            );
         } else if total_spd > 0 {
-            apply_stat_boost(ctx, branch, side_idx, poke_idx, 0, 1, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx, branch, side_idx, poke_idx, 0, 1, false, false, None, true, scratch,
+            );
         }
     }
     if ab.has_flag(ability_flag::SCREEN_CLEANER) {
@@ -343,8 +363,17 @@ pub fn trigger_entry_abilities(
             let op = &branch.state.sides[opp_side].pokemon[oui];
             if !op.fainted && op.substitute_hp == 0 {
                 apply_stat_boost(
-                    ctx, branch, opp_side, oui, 6, -1, true, false, Some((side_idx, poke_idx)),
-                    true, scratch,
+                    ctx,
+                    branch,
+                    opp_side,
+                    oui,
+                    6,
+                    -1,
+                    true,
+                    false,
+                    Some((side_idx, poke_idx)),
+                    true,
+                    scratch,
                 );
             }
         }
@@ -376,7 +405,9 @@ pub fn trigger_entry_abilities(
             let mut adrenaline_blocked = false;
             if opp_ab_active && opp_ab.has_flag(ability_flag::GUARD_DOG) {
                 adrenaline_blocked = prev_atk >= 6;
-                apply_stat_boost(ctx, branch, opp_side, oui, 0, 1, false, false, None, true, scratch);
+                apply_stat_boost(
+                    ctx, branch, opp_side, oui, 0, 1, false, false, None, true, scratch,
+                );
             } else if opp_ab_active
                 && (opp_ab.has_flag(ability_flag::INNER_FOCUS)
                     || opp_ab.has_flag(ability_flag::OBLIVIOUS)
@@ -389,19 +420,39 @@ pub fn trigger_entry_abilities(
                 let opp_types =
                     active_types(opp_sp, &branch.state.sides[opp_side].pokemon[oui], false);
                 let blocked = (has_type(opp_types, TypeId::Grass)
-                    && side_has_active_ability_flag(ctx, &branch.state, opp_side, ability_flag::FLOWER_VEIL))
+                    && side_has_active_ability_flag(
+                        ctx,
+                        &branch.state,
+                        opp_side,
+                        ability_flag::FLOWER_VEIL,
+                    ))
                     || (opp_ab_active
                         && (opp_ab.has_flag(ability_flag::CLEAR_BODY)
                             || opp_ab.has_flag(ability_flag::HYPER_CUTTER)
                             || opp_ab.has_flag(ability_flag::MIRROR_ARMOR)));
-                adrenaline_blocked =
-                    !blocked && if would_drop { prev_atk <= -6 } else { prev_atk >= 6 };
+                adrenaline_blocked = !blocked
+                    && if would_drop {
+                        prev_atk <= -6
+                    } else {
+                        prev_atk >= 6
+                    };
                 apply_stat_boost(
-                    ctx, branch, opp_side, oui, 0, -1, true, false, Some((side_idx, poke_idx)),
-                    true, scratch,
+                    ctx,
+                    branch,
+                    opp_side,
+                    oui,
+                    0,
+                    -1,
+                    true,
+                    false,
+                    Some((side_idx, poke_idx)),
+                    true,
+                    scratch,
                 );
                 if opp_ab_active && opp_ab.has_flag(ability_flag::RATTLED) {
-                    apply_stat_boost(ctx, branch, opp_side, oui, 4, 1, false, false, None, true, scratch);
+                    apply_stat_boost(
+                        ctx, branch, opp_side, oui, 4, 1, false, false, None, true, scratch,
+                    );
                 }
             }
             if has_orb
@@ -409,7 +460,9 @@ pub fn trigger_entry_abilities(
                 && branch.state.sides[opp_side].pokemon[oui].boosts[4] < 6
             {
                 consume_item(ctx, &mut branch.state, opp_side, oui, false, scratch);
-                apply_stat_boost(ctx, branch, opp_side, oui, 4, 1, false, false, None, true, scratch);
+                apply_stat_boost(
+                    ctx, branch, opp_side, oui, 4, 1, false, false, None, true, scratch,
+                );
             }
         }
     }
@@ -539,7 +592,14 @@ pub fn perform_switch_in(
                 let mut after_sr = Vec::with_capacity(branches.len());
                 for b in branches {
                     after_sr.extend(apply_fixed_damage_with_thresholds(
-                        ctx, b, side_idx, bench_index, sr_dmg, true, true, scratch,
+                        ctx,
+                        b,
+                        side_idx,
+                        bench_index,
+                        sr_dmg,
+                        true,
+                        true,
+                        scratch,
                     ));
                 }
                 branches = after_sr;
@@ -559,7 +619,14 @@ pub fn perform_switch_in(
             for b in branches {
                 if !b.state.sides[side_idx].pokemon[bench_index].fainted {
                     after_spk.extend(apply_fixed_damage_with_thresholds(
-                        ctx, b, side_idx, bench_index, spk_dmg, true, true, scratch,
+                        ctx,
+                        b,
+                        side_idx,
+                        bench_index,
+                        spk_dmg,
+                        true,
+                        true,
+                        scratch,
                     ));
                 } else {
                     after_spk.push(b);
@@ -591,17 +658,37 @@ pub fn perform_switch_in(
                         let inc = &mut b.state.sides[side_idx].pokemon[bench_index];
                         inc.status = st;
                         inc.status_turns = 0;
-                        maybe_trigger_status_berry(ctx, &mut b.state, side_idx, bench_index, scratch);
+                        maybe_trigger_status_berry(
+                            ctx,
+                            &mut b.state,
+                            side_idx,
+                            bench_index,
+                            scratch,
+                        );
                     }
                 }
             }
             if b.state.sides[side_idx].sticky_web && grounded {
                 apply_stat_boost(
-                    ctx, &mut b, side_idx, bench_index, 4, -1, true, false, None, true, scratch,
+                    ctx,
+                    &mut b,
+                    side_idx,
+                    bench_index,
+                    4,
+                    -1,
+                    true,
+                    false,
+                    None,
+                    true,
+                    scratch,
                 );
             }
             next_batch.extend(trigger_entry_abilities_branching(
-                ctx, b, side_idx, bench_index, scratch,
+                ctx,
+                b,
+                side_idx,
+                bench_index,
+                scratch,
             ));
         }
     }

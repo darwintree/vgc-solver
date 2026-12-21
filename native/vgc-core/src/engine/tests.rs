@@ -447,6 +447,78 @@ fn damage_rolls_stab_super_effective_and_burn() {
 }
 
 #[test]
+fn damage_rolls_apply_rule_truncation_before_hp_saturation() {
+    let mut bird = make_move(
+        b"bravebird",
+        TypeId::Flying,
+        MoveCategory::Physical,
+        120,
+        0,
+        MoveTargetType::Any,
+        MoveSpecialKind::Standard,
+    );
+    bird.recoil_num = 33;
+    bird.recoil_den = 100;
+    let mut atk = make_poke(
+        b"metagross",
+        [TypeId::Steel, TypeId::Psychic],
+        155,
+        122,
+        ability_with_flag(b"hugepower", ability_flag::HUGE_POWER),
+        item_of(b"lifeorb", ItemArchetype::LifeOrb),
+        vec![bird.clone()],
+    );
+    atk.level = 150;
+    atk.stats.atk = 185;
+    let mut def = make_poke(
+        b"heracross",
+        [TypeId::Bug, TypeId::Fighting],
+        155,
+        105,
+        empty_ability(),
+        empty_item(),
+        vec![],
+    );
+    def.stats.def = 88;
+    let mut ctx = make_ctx(GameType::Singles, vec![atk], vec![def]);
+    for ty in [TypeId::Bug, TypeId::Fighting] {
+        ctx.type_chart[TypeId::Flying as usize * 18 + ty as usize] = 1;
+    }
+    let mut state = make_state(&ctx);
+    state.sides[0].pokemon[0].boosts[0] = 5;
+    state.sides[1].pokemon[0].boosts[1] = -6;
+    let rolls = |ctx: &StaticContext, is_crit| {
+        compute_damage_rolls(
+            ctx,
+            &state,
+            &Default::default(),
+            0,
+            0,
+            1,
+            0,
+            &bird,
+            DamageRollOptions {
+                is_crit,
+                ..Default::default()
+            },
+        )
+        .rolls
+    };
+
+    // Champions: 1294 Atk vs 22 Def. The 96% critical roll is 50_420
+    // before Life Orb and 65_536 afterwards. The 100% roll is 68_271.
+    ctx.trunc_bits = false;
+    assert_eq!(rolls(&ctx, false)[4], 43_689);
+    let crit = rolls(&ctx, true);
+    assert_eq!(&crit[..5], &[u16::MAX; 5]);
+    assert_eq!(crit[5], 64_855);
+
+    ctx.trunc_bits = true;
+    let crit = rolls(&ctx, true);
+    assert_eq!([crit[0], crit[4], crit[5]], [2_735, 0, 64_855]);
+}
+
+#[test]
 fn hp_dist_convolution_threshold_split_and_branch_merging() {
     let mv = make_move(
         b"tackle",
@@ -1280,9 +1352,15 @@ fn tiny_branches_and_discrete_hp_tails_accumulate_once() {
     let mut hp = branch(0.5);
     hp.state.sides[0].pokemon[0].hp_dist = Some(Box::new(smallvec::smallvec![
         HpEntry { hp: 99, prob: EPS },
-        HpEntry { hp: 100, prob: 1. - EPS },
+        HpEntry {
+            hp: 100,
+            prob: 1. - EPS
+        },
     ]));
     for branches in [vec![hp.clone()], vec![hp, branch(0.5)]] {
-        assert_eq!(finalize_outcomes(&ctx, branches, 0., 1).remaining_mass, tail);
+        assert_eq!(
+            finalize_outcomes(&ctx, branches, 0., 1).remaining_mass,
+            tail
+        );
     }
 }

@@ -34,6 +34,14 @@ pub(super) struct Board {
     pub hp: [Band; 4],
     pub guard: [u8; 4],
     pub attack: [i8; 4],
+    /// A move with finite PP which is the only positive-damage option against
+    /// at least one live opposing target. Zero means this slot has no
+    /// resource bottleneck. The value is move index + 1 so move 0 remains
+    /// representable.
+    pub critical_move: [u8; 4],
+    /// Remaining PP for `critical_move`. This is populated only for the
+    /// sound resource-bottleneck submode.
+    pub critical_pp: [u8; 4],
 }
 impl Board {
     pub fn read(s: &State) -> Self {
@@ -42,7 +50,17 @@ impl Board {
             hp: std::array::from_fn(|i| Band::point(p(i).hp)),
             guard: std::array::from_fn(|i| p(i).protect_streak),
             attack: std::array::from_fn(|i| p(i).boosts[0]),
+            critical_move: [0; 4],
+            critical_pp: [0; 4],
         }
+    }
+
+    #[inline]
+    pub fn critical_index(&self, slot: usize) -> Option<usize> {
+        if slot >= self.critical_move.len() {
+            return None;
+        }
+        self.critical_move[slot].checked_sub(1).map(usize::from)
     }
     #[inline]
     pub fn mask(&self) -> u8 {
@@ -105,12 +123,14 @@ impl Move {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Turn {
     pub rank: [i32; 17],
     pub heal: [u16; 4],
     pub grassy: usize,
 }
 
+#[derive(Clone)]
 pub(super) struct Game {
     pub root: Board,
     pub max: [u16; 4],
@@ -134,8 +154,105 @@ impl Game {
         &self.damage[Self::address(t.grassy, a, b.attack[i], alone)]
     }
 
+    #[inline]
+    pub fn resolved_target(&self, b: &Board, a: Cmd) -> Option<usize> {
+        let mut target = a.target();
+        if b.hp[target].hi == 0 {
+            if target / 2 == a.user() / 2 {
+                return None;
+            }
+            target ^= 1;
+        }
+        (b.hp[target].hi > 0).then_some(target)
+    }
+
+    /// A move is a bottleneck only for the target against which every other
+    /// initially usable attack by the same slot is immune. This target-local
+    /// condition avoids charging PP when the move is aimed at a different
+    /// target where another attack remains effective.
+    pub fn is_tracked_critical(&self, b: &Board, a: Cmd) -> bool {
+        a.user() < 4
+            && b.critical_index(a.user()) == Some(a.index())
+            && self.moves[a.index()].attack()
+    }
+
+    pub fn is_critical_use(&self, b: &Board, a: Cmd, ply: usize) -> bool {
+        if !self.is_tracked_critical(b, a) {
+            return false;
+        }
+        let critical = a.index();
+        let Some(target) = self.resolved_target(b, a) else {
+            return false;
+        };
+        if target / 2 == a.user() / 2 {
+            return false;
+        }
+        let t = self.turns.get(ply).unwrap_or(&self.turns[0]);
+        let positive = (0..4)
+            .filter(|&move_index| {
+                let move_slot = 4 * a.user() + move_index;
+                let m = self.moves[move_slot];
+                m.initial_pp > 0
+                    && m.attack()
+                    && self
+                        .damage(t, b, Cmd((move_slot * 4 + target) as u8))
+                        .normal[0]
+                        > 0
+            })
+            .collect::<Vec<_>>();
+        positive.len() == 1 && positive[0] == critical - 4 * a.user()
+    }
+
+    /// Remove an exhausted bottleneck move from the proving side's
+    /// continuation action set. Reply actions stay relaxed until Struggle is
+    /// represented explicitly, because deleting an opponent action alone
+    /// could raise a lower bound.
+    pub fn action_available(&self, b: &Board, action: Action, ply: usize) -> bool {
+        action.iter().all(|&a| {
+            a.user() >= 4 || !(b.critical_pp[a.user()] == 0 && self.is_critical_use(b, a, ply))
+        })
+    }
+
+    /// Build a local conservative game after an audited critical move is
+    /// exhausted. Only the proving side is filtered. The opponent keeps the
+    /// relaxed action set until Struggle is represented explicitly. This path
+    /// is used only at a two-survivor leaf.
+    pub fn without_exhausted_critical(
+        &self,
+        b: &Board,
+        ply: usize,
+        proving_side: usize,
+    ) -> Option<Self> {
+        if !(2 * proving_side..2 * proving_side + 2)
+            .any(|i| b.critical_move[i] != 0 && b.critical_pp[i] == 0)
+        {
+            return None;
+        }
+        let mut game = self.clone();
+        let mut changed = false;
+        for mask in 0..16 {
+            let before = game.reduced[mask][proving_side].len();
+            game.reduced[mask][proving_side]
+                .retain(|&action| self.action_available(b, action, ply));
+            changed |= game.reduced[mask][proving_side].len() != before;
+        }
+        changed.then_some(game)
+    }
+
     pub fn compile(ctx: &StaticContext, state: &State, depth: u8) -> Self {
-        let root = Board::read(state);
+        Self::compile_impl(ctx, state, depth, false)
+    }
+
+    /// Compile the direct model with the target-local finite-PP submode
+    /// enabled. Keeping the legacy constructor unchanged preserves the
+    /// small-model audit fixtures and lets callers opt into the optimization
+    /// only after the direct admission checks have selected it.
+    pub fn compile_with_resources(ctx: &StaticContext, state: &State, depth: u8) -> Self {
+        Self::compile_impl(ctx, state, depth, true)
+    }
+
+    fn compile_impl(ctx: &StaticContext, state: &State, depth: u8, track_resources: bool) -> Self {
+        let mut root = Board::read(state);
         let mon = |i: usize| &ctx.sides[i / 2].team[i % 2];
         let poke = |i: usize| &state.sides[i / 2].pokemon[i % 2];
         let max = std::array::from_fn(|i| mon(i).max_hp);
@@ -267,6 +384,45 @@ impl Game {
                 }
             })
             .collect();
+        // Detect the resource-bottleneck template from the compiled damage
+        // table. It is target-local and applies to any admitted battle with
+        // the same structural property, without case-name checks.
+        let grassy = usize::from(state.field.terrain == TerrainId::Grassy);
+        for user in 0..4 {
+            if !track_resources {
+                break;
+            }
+            let mut best = None::<(u8, usize)>;
+            for target in 0..4 {
+                if target / 2 == user / 2 || root.hp[target].hi == 0 {
+                    continue;
+                }
+                let positive = (0..4)
+                    .filter_map(|move_index| {
+                        let move_slot = 4 * user + move_index;
+                        let mv = moves[move_slot];
+                        let d = damage[Self::address(
+                            grassy,
+                            Cmd((move_slot * 4 + target) as u8),
+                            root.attack[user],
+                            false,
+                        )];
+                        (mv.initial_pp > 0 && mv.attack() && d.normal[0] > 0)
+                            .then_some((mv.initial_pp, move_slot))
+                    })
+                    .collect::<Vec<_>>();
+                if positive.len() == 1 {
+                    let candidate = positive[0];
+                    if best.is_none_or(|old| candidate.0 < old.0) {
+                        best = Some(candidate);
+                    }
+                }
+            }
+            if let Some((pp, move_slot)) = best {
+                root.critical_move[user] = (move_slot + 1) as u8;
+                root.critical_pp[user] = pp;
+            }
+        }
         let legal: [Vec<Action>; 2] = std::array::from_fn(|side| {
             legal_side_actions(ctx, state, side)
                 .iter()

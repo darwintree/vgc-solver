@@ -8,12 +8,24 @@ use crate::context::{
     MoveTargetType as Target, RulesetId, StaticContext, StatusId, TerrainId, TypeId, WeatherId,
 };
 use crate::engine::{
-    damage::{apply_boost_to_stat, compute_damage_rolls},
+    damage::{apply_boost_to_stat, compute_damage_rolls, DamageRollOptions},
     speed::effective_priority,
 };
 use crate::state::{FieldState, PersistentState, PokemonState, SideState};
 
-fn plain_member(p: &PokemonState) -> bool {
+fn plain_member(p: &PokemonState, canonical: &PokemonState) -> bool {
+    // A native mid-battle snapshot also records moves which no remaining
+    // mechanic can inspect. Consult the canonical key for *only* that
+    // history. Preserve every effect and all resources of the real state.
+    let observed = PokemonState {
+        last_move_idx: canonical.last_move_idx,
+        last_move_id_hash: canonical.last_move_id_hash,
+        last_move_used_type: canonical.last_move_used_type,
+        last_move_failed: canonical.last_move_failed,
+        times_attacked: canonical.times_attacked,
+        used_moves_mask: canonical.used_moves_mask,
+        ..p.clone()
+    };
     let plain = PokemonState {
         hp: p.hp,
         pp_len: p.pp_len,
@@ -25,7 +37,7 @@ fn plain_member(p: &PokemonState) -> bool {
         boosts: p.boosts,
         ..Default::default()
     };
-    p == &plain
+    observed == plain
         && p.hp > 0
         && p.protect_streak <= 6
         && matches!(p.boosts, [-6..=6, -6..=6, 0, 0, 0, 0, 0])
@@ -221,10 +233,10 @@ fn supported_move(ctx: &StaticContext, m: &MoveSpec) -> bool {
         }
 }
 
-// The direct table uses zero minimum normal damage as its immunity marker.
-// Native rolls narrow to u16 *after* the minimum damage check. Check the
-// reachable normal tables, including a partner KO before Last Respects.
-fn ordinary_rolls(
+// Zero denotes immunity in the direct table. A rule-truncated roll
+// can also be zero even on a nonimmune target. Reject those on either
+// table, including a partner KO before Last Respects.
+fn nonzero_rolls(
     ctx: &StaticContext,
     s: &mut PersistentState,
     i: usize,
@@ -242,18 +254,23 @@ fn ordinary_rolls(
     let terrain = s.field.terrain;
     let trans = Default::default();
     let valid = |state: &PersistentState| {
-        let d = compute_damage_rolls(
-            ctx,
-            state,
-            &trans,
-            side,
-            slot,
-            j / 2,
-            j % 2,
-            m,
-            Default::default(),
-        );
-        d.immune || (d.rolls_len == 16 && !d.rolls.contains(&0))
+        [false, true].into_iter().all(|is_crit| {
+            let d = compute_damage_rolls(
+                ctx,
+                state,
+                &trans,
+                side,
+                slot,
+                j / 2,
+                j % 2,
+                m,
+                DamageRollOptions {
+                    is_crit,
+                    ..Default::default()
+                },
+            );
+            d.immune || (d.rolls_len == 16 && !d.rolls.contains(&0))
+        })
     };
     for stage in start..=end {
         s.sides[side].pokemon[slot].boosts[0] = stage;
@@ -297,7 +314,7 @@ fn targets(ctx: &StaticContext, root: &PersistentState) -> bool {
                     continue;
                 }
                 if ctx.sides[j / 2].team[j % 2].ability_spec.immune_type == m.move_type
-                    || !ordinary_rolls(ctx, &mut s, i, j, m)
+                    || !nonzero_rolls(ctx, &mut s, i, j, m)
                 {
                     return false;
                 }
@@ -308,14 +325,18 @@ fn targets(ctx: &StaticContext, root: &PersistentState) -> bool {
 }
 
 pub(super) fn supported(ctx: &StaticContext, s: &PersistentState) -> bool {
+    let mut canonical = s.clone();
+    canonical.canonicalize_in_place(ctx);
     let field = FieldState {
         terrain: s.field.terrain,
         terrain_turns: s.field.terrain_turns,
+        last_move_id_hash: s.field.last_move_id_hash,
         ..Default::default()
     };
     if ctx.ruleset.id != RulesetId::Champions
         || ctx.game_type != GameType::Doubles
         || s.field != field
+        || canonical.field.last_move_id_hash != 0
         || !matches!(
             (field.terrain, field.terrain_turns),
             (TerrainId::None, 0) | (TerrainId::Grassy, _)
@@ -323,7 +344,7 @@ pub(super) fn supported(ctx: &StaticContext, s: &PersistentState) -> bool {
     {
         return false;
     }
-    for (team, side) in ctx.sides.iter().zip(&s.sides) {
+    for (index, (team, side)) in ctx.sides.iter().zip(&s.sides).enumerate() {
         let plain = SideState {
             active_len: 2,
             active: [0, 1],
@@ -334,8 +355,8 @@ pub(super) fn supported(ctx: &StaticContext, s: &PersistentState) -> bool {
         if side != &plain {
             return false;
         }
-        for (mon, p) in team.team.iter().zip(&side.pokemon) {
-            if !plain_member(p)
+        for (slot, (mon, p)) in team.team.iter().zip(&side.pokemon).enumerate() {
+            if !plain_member(p, &canonical.sides[index].pokemon[slot])
                 || mon.mega_forme.is_some()
                 || !mon.alt_formes.is_empty()
                 || apply_boost_to_stat(mon.stats.def, p.boosts[1].min(0)) == 0

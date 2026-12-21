@@ -231,6 +231,7 @@ fn audit(
                         rollouts,
                         seed,
                         parallel: false,
+                        approximate: false,
                     },
                 )
                 .unwrap()
@@ -303,6 +304,53 @@ fn trade() -> MoveSpec {
         recoil_num: 1,
         recoil_den: 3,
         ..strike()
+    }
+}
+
+#[test]
+fn last_respects_checks_both_damage_tables_before_direct_play() {
+    let mut user = poke(vec![MoveSpec {
+        id_hash: fnv1a_id(b"lastrespects"),
+        special_kind: Kind::LastRespects,
+        move_type: TypeId::Ghost,
+        target: Target::Normal,
+        base_power: 50,
+        pp: 12,
+        max_pp: 12,
+        ..strike()
+    }]);
+    let mut other = poke(vec![strike()]);
+    other.base_types = [TypeId::Fighting, TypeId::None];
+
+    // Synthetic neutral hits at level 50. With 44 Def the two base damages
+    // are floor(Atk / 2) + 2 and Atk + 2. With 22 Def the ratios double.
+    // Only the critical at 100% reaches exactly 65_536 in the first two
+    // cases, first alone and then paired. In the last case 65_537 maps to
+    // 1 under Dex truncation, so every nonimmune roll is still positive.
+    for (atk, def, paired, alone, admit_bits) in [
+        (43_689, 44, [21_846, 32_769], [43_691, u16::MAX], false),
+        (43_689, 22, [43_691, u16::MAX], [u16::MAX; 2], false),
+        (65_535, 44, [32_769, 49_153], [u16::MAX; 2], true),
+    ] {
+        user.stats.atk = atk;
+        other.stats.def = def;
+        let mut ctx = make_ctx(
+            GameType::Doubles,
+            vec![user.clone(), other.clone()],
+            vec![other.clone(), other.clone()],
+        );
+        let state = make_state(&ctx);
+        ctx.trunc_bits = false;
+        assert!(super::admission::supported(&ctx, &state));
+        let g = Game::compile_with_resources(&ctx, &state, 4);
+        let mut b = g.root;
+        for expected in [paired, alone] {
+            let d = g.damage(&g.turns[0], &b, Cmd(2));
+            assert_eq!([d.normal[15], d.crit[15]], expected);
+            b.hp[1] = Default::default();
+        }
+        ctx.trunc_bits = true;
+        assert_eq!(super::admission::supported(&ctx, &state), admit_bits);
     }
 }
 
@@ -586,4 +634,33 @@ fn seeded_native_matrices_bound_every_certificate() {
             &[(0, 0), (32, 7), (32, 97)],
         );
     }
+}
+
+#[test]
+fn direct_admission_checks_history_against_what_the_context_observes() {
+    use crate::context::feature_bit;
+    let (mut ctx, mut state) = generated(1);
+    state.field.last_move_id_hash = 1;
+    let p = &mut state.sides[0].pokemon[0];
+    p.last_move_idx = 0;
+    p.last_move_id_hash = 2;
+    p.last_move_failed = true;
+    p.times_attacked = 1;
+    p.used_moves_mask = 1;
+    let history = [
+        feature_bit::FIELD_LAST_MOVE,
+        feature_bit::SIDE0_LAST_MOVE_IDX,
+        feature_bit::LAST_MOVE_ID,
+        feature_bit::LAST_MOVE_FAILED,
+        feature_bit::TIMES_ATTACKED,
+    ];
+    assert!(super::admission::supported(&ctx, &state));
+    for bit in history {
+        ctx.feature_mask |= bit;
+        assert!(!super::admission::supported(&ctx, &state));
+        ctx.feature_mask &= !bit;
+    }
+    // Keep rejecting real effects even if a context cannot create them.
+    state.sides[0].pokemon[0].must_recharge = true;
+    assert!(!super::admission::supported(&ctx, &state));
 }

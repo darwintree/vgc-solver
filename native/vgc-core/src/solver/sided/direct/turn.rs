@@ -105,6 +105,7 @@ struct Play<'a, F> {
     side: usize,
     ply: usize,
     group: u16,
+    ambiguous: bool,
     visit: F,
 }
 
@@ -194,6 +195,21 @@ impl Game {
         group: u16,
         visit: impl FnMut(Board, f64) -> f64,
     ) -> f64 {
+        self.evaluate_with_ambiguity(side, b, ply, actions, group, visit)
+            .0
+    }
+
+    /// The second result flags a minimum over alternatives sharing one mass.
+    /// Only a walk without such a minimum can be replayed as a sum of visits.
+    pub(super) fn evaluate_with_ambiguity(
+        &self,
+        side: usize,
+        b: Board,
+        ply: usize,
+        actions: [Action; 2],
+        group: u16,
+        visit: impl FnMut(Board, f64) -> f64,
+    ) -> (f64, bool) {
         let t = &self.turns[ply];
         let cmds = [actions[0][0], actions[0][1], actions[1][0], actions[1][1]];
         let mut v = Play {
@@ -205,16 +221,18 @@ impl Game {
             side,
             ply,
             group,
+            ambiguous: false,
             visit,
         };
-        v.walk(
+        let value = v.walk(
             Step {
                 b: Board { guard: [0; 4], ..b },
                 pending: b.mask(),
                 skip: 0,
             },
             1.,
-        )
+        );
+        (value, v.ambiguous)
     }
 }
 
@@ -377,6 +395,9 @@ impl<F: FnMut(Board, f64) -> f64> Play<'_, F> {
         let i = (actor.trailing_zeros() & 3) as usize;
         let a = self.cmds[i];
         let mv = self.game.moves[a.index()];
+        if x.b.critical_pp[i] > 0 && self.game.is_tracked_critical(&x.b, a) {
+            x.b.critical_pp[i] = x.b.critical_pp[i].saturating_sub(1);
+        }
         if mv.guard {
             // Even failed attempts cost PP. The board retains only the
             // success streak, so bound previous attempts by elapsed turns.
@@ -488,6 +509,8 @@ impl<F: FnMut(Board, f64) -> f64> Play<'_, F> {
         }
         let mut val = p;
         if damage.hi >= h.lo {
+            // A zero-valued collector can short-circuit before the survivor.
+            self.ambiguous = true;
             let dealt = Band {
                 lo: h.lo,
                 hi: damage.hi,
@@ -589,6 +612,8 @@ impl<F: FnMut(Board, f64) -> f64> Play<'_, F> {
         }
         let mut own = self.after_cost(x.b.hp[i], i, mv, dealt);
         if own.lo == 0 {
+            // Record a possible survivor even when the KO branch pays zero.
+            self.ambiguous |= own.hi != 0;
             x.b.hp[i] = Band::default();
             let ko = if x.b.hp[i ^ 1].hi == 0 {
                 if i / 2 == self.side {
@@ -612,14 +637,14 @@ impl<F: FnMut(Board, f64) -> f64> Play<'_, F> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod test_game {
     use super::*;
 
     // A synthetic turn with independent 16..31 and 32..47 damage tables.
     // Both attackers aim at slot 2. All other commands just raise Attack.
-    const PAIR: [Action; 2] = [[Cmd(2), Cmd(18)], [Cmd(34), Cmd(51)]];
+    pub const PAIR: [Action; 2] = [[Cmd(2), Cmd(18)], [Cmd(34), Cmd(51)]];
 
-    fn game() -> Game {
+    pub fn game() -> Game {
         let mut moves = [Move::default(); 17];
         let mut rank = [0; 17];
         for a in PAIR.into_iter().flatten() {
@@ -649,11 +674,16 @@ mod tests {
                 heal: [0; 4],
                 grassy: 0,
             }],
-            legal: Default::default(),
+            legal: PAIR.map(|a| vec![a]),
             reduced: Default::default(),
             damage: vec![d; 64 * 13 * 2],
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{test_game::*, *};
 
     #[test]
     fn whole_tables_visit_miss_then_normal_ko_and_survivor_then_crit_ko() {

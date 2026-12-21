@@ -31,7 +31,16 @@ fn indirect_chip(
     dmg: u16,
     scratch: &mut TurnScratch,
 ) -> Vec<WorkingBranch> {
-    apply_fixed_damage_with_thresholds(ctx, b, side, poke, dmg, !berries::enabled(ctx), true, scratch)
+    apply_fixed_damage_with_thresholds(
+        ctx,
+        b,
+        side,
+        poke,
+        dmg,
+        !berries::enabled(ctx),
+        true,
+        scratch,
+    )
 }
 
 /// Inflicts a status condition with exact Sleep duration branching per `ctx.ruleset.sleep_durations`,
@@ -74,9 +83,19 @@ pub fn inflict_status_ext(
     corrosion: bool,
     scratch: &mut TurnScratch,
 ) -> Vec<WorkingBranch> {
-    let from_opp = source.map(|(s, _)| s != side_idx).unwrap_or(from_opponent_default);
+    let from_opp = source
+        .map(|(s, _)| s != side_idx)
+        .unwrap_or(from_opponent_default);
     if !can_apply_status_ext(
-        ctx, &branch.state, side_idx, poke_idx, status, from_opp, mold_breaker, corrosion, true,
+        ctx,
+        &branch.state,
+        side_idx,
+        poke_idx,
+        status,
+        from_opp,
+        mold_breaker,
+        corrosion,
+        true,
     ) {
         return vec![branch];
     }
@@ -95,7 +114,11 @@ pub fn inflict_status_ext(
         }
         let count = (ctx.ruleset.sleep_duration_count as usize).min(4);
         if count <= 1 {
-            let dur = if count == 1 { ctx.ruleset.sleep_durations[0].0 } else { 2 };
+            let dur = if count == 1 {
+                ctx.ruleset.sleep_durations[0].0
+            } else {
+                2
+            };
             let pk = &mut branch.state.sides[side_idx].pokemon[poke_idx];
             pk.status = StatusId::Slp;
             pk.status_turns = dur;
@@ -134,7 +157,10 @@ pub fn inflict_status_ext(
     if from_opp
         && ab_active
         && ab.has_flag(ability_flag::SYNCHRONIZE)
-        && matches!(status, StatusId::Brn | StatusId::Par | StatusId::Psn | StatusId::Tox)
+        && matches!(
+            status,
+            StatusId::Brn | StatusId::Par | StatusId::Psn | StatusId::Tox
+        )
     {
         if let Some((src_side, src_idx)) = source {
             return inflict_status_ext(
@@ -154,7 +180,15 @@ pub fn inflict_confusion_branching(
     from_opponent: bool,
     scratch: &mut TurnScratch,
 ) -> Vec<WorkingBranch> {
-    inflict_confusion_ext(ctx, branch, side_idx, poke_idx, from_opponent, false, scratch)
+    inflict_confusion_ext(
+        ctx,
+        branch,
+        side_idx,
+        poke_idx,
+        from_opponent,
+        false,
+        scratch,
+    )
 }
 
 pub fn inflict_confusion_ext(
@@ -175,7 +209,8 @@ pub fn inflict_confusion_ext(
             && !p.gastro_acid
             && !mold_breaker
             && active_ability_spec_ctx(ctx, sp, p).has_flag(ability_flag::OWN_TEMPO))
-        || (is_grounded(sp, p, false, &branch.state) && branch.state.field.terrain == TerrainId::Misty)
+        || (is_grounded(sp, p, false, &branch.state)
+            && branch.state.field.terrain == TerrainId::Misty)
     {
         return vec![branch];
     }
@@ -228,7 +263,11 @@ pub fn run_end_of_turn(
                     let ab_active = p.ability_active && !p.gastro_acid;
                     match w {
                         WeatherId::Sand => {
-                            let types = active_types(sp, p, b.transient[entry.side].slots[entry.slot].roosted);
+                            let types = active_types(
+                                sp,
+                                p,
+                                b.transient[entry.side].slots[entry.slot].roosted,
+                            );
                             let immune = has_type(types, TypeId::Rock)
                                 || has_type(types, TypeId::Ground)
                                 || has_type(types, TypeId::Steel)
@@ -239,25 +278,58 @@ pub fn run_end_of_turn(
                                         || ab.speed_double_weather == WeatherId::Sand
                                         || ab.evasion_weather == WeatherId::Sand))
                                 || (is_item_effect_active(&b.state, sp, p)
-                                    && active_item_spec(sp, p).archetype == ItemArchetype::SafetyGoggles);
+                                    && active_item_spec(sp, p).archetype
+                                        == ItemArchetype::SafetyGoggles);
                             if !immune {
-                                next.extend(indirect_chip(ctx, b, entry.side, entry.poke_idx, (sp.max_hp / 16).max(1), scratch));
+                                next.extend(indirect_chip(
+                                    ctx,
+                                    b,
+                                    entry.side,
+                                    entry.poke_idx,
+                                    (sp.max_hp / 16).max(1),
+                                    scratch,
+                                ));
                                 continue;
                             }
                         }
                         WeatherId::Rain if ab_active => {
-                            let heal = if ab.has_flag(ability_flag::DRY_SKIN) { (sp.max_hp / 8).max(1) }
-                                else if ab.has_flag(ability_flag::RAIN_DISH) { (sp.max_hp / 16).max(1) }
-                                else { 0 };
+                            let heal = if ab.has_flag(ability_flag::DRY_SKIN) {
+                                (sp.max_hp / 8).max(1)
+                            } else if ab.has_flag(ability_flag::RAIN_DISH) {
+                                (sp.max_hp / 16).max(1)
+                            } else {
+                                0
+                            };
                             if heal > 0 {
-                                apply_heal_to_hp(&mut b.state.sides[entry.side].pokemon[entry.poke_idx], sp.max_hp, heal, scratch);
+                                apply_heal_to_hp(
+                                    &mut b.state.sides[entry.side].pokemon[entry.poke_idx],
+                                    sp.max_hp,
+                                    heal,
+                                    scratch,
+                                );
                             }
                         }
                         WeatherId::Snow if ab_active && ab.has_flag(ability_flag::ICE_BODY) => {
-                            apply_heal_to_hp(&mut b.state.sides[entry.side].pokemon[entry.poke_idx], sp.max_hp, (sp.max_hp / 16).max(1), scratch);
+                            apply_heal_to_hp(
+                                &mut b.state.sides[entry.side].pokemon[entry.poke_idx],
+                                sp.max_hp,
+                                (sp.max_hp / 16).max(1),
+                                scratch,
+                            );
                         }
-                        WeatherId::Sun if ab_active && (ab.has_flag(ability_flag::SOLAR_POWER) || ab.has_flag(ability_flag::DRY_SKIN)) => {
-                            next.extend(indirect_chip(ctx, b, entry.side, entry.poke_idx, (sp.max_hp / 8).max(1), scratch));
+                        WeatherId::Sun
+                            if ab_active
+                                && (ab.has_flag(ability_flag::SOLAR_POWER)
+                                    || ab.has_flag(ability_flag::DRY_SKIN)) =>
+                        {
+                            next.extend(indirect_chip(
+                                ctx,
+                                b,
+                                entry.side,
+                                entry.poke_idx,
+                                (sp.max_hp / 8).max(1),
+                                scratch,
+                            ));
                             continue;
                         }
                         _ => {}
@@ -283,35 +355,71 @@ pub fn run_end_of_turn(
                             let heal_hp = b.state.sides[s].wish_hp[sl];
                             if idx >= 0 && !b.state.sides[s].pokemon[idx as usize].fainted {
                                 let ui = idx as usize;
-                                apply_heal_to_hp(&mut b.state.sides[s].pokemon[ui], ctx.sides[s].team[ui].max_hp, heal_hp, scratch);
+                                apply_heal_to_hp(
+                                    &mut b.state.sides[s].pokemon[ui],
+                                    ctx.sides[s].team[ui].max_hp,
+                                    heal_hp,
+                                    scratch,
+                                );
                             }
                             b.state.sides[s].wish_hp[sl] = 0;
                         }
                     }
                 }
 
-                if branches.iter().any(|b| b.state.sides[s].future_moves[sl].is_some()) {
+                if branches
+                    .iter()
+                    .any(|b| b.state.sides[s].future_moves[sl].is_some())
+                {
                     next.clear();
                     for mut b in branches.drain(..) {
-                        let triggered = b.state.sides[s].future_moves[sl].as_mut().map(|fm| {
-                            fm.turns = fm.turns.saturating_sub(1);
-                            fm.turns == 0
-                        }).unwrap_or(false);
+                        let triggered = b.state.sides[s].future_moves[sl]
+                            .as_mut()
+                            .map(|fm| {
+                                fm.turns = fm.turns.saturating_sub(1);
+                                fm.turns == 0
+                            })
+                            .unwrap_or(false);
                         if triggered {
                             let fm = b.state.sides[s].future_moves[sl].take().unwrap();
                             let t_idx = b.state.sides[s].active[sl];
                             if t_idx >= 0 && !b.state.sides[s].pokemon[t_idx as usize].fainted {
                                 let tui = t_idx as usize;
-                                let (src_side, src_idx) = (fm.source_side as usize, fm.source_idx as usize);
-                                if let Some(fm_move) = ctx.sides[src_side].team[src_idx].moves.iter().find(|m| m.id_hash == fm.move_id_hash) {
+                                let (src_side, src_idx) =
+                                    (fm.source_side as usize, fm.source_idx as usize);
+                                if let Some(fm_move) = ctx.sides[src_side].team[src_idx]
+                                    .moves
+                                    .iter()
+                                    .find(|m| m.id_hash == fm.move_id_hash)
+                                {
                                     let roll_res = get_or_compute_damage_rolls(
-                                        &mut scratch.damage_cache, ctx, &b.state, &b.transient,
-                                        src_side, src_idx, s, tui, fm_move, DamageRollOptions::default(),
+                                        &mut scratch.damage_cache,
+                                        ctx,
+                                        &b.state,
+                                        &b.transient,
+                                        src_side,
+                                        src_idx,
+                                        s,
+                                        tui,
+                                        fm_move,
+                                        DamageRollOptions::default(),
                                     );
                                     if !roll_res.immune {
-                                        apply_damage_rolls_to_hp(&mut b.state.sides[s].pokemon[tui], &roll_res.rolls, 0, scratch);
+                                        apply_damage_rolls_to_hp(
+                                            &mut b.state.sides[s].pokemon[tui],
+                                            &roll_res.rolls,
+                                            0,
+                                            scratch,
+                                        );
                                         let max_hp = ctx.sides[s].team[tui].max_hp;
-                                        let ko_split = split_branch_by_threshold(b, s, tui, max_hp, HpThreshold::Ko, scratch);
+                                        let ko_split = split_branch_by_threshold(
+                                            b,
+                                            s,
+                                            tui,
+                                            max_hp,
+                                            HpThreshold::Ko,
+                                            scratch,
+                                        );
                                         if let Some(mut ko) = ko_split.matched {
                                             let pk = &mut ko.state.sides[s].pokemon[tui];
                                             pk.fainted = true;
@@ -320,7 +428,9 @@ pub fn run_end_of_turn(
                                             next.push(ko);
                                         }
                                         if let Some(alive) = ko_split.unmatched {
-                                            next.extend(maybe_trigger_sitrus(ctx, alive, s, tui, scratch));
+                                            next.extend(maybe_trigger_sitrus(
+                                                ctx, alive, s, tui, scratch,
+                                            ));
                                         }
                                         continue;
                                     }
@@ -343,19 +453,31 @@ pub fn run_end_of_turn(
                 let (fainted, aqua, ingrain, has_lefties, grounded) = {
                     let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
                     (
-                        p.fainted, p.aqua_ring, p.ingrain,
-                        is_item_effect_active(&b.state, sp, p) && active_item_spec(sp, p).archetype == ItemArchetype::Leftovers,
-                        b.state.field.terrain == TerrainId::Grassy && is_grounded(sp, p, roosted, &b.state),
+                        p.fainted,
+                        p.aqua_ring,
+                        p.ingrain,
+                        is_item_effect_active(&b.state, sp, p)
+                            && active_item_spec(sp, p).archetype == ItemArchetype::Leftovers,
+                        b.state.field.terrain == TerrainId::Grassy
+                            && is_grounded(sp, p, roosted, &b.state),
                     )
                 };
                 if fainted {
                     continue;
                 }
                 let pm = &mut b.state.sides[entry.side].pokemon[entry.poke_idx];
-                if grounded { apply_heal_to_hp(pm, sp.max_hp, heal_amt, scratch); }
-                if aqua { apply_heal_to_hp(pm, sp.max_hp, heal_amt, scratch); }
-                if ingrain { apply_heal_to_hp(pm, sp.max_hp, heal_amt, scratch); }
-                if has_lefties { apply_heal_to_hp(pm, sp.max_hp, heal_amt, scratch); }
+                if grounded {
+                    apply_heal_to_hp(pm, sp.max_hp, heal_amt, scratch);
+                }
+                if aqua {
+                    apply_heal_to_hp(pm, sp.max_hp, heal_amt, scratch);
+                }
+                if ingrain {
+                    apply_heal_to_hp(pm, sp.max_hp, heal_amt, scratch);
+                }
+                if has_lefties {
+                    apply_heal_to_hp(pm, sp.max_hp, heal_amt, scratch);
+                }
             }
         }
 
@@ -394,7 +516,12 @@ pub fn run_end_of_turn(
                     if liquid_ooze {
                         next.extend(indirect_chip(ctx, r, opp_side, rec_ui, dmg, scratch));
                     } else {
-                        apply_heal_to_hp(&mut r.state.sides[opp_side].pokemon[rec_ui], ctx.sides[opp_side].team[rec_ui].max_hp, dmg, scratch);
+                        apply_heal_to_hp(
+                            &mut r.state.sides[opp_side].pokemon[rec_ui],
+                            ctx.sides[opp_side].team[rec_ui].max_hp,
+                            dmg,
+                            scratch,
+                        );
                         next.push(r);
                     }
                 }
@@ -416,7 +543,13 @@ pub fn run_end_of_turn(
                 let (fainted, status, ab_active, heatproof, poison_heal) = {
                     let p = &b.state.sides[entry.side].pokemon[entry.poke_idx];
                     let ab = active_ability_spec_ctx(ctx, sp, p);
-                    (p.fainted, p.status, p.ability_active && !p.gastro_acid, ab.has_flag(ability_flag::HEATPROOF), ab.has_flag(ability_flag::POISON_HEAL))
+                    (
+                        p.fainted,
+                        p.status,
+                        p.ability_active && !p.gastro_acid,
+                        ab.has_flag(ability_flag::HEATPROOF),
+                        ab.has_flag(ability_flag::POISON_HEAL),
+                    )
                 };
                 if fainted {
                     next.push(b);
@@ -425,20 +558,47 @@ pub fn run_end_of_turn(
                 match status {
                     StatusId::Brn => {
                         let dmg = (sp.max_hp / if ab_active && heatproof { 32 } else { 16 }).max(1);
-                        next.extend(indirect_chip(ctx, b, entry.side, entry.poke_idx, dmg, scratch));
+                        next.extend(indirect_chip(
+                            ctx,
+                            b,
+                            entry.side,
+                            entry.poke_idx,
+                            dmg,
+                            scratch,
+                        ));
                     }
                     StatusId::Psn | StatusId::Tox if ab_active && poison_heal => {
-                        apply_heal_to_hp(&mut b.state.sides[entry.side].pokemon[entry.poke_idx], sp.max_hp, (sp.max_hp / 8).max(1), scratch);
+                        apply_heal_to_hp(
+                            &mut b.state.sides[entry.side].pokemon[entry.poke_idx],
+                            sp.max_hp,
+                            (sp.max_hp / 8).max(1),
+                            scratch,
+                        );
                         next.push(b);
                     }
                     StatusId::Psn => {
-                        next.extend(indirect_chip(ctx, b, entry.side, entry.poke_idx, (sp.max_hp / 8).max(1), scratch));
+                        next.extend(indirect_chip(
+                            ctx,
+                            b,
+                            entry.side,
+                            entry.poke_idx,
+                            (sp.max_hp / 8).max(1),
+                            scratch,
+                        ));
                     }
                     StatusId::Tox => {
                         let pm = &mut b.state.sides[entry.side].pokemon[entry.poke_idx];
                         pm.status_turns = (pm.status_turns.saturating_add(1)).min(15);
-                        let dmg = (((sp.max_hp as u32) * (pm.status_turns as u32)) / 16).max(1) as u16;
-                        next.extend(indirect_chip(ctx, b, entry.side, entry.poke_idx, dmg, scratch));
+                        let dmg =
+                            (((sp.max_hp as u32) * (pm.status_turns as u32)) / 16).max(1) as u16;
+                        next.extend(indirect_chip(
+                            ctx,
+                            b,
+                            entry.side,
+                            entry.poke_idx,
+                            dmg,
+                            scratch,
+                        ));
                     }
                     _ => next.push(b),
                 }
@@ -466,7 +626,14 @@ pub fn run_end_of_turn(
                 let cur_list = if !b.state.sides[entry.side].pokemon[entry.poke_idx].fainted
                     && b.state.sides[entry.side].pokemon[entry.poke_idx].cursed
                 {
-                    indirect_chip(ctx, b, entry.side, entry.poke_idx, (sp.max_hp / 4).max(1), scratch)
+                    indirect_chip(
+                        ctx,
+                        b,
+                        entry.side,
+                        entry.poke_idx,
+                        (sp.max_hp / 4).max(1),
+                        scratch,
+                    )
                 } else {
                     vec![b]
                 };
@@ -475,8 +642,16 @@ pub fn run_end_of_turn(
                 for mut br in cur_list {
                     let pt = br.state.sides[entry.side].pokemon[entry.poke_idx].partial_trap_turns;
                     if !br.state.sides[entry.side].pokemon[entry.poke_idx].fainted && pt > 0 {
-                        br.state.sides[entry.side].pokemon[entry.poke_idx].partial_trap_turns = pt - 1;
-                        after_pt.extend(indirect_chip(ctx, br, entry.side, entry.poke_idx, (sp.max_hp / 8).max(1), scratch));
+                        br.state.sides[entry.side].pokemon[entry.poke_idx].partial_trap_turns =
+                            pt - 1;
+                        after_pt.extend(indirect_chip(
+                            ctx,
+                            br,
+                            entry.side,
+                            entry.poke_idx,
+                            (sp.max_hp / 8).max(1),
+                            scratch,
+                        ));
                     } else {
                         after_pt.push(br);
                     }
@@ -493,10 +668,36 @@ pub fn run_end_of_turn(
                     );
                     if os >= 0 && osl >= 0 {
                         let src_idx = br.state.sides[os as usize].active[osl as usize];
-                        if src_idx >= 0 && !br.state.sides[os as usize].pokemon[src_idx as usize].fainted {
+                        if src_idx >= 0
+                            && !br.state.sides[os as usize].pokemon[src_idx as usize].fainted
+                        {
                             let src = Some((os as usize, src_idx as usize));
-                            apply_stat_boost(ctx, &mut br, entry.side, entry.poke_idx, 1, -1, true, false, src, true, scratch);
-                            apply_stat_boost(ctx, &mut br, entry.side, entry.poke_idx, 3, -1, true, false, src, true, scratch);
+                            apply_stat_boost(
+                                ctx,
+                                &mut br,
+                                entry.side,
+                                entry.poke_idx,
+                                1,
+                                -1,
+                                true,
+                                false,
+                                src,
+                                true,
+                                scratch,
+                            );
+                            apply_stat_boost(
+                                ctx,
+                                &mut br,
+                                entry.side,
+                                entry.poke_idx,
+                                3,
+                                -1,
+                                true,
+                                false,
+                                src,
+                                true,
+                                scratch,
+                            );
                         } else {
                             let p = &mut br.state.sides[entry.side].pokemon[entry.poke_idx];
                             p.octolock_side = -1;
@@ -504,7 +705,19 @@ pub fn run_end_of_turn(
                         }
                     }
                     if br.state.sides[entry.side].pokemon[entry.poke_idx].syrup_bomb_turns > 0 {
-                        apply_stat_boost(ctx, &mut br, entry.side, entry.poke_idx, 4, -1, true, false, None, true, scratch);
+                        apply_stat_boost(
+                            ctx,
+                            &mut br,
+                            entry.side,
+                            entry.poke_idx,
+                            4,
+                            -1,
+                            true,
+                            false,
+                            None,
+                            true,
+                            scratch,
+                        );
                         br.state.sides[entry.side].pokemon[entry.poke_idx].syrup_bomb_turns -= 1;
                     }
                     if br.state.sides[entry.side].pokemon[entry.poke_idx].perish_turns > 0 {
@@ -522,7 +735,16 @@ pub fn run_end_of_turn(
                         let p = &mut br.state.sides[entry.side].pokemon[entry.poke_idx];
                         p.yawn_turns -= 1;
                         if p.yawn_turns == 0 {
-                            next.extend(inflict_status_branching(ctx, br, entry.side, entry.poke_idx, StatusId::Slp, true, false, scratch));
+                            next.extend(inflict_status_branching(
+                                ctx,
+                                br,
+                                entry.side,
+                                entry.poke_idx,
+                                StatusId::Slp,
+                                true,
+                                false,
+                                scratch,
+                            ));
                             continue;
                         }
                     }
@@ -557,12 +779,19 @@ pub fn run_end_of_turn(
                 }
                 let ab = *active_ability_spec_ctx(ctx, sp, p);
                 let ab_active = p.ability_active && !p.gastro_acid;
-                if ab_active && ab.has_flag(ability_flag::HYDRATION) && effective_field_weather(ctx, &b.state) == WeatherId::Rain && p.status != StatusId::None {
+                if ab_active
+                    && ab.has_flag(ability_flag::HYDRATION)
+                    && effective_field_weather(ctx, &b.state) == WeatherId::Rain
+                    && p.status != StatusId::None
+                {
                     let pm = &mut b.state.sides[entry.side].pokemon[entry.poke_idx];
                     pm.status = StatusId::None;
                     pm.status_turns = 0;
                 }
-                let mut cur_list = if ab_active && ab.has_flag(ability_flag::SHED_SKIN) && b.state.sides[entry.side].pokemon[entry.poke_idx].status != StatusId::None {
+                let mut cur_list = if ab_active
+                    && ab.has_flag(ability_flag::SHED_SKIN)
+                    && b.state.sides[entry.side].pokemon[entry.poke_idx].status != StatusId::None
+                {
                     let mut cured = b.clone();
                     cured.scale_probability(0.33);
                     let pm = &mut cured.state.sides[entry.side].pokemon[entry.poke_idx];
@@ -579,7 +808,11 @@ pub fn run_end_of_turn(
                     let mut after_h = Vec::with_capacity(cur_list.len() * 2);
                     for mut br in cur_list {
                         let a_idx = br.state.sides[entry.side].active[ally_slot];
-                        if a_idx >= 0 && !br.state.sides[entry.side].pokemon[a_idx as usize].fainted && br.state.sides[entry.side].pokemon[a_idx as usize].status != StatusId::None {
+                        if a_idx >= 0
+                            && !br.state.sides[entry.side].pokemon[a_idx as usize].fainted
+                            && br.state.sides[entry.side].pokemon[a_idx as usize].status
+                                != StatusId::None
+                        {
                             let mut cured = br.clone();
                             cured.scale_probability(p_cure);
                             let am = &mut cured.state.sides[entry.side].pokemon[a_idx as usize];
@@ -650,10 +883,34 @@ pub fn run_end_of_turn(
                                 let mut child = br.clone();
                                 child.scale_probability(pr);
                                 if let Some(u) = up {
-                                    apply_stat_boost(ctx, &mut child, entry.side, entry.poke_idx, u, 2, false, false, None, true, scratch);
+                                    apply_stat_boost(
+                                        ctx,
+                                        &mut child,
+                                        entry.side,
+                                        entry.poke_idx,
+                                        u,
+                                        2,
+                                        false,
+                                        false,
+                                        None,
+                                        true,
+                                        scratch,
+                                    );
                                 }
                                 if let Some(d) = down {
-                                    apply_stat_boost(ctx, &mut child, entry.side, entry.poke_idx, d, -1, false, false, None, true, scratch);
+                                    apply_stat_boost(
+                                        ctx,
+                                        &mut child,
+                                        entry.side,
+                                        entry.poke_idx,
+                                        d,
+                                        -1,
+                                        false,
+                                        false,
+                                        None,
+                                        true,
+                                        scratch,
+                                    );
                                 }
                                 after_moody.push(child);
                             }
@@ -686,11 +943,15 @@ pub fn run_end_of_turn(
                     let ui = idx as usize;
                     let sp = &ctx.sides[s].team[ui];
                     let switched_in = b.transient[s].slots[sl].switched_in_this_turn;
-                    let keep_stall = b.transient[s].slots[sl].protecting || b.transient[s].slots[sl].enduring;
+                    let keep_stall =
+                        b.transient[s].slots[sl].protecting || b.transient[s].slots[sl].enduring;
                     let (fainted, ab_active, speed_boost, slow_start, orb_status) = {
                         let p = &b.state.sides[s].pokemon[ui];
                         let ab = active_ability_spec_ctx(ctx, sp, p);
-                        let orb = if !p.fainted && p.status == StatusId::None && is_item_effect_active(&b.state, sp, p) {
+                        let orb = if !p.fainted
+                            && p.status == StatusId::None
+                            && is_item_effect_active(&b.state, sp, p)
+                        {
                             match active_item_spec(sp, p).archetype {
                                 ItemArchetype::FlameOrb => Some(StatusId::Brn),
                                 ItemArchetype::ToxicOrb => Some(StatusId::Tox),
@@ -699,13 +960,24 @@ pub fn run_end_of_turn(
                         } else {
                             None
                         };
-                        (p.fainted, p.ability_active && !p.gastro_acid, ab.has_flag(ability_flag::SPEED_BOOST), ab.has_flag(ability_flag::SLOW_START), orb)
+                        (
+                            p.fainted,
+                            p.ability_active && !p.gastro_acid,
+                            ab.has_flag(ability_flag::SPEED_BOOST),
+                            ab.has_flag(ability_flag::SLOW_START),
+                            orb,
+                        )
                     };
                     if !fainted && ab_active && speed_boost && !switched_in {
-                        apply_stat_boost(ctx, &mut b, s, ui, 4, 1, false, false, None, true, scratch);
+                        apply_stat_boost(
+                            ctx, &mut b, s, ui, 4, 1, false, false, None, true, scratch,
+                        );
                     }
                     if !fainted && ab_active && slow_start && !switched_in {
-                        b.state.sides[s].pokemon[ui].slow_start_turns = b.state.sides[s].pokemon[ui].slow_start_turns.saturating_sub(1);
+                        b.state.sides[s].pokemon[ui].slow_start_turns = b.state.sides[s].pokemon
+                            [ui]
+                            .slow_start_turns
+                            .saturating_sub(1);
                     }
                     if let Some(st) = orb_status {
                         if can_apply_status(ctx, &b.state, s, ui, st, false, false, false) {
@@ -716,7 +988,9 @@ pub fn run_end_of_turn(
                     }
 
                     let p = &mut b.state.sides[s].pokemon[ui];
-                    if !keep_stall { p.protect_streak = 0; }
+                    if !keep_stall {
+                        p.protect_streak = 0;
+                    }
                     if !p.fainted {
                         // Switching in uses the outgoing slot's action. The entrant
                         // still has its first move attempt on the following turn.
@@ -742,7 +1016,10 @@ pub fn run_end_of_turn(
                         p.magnet_rise_turns = p.magnet_rise_turns.saturating_sub(1);
                         if p.lock_on_turns > 0 {
                             p.lock_on_turns -= 1;
-                            if p.lock_on_turns == 0 { p.lock_on_side = -1; p.lock_on_slot = -1; }
+                            if p.lock_on_turns == 0 {
+                                p.lock_on_side = -1;
+                                p.lock_on_slot = -1;
+                            }
                         }
                         if p.uproar_turns > 0 {
                             if p.throat_chop_turns > 0 || p.last_move_id_hash == id_hash::STRUGGLE {
@@ -753,9 +1030,12 @@ pub fn run_end_of_turn(
                         }
                         if p.locked_move_idx >= 0 {
                             if p.status == StatusId::Slp {
-                                p.locked_move_idx = -1; p.locked_move_duration = 0; p.locked_move_true_duration = 0;
+                                p.locked_move_idx = -1;
+                                p.locked_move_duration = 0;
+                                p.locked_move_true_duration = 0;
                             } else {
-                                p.locked_move_true_duration = p.locked_move_true_duration.saturating_sub(1);
+                                p.locked_move_true_duration =
+                                    p.locked_move_true_duration.saturating_sub(1);
                                 p.locked_move_duration = p.locked_move_duration.saturating_sub(1);
                             }
                         }
@@ -766,8 +1046,18 @@ pub fn run_end_of_turn(
 
             {
                 let f = &mut b.state.field;
-                if f.weather_turns > 0 { f.weather_turns -= 1; if f.weather_turns == 0 { f.weather = WeatherId::None; } }
-                if f.terrain_turns > 0 { f.terrain_turns -= 1; if f.terrain_turns == 0 { f.terrain = TerrainId::None; } }
+                if f.weather_turns > 0 {
+                    f.weather_turns -= 1;
+                    if f.weather_turns == 0 {
+                        f.weather = WeatherId::None;
+                    }
+                }
+                if f.terrain_turns > 0 {
+                    f.terrain_turns -= 1;
+                    if f.terrain_turns == 0 {
+                        f.terrain = TerrainId::None;
+                    }
+                }
                 f.trick_room_turns = f.trick_room_turns.saturating_sub(1);
                 f.gravity_turns = f.gravity_turns.saturating_sub(1);
                 f.magic_room_turns = f.magic_room_turns.saturating_sub(1);
@@ -801,7 +1091,9 @@ pub fn run_end_of_turn(
                 let active_len = (final_branches[0].state.sides[s].active_len as usize).min(2);
                 let active = final_branches[0].state.sides[s].active;
                 for &idx in active.iter().take(active_len) {
-                    if idx < 0 { continue; }
+                    if idx < 0 {
+                        continue;
+                    }
                     let ui = idx as usize;
                     let mut next_fb = Vec::with_capacity(final_branches.len());
                     for mut fb in final_branches {
@@ -811,9 +1103,13 @@ pub fn run_end_of_turn(
                         if expired {
                             let td = fb.state.sides[s].pokemon[ui].locked_move_true_duration;
                             let p = &mut fb.state.sides[s].pokemon[ui];
-                            p.locked_move_idx = -1; p.locked_move_duration = 0; p.locked_move_true_duration = 0;
+                            p.locked_move_idx = -1;
+                            p.locked_move_duration = 0;
+                            p.locked_move_true_duration = 0;
                             if td <= 1 {
-                                next_fb.extend(inflict_confusion_branching(ctx, fb, s, ui, false, scratch));
+                                next_fb.extend(inflict_confusion_branching(
+                                    ctx, fb, s, ui, false, scratch,
+                                ));
                                 continue;
                             }
                         }
@@ -847,7 +1143,11 @@ fn request_replacements(ctx: &StaticContext, b: &mut WorkingBranch) {
             let idx = side.active[sl];
             if idx < 0 || side.pokemon[idx as usize].fainted {
                 pending_slots.push(PendingSwitchSlot {
-                    side: s as u8, slot: sl as u8, revive: false, baton_pass: false, shed_tail_hp: 0,
+                    side: s as u8,
+                    slot: sl as u8,
+                    revive: false,
+                    baton_pass: false,
+                    shed_tail_hp: 0,
                 });
             }
         }

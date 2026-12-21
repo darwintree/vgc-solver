@@ -459,7 +459,11 @@ fn step_switch_phase(
     for (ps, bi, _) in switches {
         if berries::enabled(ctx) && needs_end_of_turn && !ps.revive {
             berries::end_switching_unnerve(
-                ctx, &mut batch, ps.side as usize, ps.slot as usize, scratch,
+                ctx,
+                &mut batch,
+                ps.side as usize,
+                ps.slot as usize,
+                scratch,
             );
         }
         batch = perform_switch_in(

@@ -275,9 +275,8 @@ impl<K: Eq, V> PreHashedBucketMap<K, V> {
                 match bucket {
                     Bucket::Single(_, v) => v,
                     Bucket::Many(vec) => {
-                        if let Some(pos) = vec
-                            .iter()
-                            .position(|(k, _)| Borrow::<Q>::borrow(k) == key)
+                        if let Some(pos) =
+                            vec.iter().position(|(k, _)| Borrow::<Q>::borrow(k) == key)
                         {
                             return &mut vec[pos].1;
                         }

@@ -1567,16 +1567,14 @@ fn execute_damaging_targets(
 
         if !has_crash && !has_steel_beam && !has_self_lock && !has_struggle && !has_after_lock {
             apply_in_place_post(&mut mb, hit_any, scratch);
-            let has_life_orb = hit_any
-                && (mv.flags & move_flag::SELF_SWITCH) == 0
-                && {
-                    let ap = &mb.state.sides[actor_side].pokemon[poke_idx];
-                    let sf = ap.ability_active && !ap.gastro_acid && sheer_force;
-                    !ap.fainted
-                        && !sf
-                        && is_item_effect_active(&mb.state, atk_sp, ap)
-                        && active_item_spec(atk_sp, ap).archetype == ItemArchetype::LifeOrb
-                };
+            let has_life_orb = hit_any && (mv.flags & move_flag::SELF_SWITCH) == 0 && {
+                let ap = &mb.state.sides[actor_side].pokemon[poke_idx];
+                let sf = ap.ability_active && !ap.gastro_acid && sheer_force;
+                !ap.fainted
+                    && !sf
+                    && is_item_effect_active(&mb.state, atk_sp, ap)
+                    && active_item_spec(atk_sp, ap).archetype == ItemArchetype::LifeOrb
+            };
             if has_life_orb {
                 let lo_dmg = (atk_sp.max_hp / 10).max(1);
                 for mut r in apply_fixed_damage_with_thresholds(

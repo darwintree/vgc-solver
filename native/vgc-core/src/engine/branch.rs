@@ -625,7 +625,11 @@ fn fold_slot_hp_indices(
     }
     let rep = indices[0];
     branches[rep].prob = total_p;
-    set_normalized_hp_dist(&mut branches[rep].state.sides[s].pokemon[idx], &merged, scratch);
+    set_normalized_hp_dist(
+        &mut branches[rep].state.sides[s].pokemon[idx],
+        &merged,
+        scratch,
+    );
 }
 
 /// FastTwoSum for nonnegative probabilities. Round up only if the sum

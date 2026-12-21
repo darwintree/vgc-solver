@@ -89,7 +89,9 @@ pub(crate) fn build(
     prior.map(Box::new)
 }
 
-#[cfg(test)]
-pub(crate) use rollout::Position;
+pub(crate) use rollout::{
+    frozen_continuation_actions, CompletePolicy, CompleteSamplingConfig, CompleteSamplingSummary,
+    Position,
+};
 #[cfg(test)]
 mod tests;

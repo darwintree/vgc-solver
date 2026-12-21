@@ -10,12 +10,12 @@ use crate::context::{
 use crate::state::{FieldState, PersistentState, PokemonState, SideAction, SideState, SlotAction};
 
 pub(crate) use crate::engine::ActionObservation;
-pub(crate) use crate::solver::arena::{
-    CellConcurrency, NodeMatrix, CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
-};
 pub(crate) use crate::solver::arena::node::{ChunkedArena, ShardedTT};
 pub(crate) use crate::solver::arena::pp_cache::{PpTemplateCache, PpTemplateKey};
 pub(crate) use crate::solver::arena::seqlock::SeqlockBound;
+pub(crate) use crate::solver::arena::{
+    CellConcurrency, NodeMatrix, CELL_EXPANDED, CELL_EXPANDING, CELL_UNEXPANDED,
+};
 pub(crate) use crate::solver::arena::{NodeId, DEFAULT_LOWER, DEFAULT_UPPER, EPSILON};
 pub(crate) use crate::state::BattlePhase;
 pub(crate) use std::sync::atomic::{AtomicUsize, Ordering};

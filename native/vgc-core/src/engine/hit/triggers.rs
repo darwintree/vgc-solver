@@ -126,7 +126,8 @@ pub(super) fn finish_ko_branch(
         && def_ab.has_flag(ability_flag::TOXIC_DEBRIS)
         && opts.category_override.unwrap_or(mv.category) == MoveCategory::Physical
     {
-        ko_b.state.sides[atk_side].toxic_spikes = (ko_b.state.sides[atk_side].toxic_spikes + 1).min(2);
+        ko_b.state.sides[atk_side].toxic_spikes =
+            (ko_b.state.sides[atk_side].toxic_spikes + 1).min(2);
     }
 
     let has_contact = may_contact_punish(
@@ -161,7 +162,9 @@ pub(super) fn finish_ko_branch(
         if mv.special_kind == MoveSpecialKind::FellStinger
             && !ko_b.state.sides[atk_side].pokemon[atk_idx].fainted
         {
-            apply_stat_boost(ctx, &mut ko_b, atk_side, atk_idx, 0, 3, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx, &mut ko_b, atk_side, atk_idx, 0, 3, false, false, None, true, scratch,
+            );
         }
         out.push(ko_b);
         return;
@@ -227,7 +230,9 @@ pub(super) fn finish_ko_branch(
         if mv.special_kind == MoveSpecialKind::FellStinger
             && !kb.state.sides[atk_side].pokemon[atk_idx].fainted
         {
-            apply_stat_boost(ctx, kb, atk_side, atk_idx, 0, 3, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx, kb, atk_side, atk_idx, 0, 3, false, false, None, true, scratch,
+            );
         }
     }
     out.extend(ko_list);
@@ -291,7 +296,11 @@ fn apply_in_place_surviving_effects(
                 TypeId::Ghost,
             );
             let def_g = has_type(
-                active_types(def_sp, &sb.state.sides[target_side].pokemon[target_idx], false),
+                active_types(
+                    def_sp,
+                    &sb.state.sides[target_side].pokemon[target_idx],
+                    false,
+                ),
                 TypeId::Ghost,
             );
             if !atk_g
@@ -369,8 +378,32 @@ pub(super) fn run_surviving_hit_triggers(
                 }
                 ItemArchetype::WeaknessPolicy if hit_type_mod > 0 => {
                     consume_item(ctx, &mut b.state, target_side, target_idx, false, scratch);
-                    apply_stat_boost(ctx, &mut b, target_side, target_idx, 0, 2, false, false, None, true, scratch);
-                    apply_stat_boost(ctx, &mut b, target_side, target_idx, 2, 2, false, false, None, true, scratch);
+                    apply_stat_boost(
+                        ctx,
+                        &mut b,
+                        target_side,
+                        target_idx,
+                        0,
+                        2,
+                        false,
+                        false,
+                        None,
+                        true,
+                        scratch,
+                    );
+                    apply_stat_boost(
+                        ctx,
+                        &mut b,
+                        target_side,
+                        target_idx,
+                        2,
+                        2,
+                        false,
+                        false,
+                        None,
+                        true,
+                        scratch,
+                    );
                 }
                 _ => {}
             }
@@ -378,22 +411,83 @@ pub(super) fn run_surviving_hit_triggers(
     }
 
     // Defender onDamagingHit abilities
-    let def_ab = *active_ability_spec_ctx(ctx, def_sp, &b.state.sides[target_side].pokemon[target_idx]);
+    let def_ab =
+        *active_ability_spec_ctx(ctx, def_sp, &b.state.sides[target_side].pokemon[target_idx]);
     if b.state.sides[target_side].pokemon[target_idx].ability_active
         && !b.state.sides[target_side].pokemon[target_idx].gastro_acid
     {
         if def_ab.has_flag(ability_flag::STAMINA) {
-            apply_stat_boost(ctx, &mut b, target_side, target_idx, 1, 1, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx,
+                &mut b,
+                target_side,
+                target_idx,
+                1,
+                1,
+                false,
+                false,
+                None,
+                true,
+                scratch,
+            );
         }
         if def_ab.has_flag(ability_flag::WATER_COMPACTION) && eff_type == TypeId::Water {
-            apply_stat_boost(ctx, &mut b, target_side, target_idx, 1, 2, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx,
+                &mut b,
+                target_side,
+                target_idx,
+                1,
+                2,
+                false,
+                false,
+                None,
+                true,
+                scratch,
+            );
         }
         if def_ab.has_flag(ability_flag::WEAK_ARMOR) && eff_cat == MoveCategory::Physical {
-            apply_stat_boost(ctx, &mut b, target_side, target_idx, 1, -1, false, false, None, true, scratch);
-            apply_stat_boost(ctx, &mut b, target_side, target_idx, 4, 2, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx,
+                &mut b,
+                target_side,
+                target_idx,
+                1,
+                -1,
+                false,
+                false,
+                None,
+                true,
+                scratch,
+            );
+            apply_stat_boost(
+                ctx,
+                &mut b,
+                target_side,
+                target_idx,
+                4,
+                2,
+                false,
+                false,
+                None,
+                true,
+                scratch,
+            );
         }
         if def_ab.has_flag(ability_flag::JUSTIFIED) && eff_type == TypeId::Dark {
-            apply_stat_boost(ctx, &mut b, target_side, target_idx, 0, 1, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx,
+                &mut b,
+                target_side,
+                target_idx,
+                0,
+                1,
+                false,
+                false,
+                None,
+                true,
+                scratch,
+            );
         }
         if def_ab.has_flag(ability_flag::ANGER_POINT) && is_crit {
             b.state.sides[target_side].pokemon[target_idx].boosts[0] = 6;
@@ -404,19 +498,57 @@ pub(super) fn run_surviving_hit_triggers(
         if def_ab.has_flag(ability_flag::RATTLED)
             && matches!(eff_type, TypeId::Bug | TypeId::Dark | TypeId::Ghost)
         {
-            apply_stat_boost(ctx, &mut b, target_side, target_idx, 4, 1, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx,
+                &mut b,
+                target_side,
+                target_idx,
+                4,
+                1,
+                false,
+                false,
+                None,
+                true,
+                scratch,
+            );
         }
         if def_ab.has_flag(ability_flag::THERMAL_EXCHANGE) && eff_type == TypeId::Fire {
-            apply_stat_boost(ctx, &mut b, target_side, target_idx, 0, 1, false, false, None, true, scratch);
+            apply_stat_boost(
+                ctx,
+                &mut b,
+                target_side,
+                target_idx,
+                0,
+                1,
+                false,
+                false,
+                None,
+                true,
+                scratch,
+            );
         }
         if def_ab.has_flag(ability_flag::SAND_SPIT) {
-            set_weather(ctx, &mut b.state, crate::context::WeatherId::Sand, target_side, target_idx);
+            set_weather(
+                ctx,
+                &mut b.state,
+                crate::context::WeatherId::Sand,
+                target_side,
+                target_idx,
+            );
         }
         if def_ab.has_flag(ability_flag::SEED_SOWER) {
-            set_terrain(ctx, &mut b.state, TerrainId::Grassy, target_side, target_idx, scratch);
+            set_terrain(
+                ctx,
+                &mut b.state,
+                TerrainId::Grassy,
+                target_side,
+                target_idx,
+                scratch,
+            );
         }
         if def_ab.has_flag(ability_flag::TOXIC_DEBRIS) && eff_cat == MoveCategory::Physical {
-            b.state.sides[atk_side].toxic_spikes = (b.state.sides[atk_side].toxic_spikes + 1).min(2);
+            b.state.sides[atk_side].toxic_spikes =
+                (b.state.sides[atk_side].toxic_spikes + 1).min(2);
         }
     }
 
@@ -504,7 +636,19 @@ pub(super) fn run_surviving_hit_triggers(
             );
             if let Some(mut m) = sp.matched {
                 if berserk_elig {
-                    apply_stat_boost(ctx, &mut m, target_side, target_idx, 2, 1, false, false, None, true, scratch);
+                    apply_stat_boost(
+                        ctx,
+                        &mut m,
+                        target_side,
+                        target_idx,
+                        2,
+                        1,
+                        false,
+                        false,
+                        None,
+                        true,
+                        scratch,
+                    );
                 }
                 if ee_elig {
                     if let Some(sl) = slot_of_poke(&m.state, target_side, target_idx) {
@@ -619,18 +763,21 @@ pub(super) fn run_surviving_hit_triggers(
     }) {
         let mut after_sitrus = Vec::with_capacity(surv.len());
         for sb in surv {
-            after_sitrus.extend(maybe_trigger_sitrus(ctx, sb, target_side, target_idx, scratch));
+            after_sitrus.extend(maybe_trigger_sitrus(
+                ctx,
+                sb,
+                target_side,
+                target_idx,
+                scratch,
+            ));
         }
         surv = after_sitrus;
     }
 
     // Secondaries (suppressed by Sheer Force or Shield Dust)
     if (opts.is_final_hit || opts.run_secondaries_on_every_hit) && roll_secondaries {
-        let atk_ab = *active_ability_spec_ctx(
-            ctx,
-            atk_sp,
-            &surv[0].state.sides[atk_side].pokemon[atk_idx],
-        );
+        let atk_ab =
+            *active_ability_spec_ctx(ctx, atk_sp, &surv[0].state.sides[atk_side].pokemon[atk_idx]);
         let sheer_force = surv[0].state.sides[atk_side].pokemon[atk_idx].ability_active
             && !surv[0].state.sides[atk_side].pokemon[atk_idx].gastro_acid
             && atk_ab.has_flag(ability_flag::SHEER_FORCE);

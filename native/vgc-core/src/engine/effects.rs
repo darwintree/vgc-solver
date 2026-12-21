@@ -267,7 +267,8 @@ pub fn can_apply_status_ext(
         StatusId::Par if has_type(types, TypeId::Electric) => return false,
         StatusId::Frz if has_type(types, TypeId::Ice) => return false,
         StatusId::Psn | StatusId::Tox
-            if !corrosion && (has_type(types, TypeId::Poison) || has_type(types, TypeId::Steel)) =>
+            if !corrosion
+                && (has_type(types, TypeId::Poison) || has_type(types, TypeId::Steel)) =>
         {
             return false;
         }
@@ -368,7 +369,12 @@ pub fn apply_stat_boost(
     if from_opponent && delta < 0 {
         if has_type(active_types(sp, p_ref, false), TypeId::Grass)
             && !mold_breaker
-            && side_has_active_ability_flag(ctx, &branch.state, target_side, ability_flag::FLOWER_VEIL)
+            && side_has_active_ability_flag(
+                ctx,
+                &branch.state,
+                target_side,
+                ability_flag::FLOWER_VEIL,
+            )
         {
             return false;
         }
@@ -411,12 +417,32 @@ pub fn apply_stat_boost(
     if from_opponent && delta < 0 && still_ab_active {
         if ab.has_flag(ability_flag::DEFIANT) {
             apply_stat_boost(
-                ctx, branch, target_side, target_idx, 0, 2, false, false, None, true, scratch,
+                ctx,
+                branch,
+                target_side,
+                target_idx,
+                0,
+                2,
+                false,
+                false,
+                None,
+                true,
+                scratch,
             );
         }
         if ab.has_flag(ability_flag::COMPETITIVE) {
             apply_stat_boost(
-                ctx, branch, target_side, target_idx, 2, 2, false, false, None, true, scratch,
+                ctx,
+                branch,
+                target_side,
+                target_idx,
+                2,
+                2,
+                false,
+                false,
+                None,
+                true,
+                scratch,
             );
         }
     }
@@ -439,7 +465,16 @@ pub fn apply_stat_boost(
                     .has_flag(ability_flag::OPPORTUNIST)
             {
                 apply_stat_boost(
-                    ctx, branch, opp_side, oui, stat_idx, actual_delta, false, false, None, false,
+                    ctx,
+                    branch,
+                    opp_side,
+                    oui,
+                    stat_idx,
+                    actual_delta,
+                    false,
+                    false,
+                    None,
+                    false,
                     scratch,
                 );
             }
@@ -548,9 +583,18 @@ pub fn maybe_trigger_sitrus(
     } else {
         1
     };
-    let heal_amt = (if is_sitrus { (sp.max_hp / 4).max(1) } else { 10 }) * ripen_mult;
+    let heal_amt = (if is_sitrus {
+        (sp.max_hp / 4).max(1)
+    } else {
+        10
+    }) * ripen_mult;
     let split = split_branch_by_threshold(
-        branch, side_idx, poke_idx, sp.max_hp, HpThreshold::HalfOrLess, scratch,
+        branch,
+        side_idx,
+        poke_idx,
+        sp.max_hp,
+        HpThreshold::HalfOrLess,
+        scratch,
     );
     let mut out = Vec::with_capacity(2);
     if let Some(mut matched) = split.matched {
@@ -594,9 +638,19 @@ pub fn apply_fixed_damage_with_thresholds(
         return vec![branch];
     }
 
-    apply_fixed_damage_to_hp(&mut branch.state.sides[side_idx].pokemon[poke_idx], damage, scratch);
-    let ko_split =
-        split_branch_by_threshold(branch, side_idx, poke_idx, sp.max_hp, HpThreshold::Ko, scratch);
+    apply_fixed_damage_to_hp(
+        &mut branch.state.sides[side_idx].pokemon[poke_idx],
+        damage,
+        scratch,
+    );
+    let ko_split = split_branch_by_threshold(
+        branch,
+        side_idx,
+        poke_idx,
+        sp.max_hp,
+        HpThreshold::Ko,
+        scratch,
+    );
     let mut out = Vec::with_capacity(2);
     if let Some(mut ko) = ko_split.matched {
         let pk = &mut ko.state.sides[side_idx].pokemon[poke_idx];
@@ -608,7 +662,9 @@ pub fn apply_fixed_damage_with_thresholds(
     }
     if let Some(alive) = ko_split.unmatched {
         if check_sitrus {
-            out.extend(maybe_trigger_sitrus(ctx, alive, side_idx, poke_idx, scratch));
+            out.extend(maybe_trigger_sitrus(
+                ctx, alive, side_idx, poke_idx, scratch,
+            ));
         } else {
             out.push(alive);
         }

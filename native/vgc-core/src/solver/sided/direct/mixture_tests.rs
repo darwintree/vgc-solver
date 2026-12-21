@@ -178,3 +178,42 @@ fn repricing_rectangular_matrices_matches_the_full_game() {
         }
     }
 }
+
+#[test]
+fn wide_prices_keep_the_first_binding_reply_and_cover_the_tail() {
+    for n in [31, 32, 33, 47, 48, 49, 99, 100, 101, 127, 128, 129] {
+        let mut m = vec![1.; n * 3];
+        for (i, row) in m.chunks_exact_mut(n).enumerate() {
+            row[6] = i as f64 / 8.;
+            row[n - 1] = row[6];
+        }
+        let x = [(0, 0.25), (1, 0.25), (2, 0.5)];
+        assert_eq!(pure(&m, n), (2, 0.25));
+        assert_eq!(worst(&m, n, &x), (6, 0.15625));
+        m[3 * n - 1] = 0.;
+        assert_eq!(pure(&m, n), (1, 0.125));
+        assert_eq!(worst(&m, n, &x), (n - 1, 0.03125));
+    }
+}
+
+#[test]
+fn grid_prices_a_three_way_plan_above_the_sparse_row_limit() {
+    let n = 33;
+    let mut m = vec![0.; (ROWS + 1) * n];
+    for (i, row) in m.chunks_exact_mut(n).take(3).enumerate() {
+        for (j, cell) in row.iter_mut().enumerate() {
+            *cell = f64::from((i == j % 3) as u8);
+        }
+    }
+    let (_, _, plan) = grid_plan(&m, n, &mut MatrixScratch::new()).unwrap();
+    assert_eq!(plan.iter().map(|t| t.1).sum::<u64>(), SCALE);
+    let floor = (0..n)
+        .map(|j| {
+            plan.iter()
+                .map(|&(i, w)| w * m[i * n + j] as u64)
+                .sum::<u64>()
+        })
+        .min()
+        .unwrap();
+    assert_eq!(floor, SCALE / 3);
+}

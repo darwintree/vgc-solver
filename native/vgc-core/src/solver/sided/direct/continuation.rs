@@ -67,7 +67,7 @@ impl Solver<'_> {
             let duo = mask & (3 << 2 * self.side) == 3 << 2 * self.side;
             let v = self.finish_score(b, ply, if duo { self.side } else { self.side ^ 1 });
             if duo {
-                let low = v.max(old);
+                let low = v.max(old).max(self.race.score(b, ply));
                 if ply >= self.reduced_limit || r < MIN_MASS || v >= 0.95 || ply + 1 == self.depth {
                     return (low, low);
                 }
@@ -348,7 +348,7 @@ impl Solver<'_> {
         let v = safe(&m, n, &mut self.lp);
         if self.hints
             && !self.ended
-            && self.learned.len() < super::MAX_STATES
+            && self.learned.len() < super::max_states()
             && (v > 0.001 || !self.learned.contains_key(&key))
         {
             let support = order

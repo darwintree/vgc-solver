@@ -942,7 +942,7 @@ pub struct MoveSpec {
     pub crit_ratio: u8,
     pub target: MoveTargetType,
     pub flags: u32,
-    pub volatile_status: u8, // 0 = none, 1 = confusion, 2 = flinch
+    pub volatile_status: u8,   // 0 = none, 1 = confusion, 2 = flinch
     pub fixed_damage_kind: u8, // 0 = none, 1 = level, 2 = fixed_value
     pub fixed_damage_value: u16,
     pub multihit_min: u8, // 0 = not multihit

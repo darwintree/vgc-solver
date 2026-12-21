@@ -2,7 +2,9 @@
 //! Only the proposing side is restricted (L8). The opponent has every legal
 //! command, including empty and allied targets. All cutoffs give the proposer 0.
 mod admission;
+pub mod approx;
 mod direct;
+mod fixed_response;
 mod general;
 mod independent;
 mod kernel;
@@ -77,6 +79,51 @@ pub struct Certificate {
 #[derive(Default)]
 pub struct Stats {
     pub direct: bool,
+    pub grid: bool,
+    pub approximate: bool,
+    pub approximate_contract: bool,
+    pub approx_estimate: Option<f64>,
+    pub approx_lower: Option<f64>,
+    pub approx_upper: Option<f64>,
+    pub approx_width: Option<f64>,
+    pub approx_epsilon: Option<f64>,
+    pub approx_delta: Option<f64>,
+    pub approx_samples: usize,
+    pub approx_attempted_samples: usize,
+    pub approx_statistical_radius: Option<f64>,
+    pub approx_base_lower: Option<f64>,
+    pub approx_base_upper: Option<f64>,
+    pub approx_observed_cells: usize,
+    pub approx_censored: usize,
+    pub approx_model_residual: Option<f64>,
+    /// Empirical root-response diagnostics. They are never promoted to a
+    /// full-game contract without independent continuation best responses.
+    pub approx_p1_response_lower: Option<f64>,
+    pub approx_p1_response_upper: Option<f64>,
+    pub approx_p2_response_lower: Option<f64>,
+    pub approx_p2_response_upper: Option<f64>,
+    /// Restricted root-only response estimates. These remain informational.
+    pub approx_p1_restricted_response_lower: Option<f64>,
+    pub approx_p1_restricted_response_upper: Option<f64>,
+    pub approx_p2_restricted_response_lower: Option<f64>,
+    pub approx_p2_restricted_response_upper: Option<f64>,
+    /// Full-game response evidence is true only after every continuation is
+    /// expanded and the deterministic response graph is complete.
+    pub approx_p1_response_complete: bool,
+    pub approx_p2_response_complete: bool,
+    pub approx_p1_response_unexpanded_continuations: usize,
+    pub approx_p2_response_unexpanded_continuations: usize,
+    /// Continuation-policy metadata. A zero stride and a width of one mean
+    /// that the rollout uses the frozen state-conditioned policy directly.
+    /// These fields describe the policy used by the observation stream,
+    /// while response completeness remains a separate contract field.
+    pub approx_continuation_search: bool,
+    pub approx_continuation_phase_stride: u8,
+    pub approx_continuation_min_width: u8,
+    pub approx_continuation_max_width: u8,
+    pub approx_p1_exploitability_upper: Option<f64>,
+    pub approx_p2_exploitability_upper: Option<f64>,
+    pub direct_pool: usize,
     pub horizon: u8,
     pub rollouts: usize,
     pub policy_samples: usize,
@@ -94,6 +141,7 @@ pub struct Stats {
     pub move_kernels: usize,
     pub priority_race: bool,
     pub relaxed_reply_pp: bool,
+    pub critical_resources: usize,
     pub finished_depth: u8,
     pub states: usize,
     pub values: usize,
@@ -681,6 +729,7 @@ pub enum Schedule {
         rollouts: u32,
         seed: u32,
         parallel: bool,
+        approximate: bool,
     },
 }
 
@@ -788,10 +837,21 @@ fn certify_side(
         rollouts,
         seed,
         parallel,
+        approximate,
     } = schedule
     {
         if let Some(result) = direct::run_with_workers(
-            ctx, s, side, depth, budget, started, rollouts, seed, parallel, exchange,
+            ctx,
+            s,
+            side,
+            depth,
+            budget,
+            started,
+            rollouts,
+            seed,
+            parallel,
+            approximate,
+            exchange,
         ) {
             return Ok(result);
         }

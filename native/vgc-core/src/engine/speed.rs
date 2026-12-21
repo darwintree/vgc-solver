@@ -3,7 +3,7 @@
 use smallvec::SmallVec;
 
 use crate::context::{
-    ability_flag, MoveCategory, MoveSpecialKind, MoveSpec, StaticContext, TerrainId, TypeId,
+    ability_flag, MoveCategory, MoveSpec, MoveSpecialKind, StaticContext, TerrainId, TypeId,
 };
 use crate::engine::branch::{hp_min, WorkingBranch};
 use crate::engine::damage::{
@@ -31,7 +31,12 @@ pub fn get_move_for_action(
 
 /// Raw effective speed before Trick Room inversion for `(side, slot)`.
 #[inline]
-pub fn raw_slot_speed(ctx: &StaticContext, branch: &WorkingBranch, side: usize, slot: usize) -> i64 {
+pub fn raw_slot_speed(
+    ctx: &StaticContext,
+    branch: &WorkingBranch,
+    side: usize,
+    slot: usize,
+) -> i64 {
     let side_st = &branch.state.sides[side];
     if slot >= (side_st.active_len as usize).min(2) {
         return 0;
@@ -194,7 +199,12 @@ pub fn order_actions_with_speed_ties(
             };
             let mv = get_move_for_action(ctx, side, ui, eff_idx);
             if mv.special_kind == MoveSpecialKind::GrassyGlide {
-                let grounded = is_grounded(sp, p, branch.transient[side].slots[slot].roosted, &branch.state);
+                let grounded = is_grounded(
+                    sp,
+                    p,
+                    branch.transient[side].slots[slot].roosted,
+                    &branch.state,
+                );
                 prio = mv.priority
                     + if branch.state.field.terrain == TerrainId::Grassy && grounded {
                         1
@@ -259,7 +269,10 @@ pub struct SpeedSlotEntry {
 }
 
 /// Collects all alive active slots sorted by effective speed descending.
-pub fn sorted_active_slots_desc(ctx: &StaticContext, state: &PersistentState) -> SmallVec<[SpeedSlotEntry; 4]> {
+pub fn sorted_active_slots_desc(
+    ctx: &StaticContext,
+    state: &PersistentState,
+) -> SmallVec<[SpeedSlotEntry; 4]> {
     let mut slots: SmallVec<[SpeedSlotEntry; 4]> = SmallVec::new();
     for s in 0..2 {
         let active_len = (state.sides[s].active_len as usize).min(2);

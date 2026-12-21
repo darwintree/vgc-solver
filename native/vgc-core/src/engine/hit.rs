@@ -5,8 +5,8 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::context::{
-    ability_flag, id_hash, move_flag, ItemArchetype, MoveCategory, MoveSecondarySpec,
-    MoveSpecialKind, MoveSpec, StaticContext, StatusId, TerrainId, TypeId,
+    ability_flag, id_hash, move_flag, ItemArchetype, MoveCategory, MoveSecondarySpec, MoveSpec,
+    MoveSpecialKind, StaticContext, StatusId, TerrainId, TypeId,
 };
 use crate::engine::actions::{check_ended, legal_bench_switches};
 use crate::engine::branch::{
@@ -15,9 +15,10 @@ use crate::engine::branch::{
     split_branch_by_threshold, HpThreshold, WorkingBranch,
 };
 use crate::engine::damage::{
-    active_ability_spec_ctx, active_item_spec, active_stats, active_types, get_or_compute_damage_rolls,
-    get_slot_trans, has_pinch_boost, has_type, is_grounded, is_item_effect_active, js_round,
-    poke_round, resolve_move_type, slot_of_poke, type_effectiveness, DamageRollOptions,
+    active_ability_spec_ctx, active_item_spec, active_stats, active_types,
+    get_or_compute_damage_rolls, get_slot_trans, has_pinch_boost, has_type, is_grounded,
+    is_item_effect_active, js_round, poke_round, resolve_move_type, slot_of_poke,
+    type_effectiveness, DamageRollOptions,
 };
 use crate::engine::effects::{
     apply_fixed_damage_with_thresholds, apply_stat_boost, can_apply_status_ext, can_remove_item,
@@ -86,7 +87,9 @@ pub fn award_ko_abilities(
         return;
     }
     if ab.has_flag(ability_flag::MOXIE) {
-        apply_stat_boost(ctx, branch, atk_side, atk_idx, 0, 1, false, false, None, true, scratch);
+        apply_stat_boost(
+            ctx, branch, atk_side, atk_idx, 0, 1, false, false, None, true, scratch,
+        );
     }
     if ab.has_flag(ability_flag::EELEVATE) {
         let s = active_stats(atk_sp, &branch.state.sides[atk_side].pokemon[atk_idx]);
@@ -191,9 +194,18 @@ pub fn apply_contact_punish(
                 && active_ability_spec_ctx(ctx, def_sp, dp).has_flag(ability_flag::ROUGH_SKIN)
             {
                 for mut r in apply_fixed_damage_with_thresholds(
-                    ctx, b, atk_side, atk_idx, (atk_sp.max_hp / 8).max(1), true, true, scratch,
+                    ctx,
+                    b,
+                    atk_side,
+                    atk_idx,
+                    (atk_sp.max_hp / 8).max(1),
+                    true,
+                    true,
+                    scratch,
                 ) {
-                    if target_fainted { check_ended(&mut r.state, Some(target_side as u8)); }
+                    if target_fainted {
+                        check_ended(&mut r.state, Some(target_side as u8));
+                    }
                     next.push(r);
                 }
             } else {
@@ -221,7 +233,14 @@ pub fn apply_contact_punish(
                 && !field_has_active_ability_flag(ctx, &b.state, ability_flag::DAMP)
             {
                 for mut r in apply_fixed_damage_with_thresholds(
-                    ctx, b, atk_side, atk_idx, (atk_sp.max_hp / 4).max(1), true, true, scratch,
+                    ctx,
+                    b,
+                    atk_side,
+                    atk_idx,
+                    (atk_sp.max_hp / 4).max(1),
+                    true,
+                    true,
+                    scratch,
                 ) {
                     check_ended(&mut r.state, Some(target_side as u8));
                     next.push(r);
@@ -246,9 +265,18 @@ pub fn apply_contact_punish(
                 && active_item_spec(def_sp, dp).archetype == ItemArchetype::RockyHelmet
             {
                 for mut r in apply_fixed_damage_with_thresholds(
-                    ctx, b, atk_side, atk_idx, (atk_sp.max_hp / 6).max(1), true, true, scratch,
+                    ctx,
+                    b,
+                    atk_side,
+                    atk_idx,
+                    (atk_sp.max_hp / 6).max(1),
+                    true,
+                    true,
+                    scratch,
                 ) {
-                    if target_fainted { check_ended(&mut r.state, Some(target_side as u8)); }
+                    if target_fainted {
+                        check_ended(&mut r.state, Some(target_side as u8));
+                    }
                     next.push(r);
                 }
             } else {
@@ -268,7 +296,17 @@ pub fn apply_contact_punish(
             && active_ability_spec_ctx(ctx, def_sp, dp).has_flag(ability_flag::GOOEY)
         {
             apply_stat_boost(
-                ctx, b, atk_side, atk_idx, 4, -1, true, false, Some((target_side, target_idx)), true, scratch,
+                ctx,
+                b,
+                atk_side,
+                atk_idx,
+                4,
+                -1,
+                true,
+                false,
+                Some((target_side, target_idx)),
+                true,
+                scratch,
             );
         }
     }
@@ -292,7 +330,9 @@ pub fn apply_contact_punish(
                 }
             };
             if proc_st != StatusId::None
-                && can_apply_status_ext(ctx, &b.state, atk_side, atk_idx, proc_st, true, false, false, true)
+                && can_apply_status_ext(
+                    ctx, &b.state, atk_side, atk_idx, proc_st, true, false, false, true,
+                )
             {
                 let p_proc = (proc_ch as f64) / 100.0;
                 let mut proc_b = b.clone();
@@ -300,7 +340,16 @@ pub fn apply_contact_punish(
                 b.scale_probability(1.0 - p_proc);
                 next.push(b);
                 next.extend(inflict_status_ext(
-                    ctx, proc_b, atk_side, atk_idx, proc_st, false, Some((target_side, target_idx)), true, false, scratch,
+                    ctx,
+                    proc_b,
+                    atk_side,
+                    atk_idx,
+                    proc_st,
+                    false,
+                    Some((target_side, target_idx)),
+                    true,
+                    false,
+                    scratch,
                 ));
             } else {
                 next.push(b);
@@ -328,20 +377,84 @@ pub fn apply_contact_punish(
             || (ap.ability_active && !ap.gastro_acid && a_ab.has_flag(ability_flag::OVERCOAT))
             || (is_item_effect_active(&b.state, atk_sp, ap)
                 && active_item_spec(atk_sp, ap).archetype == ItemArchetype::SafetyGoggles);
-        if dp.ability_active && !dp.gastro_acid && d_ab.has_flag(ability_flag::EFFECT_SPORE)
-            && !ap.fainted && !powder_immune && ap.status == StatusId::None
+        if dp.ability_active
+            && !dp.gastro_acid
+            && d_ab.has_flag(ability_flag::EFFECT_SPORE)
+            && !ap.fainted
+            && !powder_immune
+            && ap.status == StatusId::None
         {
-            let p_slp = if can_apply_status_ext(ctx, &b.state, atk_side, atk_idx, StatusId::Slp, true, false, false, true) { 0.11 } else { 0.0 };
-            let p_par = if can_apply_status_ext(ctx, &b.state, atk_side, atk_idx, StatusId::Par, true, false, false, true) { 0.10 } else { 0.0 };
-            let p_psn = if can_apply_status_ext(ctx, &b.state, atk_side, atk_idx, StatusId::Psn, true, false, false, true) { 0.09 } else { 0.0 };
+            let p_slp = if can_apply_status_ext(
+                ctx,
+                &b.state,
+                atk_side,
+                atk_idx,
+                StatusId::Slp,
+                true,
+                false,
+                false,
+                true,
+            ) {
+                0.11
+            } else {
+                0.0
+            };
+            let p_par = if can_apply_status_ext(
+                ctx,
+                &b.state,
+                atk_side,
+                atk_idx,
+                StatusId::Par,
+                true,
+                false,
+                false,
+                true,
+            ) {
+                0.10
+            } else {
+                0.0
+            };
+            let p_psn = if can_apply_status_ext(
+                ctx,
+                &b.state,
+                atk_side,
+                atk_idx,
+                StatusId::Psn,
+                true,
+                false,
+                false,
+                true,
+            ) {
+                0.09
+            } else {
+                0.0
+            };
             let p_none = (1.0_f64 - p_slp - p_par - p_psn).max(0.0);
             if p_none > 0.0 {
-                let mut c = b.clone(); c.scale_probability(p_none); out.push(c);
+                let mut c = b.clone();
+                c.scale_probability(p_none);
+                out.push(c);
             }
-            for (st, pr) in [(StatusId::Slp, p_slp), (StatusId::Par, p_par), (StatusId::Psn, p_psn)] {
+            for (st, pr) in [
+                (StatusId::Slp, p_slp),
+                (StatusId::Par, p_par),
+                (StatusId::Psn, p_psn),
+            ] {
                 if pr > 0.0 {
-                    let mut c = b.clone(); c.scale_probability(pr);
-                    out.extend(inflict_status_ext(ctx, c, atk_side, atk_idx, st, false, Some((target_side, target_idx)), true, false, scratch));
+                    let mut c = b.clone();
+                    c.scale_probability(pr);
+                    out.extend(inflict_status_ext(
+                        ctx,
+                        c,
+                        atk_side,
+                        atk_idx,
+                        st,
+                        false,
+                        Some((target_side, target_idx)),
+                        true,
+                        false,
+                        scratch,
+                    ));
                 }
             }
         } else {
@@ -458,16 +571,27 @@ pub fn apply_secondaries(
     let mut secs: SmallVec<[MoveSecondarySpec; 4]> = mv.secondaries.iter().copied().collect();
     if atk_ab_active && atk_ab.has_flag(ability_flag::POISON_TOUCH) && makes_contact {
         secs.push(MoveSecondarySpec {
-            chance: 30, status: StatusId::Psn, volatile_status: 0,
-            has_boosts: false, boosts: [0; 7], has_self_boosts: false, self_boosts: [0; 7],
+            chance: 30,
+            status: StatusId::Psn,
+            volatile_status: 0,
+            has_boosts: false,
+            boosts: [0; 7],
+            has_self_boosts: false,
+            self_boosts: [0; 7],
         });
     }
-    if atk_ab_active && atk_ab.has_flag(ability_flag::STENCH)
+    if atk_ab_active
+        && atk_ab.has_flag(ability_flag::STENCH)
         && !mv.secondaries.iter().any(|s| s.volatile_status == 1)
     {
         secs.push(MoveSecondarySpec {
-            chance: 10, status: StatusId::None, volatile_status: 1,
-            has_boosts: false, boosts: [0; 7], has_self_boosts: false, self_boosts: [0; 7],
+            chance: 10,
+            status: StatusId::None,
+            volatile_status: 1,
+            has_boosts: false,
+            boosts: [0; 7],
+            has_self_boosts: false,
+            self_boosts: [0; 7],
         });
     }
 
@@ -499,17 +623,34 @@ pub fn apply_secondaries(
                     && def.confusion_turns == 0
                     && !has_own_tempo
                     && b.state.sides[target_side].safeguard_turns == 0
-                    && !(is_grounded(def_sp, def, def_tr.roosted, &b.state) && b.state.field.terrain == TerrainId::Misty);
-                let mut obs = cf || cc
+                    && !(is_grounded(def_sp, def, def_tr.roosted, &b.state)
+                        && b.state.field.terrain == TerrainId::Misty);
+                let mut obs = cf
+                    || cc
                     || (sec.status != StatusId::None
-                        && can_apply_status_ext(ctx, &b.state, target_side, target_idx, sec.status, atk_side != target_side, mold_breaker, corrosion, true));
+                        && can_apply_status_ext(
+                            ctx,
+                            &b.state,
+                            target_side,
+                            target_idx,
+                            sec.status,
+                            atk_side != target_side,
+                            mold_breaker,
+                            corrosion,
+                            true,
+                        ));
                 if !obs && sec.has_boosts {
                     for i in 0..7 {
                         let d = sec.boosts[i];
-                        if d != 0 && ((def.boosts[i] + d).clamp(-6, 6) != def.boosts[i]
-                            || (def.ability_active && !def.gastro_acid && def_ab.has_flag(ability_flag::MIRROR_ARMOR) && d < 0))
+                        if d != 0
+                            && ((def.boosts[i] + d).clamp(-6, 6) != def.boosts[i]
+                                || (def.ability_active
+                                    && !def.gastro_acid
+                                    && def_ab.has_flag(ability_flag::MIRROR_ARMOR)
+                                    && d < 0))
                         {
-                            obs = true; break;
+                            obs = true;
+                            break;
                         }
                     }
                 }
@@ -517,7 +658,8 @@ pub fn apply_secondaries(
                     for i in 0..7 {
                         let d = sec.self_boosts[i];
                         if d != 0 && (atk.boosts[i] + d).clamp(-6, 6) != atk.boosts[i] {
-                            obs = true; break;
+                            obs = true;
+                            break;
                         }
                     }
                 }
@@ -527,8 +669,16 @@ pub fn apply_secondaries(
                 next.push(b);
                 continue;
             }
-            let raw_ch = if serene { (sec.chance.saturating_mul(2)).min(100) } else { sec.chance };
-            let p_proc = if raw_ch >= 100 { 1.0 } else { (raw_ch as f64) / 100.0 };
+            let raw_ch = if serene {
+                (sec.chance.saturating_mul(2)).min(100)
+            } else {
+                sec.chance
+            };
+            let p_proc = if raw_ch >= 100 {
+                1.0
+            } else {
+                (raw_ch as f64) / 100.0
+            };
             let mut proc_b = if p_proc >= 1.0 {
                 b
             } else {
@@ -546,26 +696,69 @@ pub fn apply_secondaries(
             if sec.has_boosts {
                 for i in 0..7 {
                     if sec.boosts[i] != 0 {
-                        apply_stat_boost(ctx, &mut proc_b, target_side, target_idx, i, sec.boosts[i], atk_side != target_side, mold_breaker, Some((atk_side, atk_idx)), true, scratch);
+                        apply_stat_boost(
+                            ctx,
+                            &mut proc_b,
+                            target_side,
+                            target_idx,
+                            i,
+                            sec.boosts[i],
+                            atk_side != target_side,
+                            mold_breaker,
+                            Some((atk_side, atk_idx)),
+                            true,
+                            scratch,
+                        );
                     }
                 }
             }
             if sec.has_self_boosts && !proc_b.state.sides[atk_side].pokemon[atk_idx].fainted {
                 for i in 0..7 {
                     if sec.self_boosts[i] != 0 {
-                        apply_stat_boost(ctx, &mut proc_b, atk_side, atk_idx, i, sec.self_boosts[i], false, false, None, true, scratch);
+                        apply_stat_boost(
+                            ctx,
+                            &mut proc_b,
+                            atk_side,
+                            atk_idx,
+                            i,
+                            sec.self_boosts[i],
+                            false,
+                            false,
+                            None,
+                            true,
+                            scratch,
+                        );
                     }
                 }
             }
             let mut sub = if sec.status != StatusId::None {
-                inflict_status_ext(ctx, proc_b, target_side, target_idx, sec.status, mold_breaker, Some((atk_side, atk_idx)), true, corrosion, scratch)
+                inflict_status_ext(
+                    ctx,
+                    proc_b,
+                    target_side,
+                    target_idx,
+                    sec.status,
+                    mold_breaker,
+                    Some((atk_side, atk_idx)),
+                    true,
+                    corrosion,
+                    scratch,
+                )
             } else {
                 vec![proc_b]
             };
             if can_confuse {
                 let mut nc = Vec::with_capacity(sub.len() * 4);
                 for sb in sub {
-                    nc.extend(inflict_confusion_ext(ctx, sb, target_side, target_idx, atk_side != target_side, mold_breaker, scratch));
+                    nc.extend(inflict_confusion_ext(
+                        ctx,
+                        sb,
+                        target_side,
+                        target_idx,
+                        atk_side != target_side,
+                        mold_breaker,
+                        scratch,
+                    ));
                 }
                 sub = nc;
             }

@@ -1,13 +1,13 @@
 //! Exact Gen 9 / Pokemon Champions 16-roll damage calculator and stat/speed helpers.
-//! Matches `src/engine/damage.ts` and `src/engine/state.ts` bit-for-bit with zero
-//! heap allocations on the hot path.
+//! Rolls preserve the HP loss computed by `src/engine/damage.ts` for every u16 HP.
+//! The hot path makes no heap allocations.
 
 use rustc_hash::FxHashMap;
 
 use crate::context::{
-    ability_flag, id_hash, move_flag, AbilitySpec, GameType, ItemArchetype, ItemSpec,
-    MoveCategory, MoveSpecialKind, MoveSpec, StaticContext, StaticPokemonData, StaticStats,
-    StatusId, TerrainId, TypeId, WeatherId,
+    ability_flag, id_hash, move_flag, AbilitySpec, GameType, ItemArchetype, ItemSpec, MoveCategory,
+    MoveSpec, MoveSpecialKind, StaticContext, StaticPokemonData, StaticStats, StatusId, TerrainId,
+    TypeId, WeatherId,
 };
 use crate::state::{PersistentState, PokemonState, SideTurnTransient, SlotTurnTransient};
 
@@ -141,7 +141,10 @@ pub fn active_stats(sp: &StaticPokemonData, p: &PokemonState) -> StaticStats {
             .map(|af| af.stats)
             .unwrap_or(sp.stats)
     } else if p.mega_evolved {
-        sp.mega_forme.as_ref().map(|mf| mf.stats).unwrap_or(sp.stats)
+        sp.mega_forme
+            .as_ref()
+            .map(|mf| mf.stats)
+            .unwrap_or(sp.stats)
     } else {
         sp.stats
     };
@@ -470,15 +473,13 @@ pub fn resolve_move_type(
     let mut ate_boosted = false;
 
     match mv.special_kind {
-        MoveSpecialKind::WeatherBall => {
-            match effective_field_weather(ctx, state) {
-                WeatherId::Sun => move_type = TypeId::Fire,
-                WeatherId::Rain => move_type = TypeId::Water,
-                WeatherId::Sand => move_type = TypeId::Rock,
-                WeatherId::Snow => move_type = TypeId::Ice,
-                WeatherId::None => {}
-            }
-        }
+        MoveSpecialKind::WeatherBall => match effective_field_weather(ctx, state) {
+            WeatherId::Sun => move_type = TypeId::Fire,
+            WeatherId::Rain => move_type = TypeId::Water,
+            WeatherId::Sand => move_type = TypeId::Rock,
+            WeatherId::Snow => move_type = TypeId::Ice,
+            WeatherId::None => {}
+        },
         MoveSpecialKind::TerrainPulse => {
             if is_grounded(sp, p, st_tr.roosted, state) {
                 match state.field.terrain {
@@ -917,7 +918,9 @@ pub fn get_or_compute_damage_rolls(
         }
     }
 
-    let result = compute_damage_rolls(ctx, state, trans, atk_side, atk_idx, def_side, def_idx, mv, opts);
+    let result = compute_damage_rolls(
+        ctx, state, trans, atk_side, atk_idx, def_side, def_idx, mv, opts,
+    );
     if use_cache {
         cache.insert(key, result);
     }
@@ -957,7 +960,8 @@ pub fn compute_damage_rolls(
     let base_contact = opts
         .contact_override
         .unwrap_or((mv.flags & move_flag::CONTACT) != 0);
-    let makes_contact = base_contact && !(atk_ab_active && atk_ab.has_flag(ability_flag::LONG_REACH));
+    let makes_contact =
+        base_contact && !(atk_ab_active && atk_ab.has_flag(ability_flag::LONG_REACH));
     let atk_item_spec = active_item_spec(atk_sp, atk_p);
     let def_item_spec = active_item_spec(def_sp, def_p);
 
@@ -979,14 +983,12 @@ pub fn compute_damage_rolls(
             rolls: [0; 16],
         };
     }
-    let type_mod = if opts.tera_shell_active
-        && def_ab_active
-        && def_ab.has_flag(ability_flag::TERA_SHELL)
-    {
-        -1
-    } else {
-        eff_mod
-    };
+    let type_mod =
+        if opts.tera_shell_active && def_ab_active && def_ab.has_flag(ability_flag::TERA_SHELL) {
+            -1
+        } else {
+            eff_mod
+        };
 
     // Fixed damage moves (Seismic Toss, Night Shade)
     if mv.fixed_damage_kind != 0 {
@@ -1284,8 +1286,12 @@ pub fn compute_damage_rolls(
                 .count()
                 .min(5);
             if fallen > 0 {
-                base_power =
-                    poke_round(ctx.trunc_bits, base_power, SUPREME_OVERLORD_MODS[fallen], 4096.0);
+                base_power = poke_round(
+                    ctx.trunc_bits,
+                    base_power,
+                    SUPREME_OVERLORD_MODS[fallen],
+                    4096.0,
+                );
             }
         }
         if atk_ab.has_flag(ability_flag::SAND_FORCE)
@@ -1666,10 +1672,7 @@ pub fn compute_damage_rolls(
         }
         if opts.resist_berry_active {
             d = poke_round(ctx.trunc_bits, d, 0.5, 1.0);
-            if def_p.ability_active
-                && !def_p.gastro_acid
-                && def_ab.has_flag(ability_flag::RIPEN)
-            {
+            if def_p.ability_active && !def_p.gastro_acid && def_ab.has_flag(ability_flag::RIPEN) {
                 d = poke_round(ctx.trunc_bits, d, 0.5, 1.0);
             }
         }
@@ -1685,7 +1688,8 @@ pub fn compute_damage_rolls(
         if d == 0 {
             d = 1;
         }
-        *roll_slot = trunc_num(ctx.trunc_bits, d as f64, 16) as u16;
+        // Preserve rule-defined truncation, then cap the roll to the largest possible HP loss.
+        *roll_slot = trunc_num(ctx.trunc_bits, d as f64, 16).min(i64::from(u16::MAX)) as u16;
     }
 
     DamageRollResult {

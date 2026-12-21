@@ -12,6 +12,13 @@ use rustc_hash::FxHashMap;
 
 const EPS: f64 = 1e-10;
 
+#[test]
+fn approximate_validation_budget_is_derived_from_epsilon_and_delta() {
+    let samples = super::required_validation_samples(0.02, 0.001, 2);
+    assert!(samples >= 10_000);
+    assert!(super::approx::hoeffding_radius(samples, 0.0005).unwrap() <= 0.02);
+}
+
 struct Replay {
     ctx: StaticContext,
     game: Game,
@@ -56,6 +63,29 @@ fn point(s: &State) -> Board {
         }
     }
     b
+}
+
+#[test]
+fn tracked_critical_move_consumes_pp_when_both_opponent_targets_are_empty() {
+    let (replay, _) = replay();
+    let action = replay.game.legal[0][0]
+        .into_iter()
+        .find(|&action| replay.game.moves[action.index()].attack())
+        .expect("fixture should have an attack");
+    let user = action.user();
+    let mut board = point(
+        &decode_persistent_state(include_bytes!(
+            "../../../../tests/fixtures/2699726408_r2/state.bin"
+        ))
+        .unwrap(),
+    );
+    board.hp[2] = Band::point(0);
+    board.hp[3] = Band::point(0);
+    board.critical_move[user] = (action.index() + 1) as u8;
+    board.critical_pp[user] = 1;
+
+    assert!(replay.game.is_tracked_critical(&board, action));
+    assert!(!replay.game.is_critical_use(&board, action, 0));
 }
 
 // A test payoff, not an estimate of the game value. The two scores sum to
@@ -303,3 +333,12 @@ fn all_root_pairs() {
         }
     }
 }
+
+#[path = "subgames.rs"]
+mod subgames;
+
+#[path = "checkpoint_tests.rs"]
+mod checkpoint_tests;
+
+#[path = "manual_trio.rs"]
+mod manual_trio;

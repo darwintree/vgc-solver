@@ -806,31 +806,33 @@ fn apply_damage_and_post(
 
     if hctx.has_joint_coupling {
         let def_reads = poke_reads_exact_damage(ctx, target_side, target_idx);
-        let hp_entries: SmallVec<[HpEntry; 16]> = match pre_b.state.sides[target_side].pokemon
-            [target_idx]
-            .hp_dist
-        {
-            Some(ref d) => d.iter().copied().collect(),
-            None => {
-                let mut v = SmallVec::new();
-                v.push(HpEntry {
-                    hp: pre_b.state.sides[target_side].pokemon[target_idx].hp,
-                    prob: 1.0,
-                });
-                v
-            }
-        };
+        let hp_entries: SmallVec<[HpEntry; 16]> =
+            match pre_b.state.sides[target_side].pokemon[target_idx].hp_dist {
+                Some(ref d) => d.iter().copied().collect(),
+                None => {
+                    let mut v = SmallVec::new();
+                    v.push(HpEntry {
+                        hp: pre_b.state.sides[target_side].pokemon[target_idx].hp,
+                        prob: 1.0,
+                    });
+                    v
+                }
+            };
         let max_heal: i32 = if !pre_b.state.sides[atk_side].pokemon[atk_idx].fainted {
             atk_sp
                 .max_hp
-                .saturating_sub(hp_min(&pre_b.state.sides[atk_side].pokemon[atk_idx])) as i32
+                .saturating_sub(hp_min(&pre_b.state.sides[atk_side].pokemon[atk_idx]))
+                as i32
         } else {
             0
         };
         let has_big_root =
-            is_item_effect_active(&pre_b.state, atk_sp, &pre_b.state.sides[atk_side].pokemon[atk_idx])
-                && active_item_spec(atk_sp, &pre_b.state.sides[atk_side].pokemon[atk_idx]).archetype
-                    == ItemArchetype::BigRoot;
+            is_item_effect_active(
+                &pre_b.state,
+                atk_sp,
+                &pre_b.state.sides[atk_side].pokemon[atk_idx],
+            ) && active_item_spec(atk_sp, &pre_b.state.sides[atk_side].pokemon[atk_idx]).archetype
+                == ItemArchetype::BigRoot;
 
         struct JointGroup {
             dealt: u16,
@@ -907,7 +909,10 @@ fn apply_damage_and_post(
                     let entries: SmallVec<[HpEntry; 16]> = g
                         .def_hp
                         .into_iter()
-                        .map(|(hp, w)| HpEntry { hp, prob: w / g.prob })
+                        .map(|(hp, w)| HpEntry {
+                            hp,
+                            prob: w / g.prob,
+                        })
                         .collect();
                     set_normalized_hp_dist(dp, &entries, scratch);
                 }
@@ -923,7 +928,14 @@ fn apply_damage_and_post(
                 opts.target_slot,
             );
             if sash_used {
-                consume_item(ctx, &mut child.state, target_side, target_idx, false, scratch);
+                consume_item(
+                    ctx,
+                    &mut child.state,
+                    target_side,
+                    target_idx,
+                    false,
+                    scratch,
+                );
             }
             if atk_delta < 0 {
                 for r in apply_fixed_damage_with_thresholds(
@@ -1020,7 +1032,14 @@ fn apply_damage_and_post(
                 opts.target_slot,
             );
             if !has_sturdy && has_sash {
-                consume_item(ctx, &mut child.state, target_side, target_idx, false, scratch);
+                consume_item(
+                    ctx,
+                    &mut child.state,
+                    target_side,
+                    target_idx,
+                    false,
+                    scratch,
+                );
             }
             finish_tb(child, scratch, all);
         }
@@ -1053,11 +1072,10 @@ fn apply_damage_and_post(
                 }
             }
         }
-        pre_b.state.sides[target_side].pokemon[target_idx].times_attacked = pre_b.state.sides
-            [target_side]
-            .pokemon[target_idx]
-            .times_attacked
-            .saturating_add(1);
+        pre_b.state.sides[target_side].pokemon[target_idx].times_attacked =
+            pre_b.state.sides[target_side].pokemon[target_idx]
+                .times_attacked
+                .saturating_add(1);
         record_damage_transient(
             &mut pre_b,
             target_side,

@@ -596,5 +596,5 @@ mod hash;
 mod prehash;
 mod turn;
 pub use prehash::{fx_hash, shard_for_hash, PreHashedBucketMap};
-pub use turn::{SideTurnTransient, SlotTurnTransient, TurnScratch};
 pub(crate) use turn::SplitMix64;
+pub use turn::{SideTurnTransient, SlotTurnTransient, TurnScratch};
