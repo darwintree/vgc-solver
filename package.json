@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsc",
     "build:native": "node scripts/build-native.mjs",
+    "build:native:iter": "node scripts/build-native.mjs --profile=release-iter",
     "typecheck": "tsc --noEmit",
     "prebenchmark": "npm run build",
     "benchmark": "node dist/src/benchmark.js",

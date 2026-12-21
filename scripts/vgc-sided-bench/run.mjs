@@ -8,14 +8,14 @@ import {json, outputDirectory, sha} from './inputs.mjs';
 
 const usage = `node scripts/vgc-sided-bench/run.mjs (--prepared DIR | --index FILE [--split dev|frozen] [--ids 09,10,15] [--variants])
   --out NEW_DIR [--binary PATH] [--depth 10] [--ms 10000] [--runs 1]
-  [--direct [--workers 2|4] [--rollouts 512] [--seeds 0,1] [--target-pp 1..100] | --adaptive]
+  [--direct [--workers 2|4] [--rollouts 512] [--seeds 0,1] [--approx] [--target-pp 1..100] | --adaptive]
 Generated indexes default to dev/base. Permutation indexes run all variants.
 Each run repeats every seed (default 0). --ms is the Rust search budget.
 Widths must be strictly below --target-pp (default 10, no early stop unless supplied).`;
 const str = {type: 'string'}, flag = {type: 'boolean'};
 const {values: opts} = parseArgs({options: {
   prepared: str, index: str, split: str, ids: str, variants: flag, out: str, binary: str, depth: str, ms: str,
-  runs: str, workers: str, rollouts: str, seeds: str, 'target-pp': str, direct: flag, adaptive: flag, help: flag,
+  runs: str, workers: str, rollouts: str, seeds: str, 'target-pp': str, direct: flag, approx: flag, adaptive: flag, help: flag,
 }});
 if (opts.help) {
   console.log(usage);
@@ -29,6 +29,7 @@ function integer(name, value, min = 1, max = Number.MAX_SAFE_INTEGER) {
 }
 
 assert(Boolean(opts.prepared) !== Boolean(opts.index) && opts.binary !== '', usage);
+assert(!opts.approx || opts.direct, '--approx requires --direct');
 assert(!opts.adaptive || (!opts.direct && opts.rollouts == null && opts.seeds == null && opts['target-pp'] == null),
   '--adaptive cannot use direct options');
 const workers = integer('workers', opts.workers ?? '2');
@@ -36,7 +37,7 @@ assert(workers === 2 || (workers === 4 && !opts.adaptive), 'Expected 2 workers, 
 const config = {
   binary: resolve(opts.binary ?? 'native/vgc-core/target/release/vgc-sided'),
   depth: integer('depth', opts.depth ?? '10', 1, 32), ms: integer('ms', opts.ms ?? '10000'),
-  workers, runs: integer('runs', opts.runs ?? '1'), warmup: 0, schedule: opts.adaptive ? 'adaptive' : 'direct',
+  workers, runs: integer('runs', opts.runs ?? '1'), warmup: 0, schedule: opts.adaptive ? 'adaptive' : 'direct', approximate: Boolean(opts.approx),
   rollouts: opts.adaptive ? null : integer('rollouts', opts.rollouts ?? '512', 0, 0xffffffff),
   seeds: opts.adaptive ? [null] : (opts.seeds ?? '0').split(',').map(s => integer('seeds', s, 0, 0xffffffff)),
   targetPp: opts['target-pp'] == null ? null : integer('target-pp', opts['target-pp'], 1, 100),
@@ -85,12 +86,13 @@ function select(summary) {
   return selected.filter(e => !ids || ids.some(key => matches(e, key))).map(load);
 }
 
-function measure(result, source, reprice) {
+function measure(result, source, {reprice, pairedThreads}) {
   const {binary, depth, ms, rollouts, targetPp} = config;
   const {dir} = source;
   const args = [join(dir, 'ctx.bin'), join(dir, 'state.bin'), 'both', String(depth), String(ms)];
   if (!opts.adaptive) args.push('--direct', String(rollouts), String(result.seed));
   if (workers === 4) args.push('--parallel');
+  if (opts.approx) args.push('--approx');
   if (targetPp != null) args.push('--target-pp', String(targetPp));
   const path = join(out, result.report);
   const fd = openSync(path, 'wx');
@@ -124,23 +126,37 @@ function measure(result, source, reprice) {
   assert.equal(report.targetPp, targetPp, 'Unexpected target');
   const direct = report.sides.map(s => s.stats.direct);
   assert(direct.every(d => typeof d === 'boolean' && (!opts.adaptive || !d)), 'Unexpected schedule');
-  assert.equal(report.threads, workers === 4 && direct.every(Boolean) ? 4 : 2, 'Unexpected thread count');
+  assert.equal(report.threads, pairedThreads(report.sides, workers), 'Unexpected thread count');
   for (const key of ['prepareMs', 'searchMs', 'sidedVerifyMs', 'totalMs']) {
     assert(Number.isFinite(report.timing[key]) && report.timing[key] >= 0, 'Invalid timing ' + key);
   }
   delete result.stage;
-  Object.assign(result, {root: report.root, threads: report.threads, direct,
-    stopReasons: report.sides.map(s => s.stopReason), status: report.root.width < (targetPp ?? 10) / 100 ? 'met' : 'miss'});
+  const measuredRoot = report.approximate ? report.approxRoot : report.root;
+  assert(measuredRoot && Number.isFinite(measuredRoot.width), 'Missing measured root interval');
+  const approximateContract = !report.approximate ||
+    report.sides.every(side => side.stats?.approximateContract === true);
+  const withinTarget = measuredRoot.width < (targetPp ?? 10) / 100;
+  Object.assign(result, {
+    root: report.root,
+    approxRoot: report.approxRoot ?? null,
+    threads: report.threads,
+    direct,
+    stopReasons: report.sides.map(s => s.stopReason),
+    status: report.approximate && !approximateContract
+      ? 'informational'
+      : withinTarget ? 'met' : 'miss',
+  });
 }
 
 mkdirSync(out);
 const summary = {schema: 1, node: process.version, platform: process.platform, arch: process.arch,
-  argv: process.argv.slice(2), config, results: [], counts: {met: 0, miss: 0, error: 0}};
+  argv: process.argv.slice(2), config, results: [],
+  counts: {met: 0, miss: 0, informational: 0, error: 0}};
 try {
   summary.binarySha256 = hashFile(config.binary);
   summary.inputs = select(summary);
   summary.addonSha256 = hashFile('dist/native/vgc_core.node');
-  const {reprice} = await import('../vgc-sided-verify.mjs');
+  const verifier = await import('../vgc-sided-verify.mjs');
   for (const [i, source] of summary.inputs.entries()) {
     for (let run = 1; run <= config.runs; run++) {
       for (const seed of config.seeds) {
@@ -148,7 +164,7 @@ try {
           report: 'report-' + (summary.results.length + 1) + '.json'};
         const start = performance.now();
         try {
-          measure(result, source, reprice);
+          measure(result, source, verifier);
         } catch (error) {
           result.status = 'error';
           result.error = error.message;

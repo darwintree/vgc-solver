@@ -16,3 +16,10 @@ smallvec = "1.15"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+[profile.release-iter]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
